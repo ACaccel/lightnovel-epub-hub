@@ -1,6 +1,7 @@
 // The only file allowed to import bili_novel_packer. Everything else talks to
 // upstream through the plain data types below, so an upstream API change can
 // only break this file (and does so at compile time).
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -61,9 +62,31 @@ class PackProgress {
 class UpstreamClient {
   final up.BiliNovelSource _source = up.BiliNovelSource();
 
-  /// Fetches book metadata and the volume catalog.
+  /// Fetches book metadata and the volume catalog in parallel.
+  ///
+  /// Each lookup uses two fresh sources, each with its own rate limiter, so it
+  /// never waits behind upstream's 4 s request gap. That is two page loads per
+  /// user click, like a browser; bulk chapter downloads in jobs stay limited.
   Future<NovelInfo> fetchNovel(int bookId) async {
-    final (novel, catalog) = await _load(bookId);
+    final pageSource = up.BiliNovelSource();
+    final catalogSource = up.BiliNovelSource();
+    // The catalog request only needs the id; the real novel is attached after.
+    final stub = up.Novel()..id = '$bookId';
+    final up.Novel novel;
+    final up.Catalog catalog;
+    try {
+      (novel, catalog) = await (
+        pageSource.getNovel('${pageSource.sourceUrl}/novel/$bookId.html'),
+        catalogSource.getNovelCatalog(stub),
+      ).wait;
+    } on ParallelWaitError<
+      (up.Novel?, up.Catalog?),
+      (AsyncError?, AsyncError?)
+    > catch (e) {
+      final error = (e.errors.$1 ?? e.errors.$2)!;
+      Error.throwWithStackTrace(error.error, error.stackTrace);
+    }
+    catalog.novel = novel;
     return NovelInfo(
       id: bookId,
       title: novel.title,
@@ -86,7 +109,6 @@ class UpstreamClient {
     required int bookId,
     required List<String> volumeNames,
     required bool merge,
-    required bool addChapterTitle,
     PackProgress progress = const PackProgress(),
     void Function(String volumeName)? onVolumeStart,
     void Function(List<String> volumeNames)? onOutputDone,
@@ -105,7 +127,8 @@ class UpstreamClient {
     final source = _ProgressSource(_source, progress);
     final packer = up.NovelPacker(source);
     final option = up.PackOption.all(
-      addChapterTitle: addChapterTitle,
+      // Site chapter bodies carry no heading, so always add one.
+      addChapterTitle: true,
       selectedVolumes: selected,
     );
     if (merge && selected.length > 1) {

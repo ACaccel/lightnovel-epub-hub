@@ -115,17 +115,12 @@ const state = {
   libOpen: new Set(),
 };
 
-const settings = () => state.status?.settings || { defaultTraditional: true, defaultMerge: false, defaultChapterTitle: true };
+const settings = () => state.status?.settings || { defaultTraditional: true, defaultMerge: false };
 
 // ---------- routing ----------
 
 const TABS = ['search', 'jobs', 'library', 'follows'];
 
-const OPTION_HINTS = {
-  traditional: '用 OpenCC 轉成台灣繁體字形，不替換用語；原本就是繁體的書不受影響',
-  merge: '選了多卷時打包成一個 EPUB；不勾則每卷一個檔案',
-  chapterTitle: '在每章內文最上方加上章節名稱',
-};
 
 function parseHash() {
   const raw = location.hash.replace(/^#\/?/, '');
@@ -326,7 +321,7 @@ async function loadBook() {
     if (bk !== session) return;
     session.data = data;
     const s = settings();
-    session.opts = { merge: s.defaultMerge, chapterTitle: s.defaultChapterTitle, traditional: s.defaultTraditional };
+    session.opts = { merge: s.defaultMerge, traditional: s.defaultTraditional };
     applyDefaultSelection();
   } catch (e) {
     if (bk !== session) return;
@@ -372,7 +367,7 @@ function renderPanel() {
   const countEl = h('span', { class: 'muted small' });
   const dlBtn = h('button', { type: 'button', class: 'btn primary' });
   const mergeInput = h('input', { type: 'checkbox' });
-  const mergeLabel = h('label', { class: 'switch', title: OPTION_HINTS.merge }, mergeInput, h('span', {}, '合併成單一檔案'));
+  const mergeLabel = h('label', { class: 'switch' }, mergeInput, h('span', {}, '合併成單一檔案'));
 
   const refresh = () => {
     const n = bk.selected.size;
@@ -406,7 +401,7 @@ function renderPanel() {
       if (key === 'traditional' && !bk.touched) applyDefaultSelection();
       refresh();
     } });
-    return h('label', { class: 'switch', title: OPTION_HINTS[key] }, cb, h('span', {}, label));
+    return h('label', { class: 'switch' }, cb, h('span', {}, label));
   };
   mergeInput.addEventListener('change', () => { bk.opts.merge = mergeInput.checked; });
 
@@ -416,7 +411,7 @@ function renderPanel() {
     try {
       await api('/api/jobs', { method: 'POST', body: {
         bookId: d.id, volumes, merge: bk.opts.merge && volumes.length > 1,
-        chapterTitle: bk.opts.chapterTitle, traditional: bk.opts.traditional,
+        traditional: bk.opts.traditional,
       } });
       toast('已加入下載佇列', 'ok', { href: '#/jobs', text: '查看' });
       loadJobs();
@@ -464,7 +459,8 @@ function renderPanel() {
       coverImg(d, 'cover'),
       h('div', { style: 'min-width:0' },
         h('h2', {}, d.title),
-        h('div', { class: 'muted small', style: 'margin-bottom:6px' }, [d.author, d.publisher].filter(Boolean).join(' · ')),
+        h('div', { class: 'muted small', style: 'margin-bottom:6px' }, [d.author, d.publisher].filter(Boolean).join(' · '),
+          h('a', { class: 'ext', href: `https://www.bilinovel.com/novel/${encodeURIComponent(d.id)}.html`, target: '_blank', rel: 'noopener' }, '在網站查看 ↗')),
         h('div', { class: 'chips' },
           d.status ? h('span', { class: 'chip accent' }, d.status) : null,
           (d.tags || []).map((t) => h('span', { class: 'chip' }, t))))),
@@ -485,7 +481,7 @@ function renderPanel() {
     // Options live in the sticky bar so they stay visible next to the button
     // even when the volume list is long.
     h('div', { class: 'dl-bar' },
-      h('div', { class: 'options' }, opt('traditional', '轉成繁體'), mergeLabel, opt('chapterTitle', '每章加標題')),
+      h('div', { class: 'options' }, opt('traditional', '轉成繁體'), mergeLabel),
       dlBtn)));
   refresh();
 }
@@ -535,86 +531,114 @@ function renderJobs(force) {
     loadLibrary(true);
   }
   if (!state.jobs.length) return clear(view, h('div', { class: 'empty' }, '目前沒有下載任務'));
-  clear(view, jobsToolbar(), h('ul', { class: 'list' }, state.jobs.map(jobRow)));
+  const active = state.jobs.filter(isActive);
+  const ended = state.jobs.filter((j) => !isActive(j));
+  clear(view,
+    active.length ? [activeHead(active), h('ul', { class: 'list' }, active.map(activeJob))] : null,
+    ended.length ? [endedHead(ended), h('ul', { class: 'card ended' }, ended.map(endedJob))] : null);
   tickElapsed();
 }
 
-function jobsToolbar() {
-  const count = (pred) => state.jobs.filter(pred).length;
-  const active = count(isActive);
-  const done = count((j) => j.status === 'done');
-  const ended = count((j) => j.status === 'failed' || j.status === 'cancelled');
-  const post = async (url, body, okText) => {
-    try {
-      const res = await api(url, { method: 'POST', body });
-      toast(okText(res), 'ok');
-      loadJobs(); loadStatus();
-    } catch { /* toasted */ }
-  };
-  const clearBtn = (label, statuses, n) => n ? h('button', { type: 'button', class: 'btn small', title: '只清除任務記錄，已下載的檔案會留在書庫',
-    onclick: () => post('/api/jobs/clear', { statuses }, (r) => `已清除 ${r.deleted} 筆記錄`) }, `${label}（${n}）`) : null;
-  return h('div', { class: 'toolbar wrap' },
-    h('span', { class: 'muted small' }, [active ? `${active} 個進行中` : '', done + ended ? `${done + ended} 個已結束` : ''].filter(Boolean).join(' · ')),
-    h('span', { class: 'spacer' }),
-    clearBtn('清除已完成', ['done'], done),
-    clearBtn('清除失敗與取消', ['failed', 'cancelled'], ended),
-    done && ended ? clearBtn('清除全部已結束', ['done', 'failed', 'cancelled'], done + ended) : null,
-    active ? h('button', { type: 'button', class: 'btn small danger', onclick: () => {
-      if (!confirm(`取消全部 ${active} 個進行中與排隊的任務？`)) return;
-      post('/api/jobs/cancel-all', undefined, (r) => `已取消 ${r.cancelled} 個任務`);
+async function jobPost(url, body, okText) {
+  try {
+    const res = await api(url, { method: 'POST', body });
+    if (okText) toast(okText(res), 'ok');
+    loadJobs(); loadStatus();
+  } catch { /* toasted */ }
+}
+
+function activeHead(active) {
+  return h('div', { class: 'sec-title' },
+    h('h2', {}, `進行中 ${active.length}`),
+    active.length > 1 ? h('button', { type: 'button', class: 'btn small danger', onclick: () => {
+      if (confirm(`取消全部 ${active.length} 個任務？`)) jobPost('/api/jobs/cancel-all', undefined, (r) => `已取消 ${r.cancelled} 個任務`);
     } }, '全部取消') : null);
 }
 
-function jobRow(j) {
-  const variant = j.traditional ? '繁體' : '簡體';
+function endedHead(ended) {
+  const done = ended.filter((j) => j.status === 'done').length;
+  const bad = ended.length - done;
+  // Only clears records; downloaded files stay in the library.
+  const clearBtn = (label, statuses) => h('button', { type: 'button', class: 'btn small', title: '只清除記錄，檔案留在書庫',
+    onclick: () => jobPost('/api/jobs/clear', { statuses }, (r) => `已清除 ${r.deleted} 筆記錄`) }, label);
+  return h('div', { class: 'sec-title' },
+    h('h2', {}, `已結束 ${ended.length}`),
+    done && bad ? clearBtn('清除失敗', ['failed', 'cancelled']) : null,
+    clearBtn('全部清除', ['done', 'failed', 'cancelled']));
+}
+
+// Volume names usually repeat the book title ("魔女之旅 1"); show only the rest.
+function shortVolume(title, name) {
+  let rest = name.startsWith(title) ? name.slice(title.length).replace(/^[\s:：·\-—]+/, '') : name;
+  if (!rest) return '全一卷';
+  if (/^\d+$/.test(rest)) return `第 ${rest} 卷`;
+  return rest;
+}
+
+function volumeSummary(j) {
+  const vols = j.volumes.map((v) => shortVolume(j.bookTitle, v));
+  if (vols.length <= 2) return vols.join('、');
+  return `${vols[0]} 至 ${vols[vols.length - 1]}，共 ${vols.length} 卷`;
+}
+
+function jobTags(j) {
+  return [
+    h('span', { class: 'chip ' + (j.traditional ? 'accent' : '') }, j.traditional ? '繁' : '簡'),
+    j.merge ? h('span', { class: 'chip' }, '合併') : null,
+    j.origin === 'follow' ? h('span', { class: 'chip' }, '自動') : null,
+  ];
+}
+
+const bookLink = (j) => h('a', { class: 'title', href: `#/book/${encodeURIComponent(j.bookId)}`, title: '開啟書籍' }, j.bookTitle);
+
+function activeJob(j) {
   const pct = j.progressTotal ? Math.min(100, Math.round((j.progressDone / j.progressTotal) * 100)) : 0;
-  const volText = j.volumes.length > 2 ? `${j.volumes.slice(0, 2).join('、')} 等 ${j.volumes.length} 卷` : j.volumes.join('、');
-  const statusChip = {
-    queued: h('span', { class: 'chip' }, '排隊中'),
-    running: h('span', { class: 'chip accent' }, '下載中'),
-    done: h('span', { class: 'chip ok' }, '完成'),
-    failed: h('span', { class: 'chip danger' }, '失敗'),
-    cancelled: h('span', { class: 'chip' }, '已取消'),
-  }[j.status];
-
-  const actions = [];
-  if (isActive(j)) {
-    actions.push(h('button', { type: 'button', class: 'btn small', onclick: async () => {
-      try { await api(`/api/jobs/${j.id}/cancel`, { method: 'POST' }); loadJobs(); loadStatus(); } catch { /* toasted */ }
-    } }, '取消'));
-  } else {
-    if (j.status === 'done') {
-      for (const f of jobFiles(j)) {
-        actions.push(h('a', { class: 'btn small primary', href: f.url, download: '' },
-          `下載 ${f.merged ? '合併檔' : f.volumes.join('、')}（${f.variant === 'tw' ? '繁' : '簡'}，${fmtSize(f.size)}）`));
-      }
-      if (!jobFiles(j).length) actions.push(h('a', { class: 'btn small', href: '#/library' }, '到書庫'));
-    }
-    if (j.status === 'failed' || j.status === 'cancelled') {
-      actions.push(h('button', { type: 'button', class: 'btn small primary', title: '只重新下載還沒完成的分卷', onclick: async () => {
-        try { await api(`/api/jobs/${j.id}/retry`, { method: 'POST' }); toast('已重新加入下載佇列', 'ok'); loadJobs(); loadStatus(); } catch { /* toasted */ }
-      } }, '重試'));
-    }
-    actions.push(h('button', { type: 'button', class: 'btn small', onclick: () => showLog(j) }, '查看記錄'));
-    actions.push(h('button', { type: 'button', class: 'btn small', title: '只刪除任務記錄，已下載的檔案會留在書庫', onclick: async () => {
-      try { await api(`/api/jobs/${j.id}`, { method: 'DELETE' }); loadJobs(); } catch { /* toasted */ }
-    } }, '刪除記錄'));
-  }
-
+  const current = j.currentLabel ? shortVolume(j.bookTitle, j.currentLabel) : '';
   return h('li', { class: 'card row' },
-    h('div', { class: 'row-top' }, h('a', { class: 'title', href: `#/book/${encodeURIComponent(j.bookId)}`, title: '開啟書籍' }, j.bookTitle), statusChip),
-    h('div', { class: 'sub' }, [volText, variant, j.merge ? '合併' : '', j.origin === 'follow' ? '自動追蹤' : ''].filter(Boolean).join(' · ')),
-    j.status === 'running' || j.status === 'queued' ? [
-      h('div', { class: 'progress' + (j.progressTotal ? '' : ' indet'), role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': pct }, h('i', { style: `width:${pct}%` })),
-      h('div', { class: 'sub' },
-        j.progressTotal ? `${j.progressDone} / ${j.progressTotal} 章` : '準備中',
-        j.currentLabel ? `　${j.currentLabel}` : '',
-        j.status === 'running' ? h('span', { class: 'js-elapsed', 'data-start': j.startedAt || '', 'data-done': j.progressDone, 'data-total': j.progressTotal }) : null),
-    ] : [
-      h('div', { class: 'sub' }, `${fmtDate(j.finishedAt || j.createdAt)}${j.status === 'done' && j.startedAt && j.finishedAt ? `　耗時 ${fmtDuration((new Date(j.finishedAt) - new Date(j.startedAt)) / 1000)}` : ''}`),
-      j.status === 'failed' || j.status === 'cancelled' ? (j.message ? h('div', { class: 'msg' }, j.message) : null) : null,
-    ],
-    h('div', { class: 'actions' }, actions));
+    h('div', { class: 'row-top' }, bookLink(j), jobTags(j), h('span', { class: 'spacer' }),
+      h('button', { type: 'button', class: 'btn small', onclick: () => jobPost(`/api/jobs/${j.id}/cancel`) }, '取消')),
+    h('div', { class: 'sub' }, volumeSummary(j)),
+    j.status === 'queued'
+      ? h('div', { class: 'sub' }, '排隊中')
+      : [
+          h('div', { class: 'progress' + (j.progressTotal ? '' : ' indet'), role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': pct }, h('i', { style: `width:${pct}%` })),
+          h('div', { class: 'sub' },
+            j.progressTotal ? `${j.progressDone} / ${j.progressTotal} 章` : '準備中',
+            current && j.volumes.length > 1 ? `　${current}` : '',
+            h('span', { class: 'js-elapsed', 'data-start': j.startedAt || '', 'data-done': j.progressDone, 'data-total': j.progressTotal })),
+        ]);
+}
+
+function endedJob(j) {
+  const files = jobFiles(j);
+  const size = files.reduce((n, f) => n + (f.size || 0), 0);
+  const failed = j.status === 'failed' || j.status === 'cancelled';
+  const took = j.status === 'done' && j.startedAt && j.finishedAt ? fmtDuration((new Date(j.finishedAt) - new Date(j.startedAt)) / 1000) : '';
+  const meta = [volumeSummary(j), size ? fmtSize(size) : '', fmtDate(j.finishedAt || j.createdAt), took ? `耗時 ${took}` : ''].filter(Boolean).join(' · ');
+
+  let main = null;
+  if (j.status === 'done' && files.length) {
+    const href = files.length === 1 ? files[0].url : `/api/library/zip?ids=${files.map((f) => f.id).join(',')}`;
+    main = h('a', { class: 'btn small primary', href, download: '' }, files.length === 1 ? '下載' : `下載 ${files.length} 個檔案`);
+  } else if (failed) {
+    main = h('button', { type: 'button', class: 'btn small primary', title: '只重新下載還沒完成的分卷',
+      onclick: () => jobPost(`/api/jobs/${j.id}/retry`, undefined, () => '已重新加入下載佇列') }, '重試');
+  }
+  const note = failed
+    ? h('div', { class: 'msg' }, j.status === 'cancelled' ? '已取消' : `失敗：${j.message || '未知錯誤'}`)
+    : j.status === 'done' && !files.length ? h('div', { class: 'sub' }, '檔案已從書庫刪除') : null;
+
+  return h('li', { class: 'ended-row' },
+    h('div', { class: 'ended-main' },
+      h('div', { class: 'ended-title' }, bookLink(j), jobTags(j)),
+      h('div', { class: 'sub' }, meta),
+      note),
+    h('div', { class: 'ended-actions' },
+      main,
+      h('button', { type: 'button', class: 'btn small ghost', onclick: () => showLog(j) }, '記錄'),
+      h('button', { type: 'button', class: 'btn small ghost', 'aria-label': '刪除記錄', title: '刪除記錄（檔案留在書庫）', onclick: async () => {
+        try { await api(`/api/jobs/${j.id}`, { method: 'DELETE' }); loadJobs(); } catch { /* toasted */ }
+      } }, '刪除')));
 }
 
 // Elapsed/ETA text is refreshed every second without rebuilding rows (keeps clicks reliable).
@@ -817,7 +841,7 @@ function renderFollows() {
 
 function initSettings() {
   const dlg = $('#dlg-settings');
-  const map = { '#set-traditional': 'defaultTraditional', '#set-merge': 'defaultMerge', '#set-title': 'defaultChapterTitle' };
+  const map = { '#set-traditional': 'defaultTraditional', '#set-merge': 'defaultMerge' };
   $('#btn-settings').addEventListener('click', () => {
     const s = settings();
     for (const [sel, key] of Object.entries(map)) $(sel).checked = !!s[key];

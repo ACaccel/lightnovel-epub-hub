@@ -130,7 +130,6 @@ class FollowChecker {
           bookTitle: info.title,
           volumes: [...added, ...changed],
           merge: false,
-          chapterTitle: false,
           traditional: traditional,
           origin: 'follow',
         ),

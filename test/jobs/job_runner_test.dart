@@ -14,8 +14,8 @@ void main() {
   // Inserts a job row directly so no job process is started.
   int addJob(String status, List<String> volumes, {bool merge = false}) {
     db.execute(
-      'INSERT INTO jobs (book_id, book_title, volumes_json, merge, chapter_title, '
-      'traditional, origin, status, created_at) VALUES (1, ?, ?, ?, 1, 1, ?, ?, ?)',
+      'INSERT INTO jobs (book_id, book_title, volumes_json, merge, '
+      'traditional, origin, status, created_at) VALUES (1, ?, ?, ?, 1, ?, ?, ?)',
       ['书', jsonEncode(volumes), merge ? 1 : 0, 'manual', status, nowIso()],
     );
     return db.lastInsertRowId;
@@ -64,7 +64,6 @@ void main() {
     final retry = runner.retryOf(id)!;
     expect(retry.volumes, ['v2', 'v3']);
     expect(retry.traditional, isTrue);
-    expect(retry.chapterTitle, isTrue);
   });
 
   test('retryOf redoes every volume of a merged job', () {

@@ -19,11 +19,7 @@ import '../text/display_text.dart';
 import '../update/upstream_check.dart';
 import '../upstream/adapter.dart';
 
-const _settingsDefaults = {
-  'defaultTraditional': false,
-  'defaultMerge': false,
-  'defaultChapterTitle': false,
-};
+const _settingsDefaults = {'defaultTraditional': false, 'defaultMerge': false};
 
 /// JSON API consumed by web/app.js; see .plan task 00 for the contract.
 class Api {
@@ -301,7 +297,6 @@ class Api {
         bookTitle: title,
         volumes: volumes,
         merge: body['merge'] == true && volumes.length > 1,
-        chapterTitle: body['chapterTitle'] == true,
         traditional: body['traditional'] == true,
       ),
     );

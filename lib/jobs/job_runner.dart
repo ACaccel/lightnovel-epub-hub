@@ -21,7 +21,6 @@ class NewJob {
   final String bookTitle;
   final List<String> volumes;
   final bool merge;
-  final bool chapterTitle;
   final bool traditional;
   final String origin;
 
@@ -30,7 +29,6 @@ class NewJob {
     required this.bookTitle,
     required this.volumes,
     required this.merge,
-    required this.chapterTitle,
     required this.traditional,
     this.origin = 'manual',
   });
@@ -74,14 +72,13 @@ class JobRunner {
 
   int enqueue(NewJob job) {
     db.execute(
-      'INSERT INTO jobs (book_id, book_title, volumes_json, merge, chapter_title, '
-      'traditional, origin, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO jobs (book_id, book_title, volumes_json, merge, '
+      'traditional, origin, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
       [
         job.bookId,
         job.bookTitle,
         jsonEncode(job.volumes),
         job.merge ? 1 : 0,
-        job.chapterTitle ? 1 : 0,
         job.traditional ? 1 : 0,
         job.origin,
         nowIso(),
@@ -174,7 +171,6 @@ class JobRunner {
       bookTitle: row['book_title'] as String,
       volumes: remaining,
       merge: merge && remaining.length > 1,
-      chapterTitle: row['chapter_title'] == 1,
       traditional: row['traditional'] == 1,
       origin: row['origin'] as String,
     );
@@ -205,7 +201,6 @@ class JobRunner {
       volumes: (jsonDecode(row['volumes_json'] as String) as List)
           .cast<String>(),
       merge: row['merge'] == 1,
-      chapterTitle: row['chapter_title'] == 1,
       traditional: row['traditional'] == 1,
       workDir: dir.path,
       libraryDir: libraryDir,

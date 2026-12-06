@@ -61,7 +61,6 @@ Future<void> _run(JobSpec spec) async {
     bookId: spec.bookId,
     volumeNames: spec.volumes,
     merge: spec.merge,
-    addChapterTitle: spec.chapterTitle,
     onVolumeStart: (name) => _emit({'type': 'label', 'label': name}),
     progress: PackProgress(
       onChapter: (_) => _emit({'type': 'progress', 'done': ++done}),
