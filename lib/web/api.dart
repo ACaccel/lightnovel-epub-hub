@@ -59,6 +59,7 @@ class Api {
       ..get('/api/jobs', _listJobs)
       ..post('/api/jobs/clear', _clearJobs)
       ..post('/api/jobs/cancel-all', _cancelAllJobs)
+      ..post('/api/jobs/reorder', _reorderJobs)
       ..post('/api/jobs/<id|\\d+>/cancel', _cancelJob)
       ..post('/api/jobs/<id|\\d+>/retry', _retryJob)
       ..delete('/api/jobs/<id|\\d+>', _deleteJob)
@@ -321,7 +322,7 @@ class Api {
   Future<Response> _listJobs(Request _) async {
     final active = db.select(
       "SELECT * FROM jobs WHERE status IN ('running','queued') "
-      "ORDER BY status = 'running' DESC, id",
+      "ORDER BY status = 'running' DESC, queue_pos, id",
     );
     final finished = db.select(
       "SELECT * FROM jobs WHERE status NOT IN ('running','queued') "
@@ -377,6 +378,15 @@ class Api {
     return _json({'deleted': runner.clearFinished(statuses)});
   }
 
+  Future<Response> _reorderJobs(Request req) async {
+    final ids = (await _body(req))['ids'];
+    if (ids is! List || ids.any((i) => i is! int)) {
+      return _error(400, '請提供任務順序');
+    }
+    runner.reorder(ids.cast<int>());
+    return _json({'ok': true});
+  }
+
   Response _cancelAllJobs(Request _) =>
       _json({'cancelled': runner.cancelAll()});
 
@@ -415,7 +425,16 @@ class Api {
       "GROUP_CONCAT(volume_name, '\u0001') volumes "
       'FROM downloads GROUP BY file_path ORDER BY created_at DESC',
     );
+    // Books removed from the site index have no author; they still list.
+    final authors = {
+      for (final r in db.select(
+        'SELECT id, author FROM books WHERE id IN '
+        '(SELECT DISTINCT book_id FROM downloads)',
+      ))
+        r['id'] as int: r['author'] as String,
+    };
     final tw = await display.lookup([
+      ...authors.values,
       for (final r in rows) ...[
         r['book_title'] as String?,
         ...(r['volumes'] as String).split('\u0001'),
@@ -428,6 +447,8 @@ class Api {
         () => {
           'bookId': r['book_id'],
           'bookTitle': _tw(tw, r['book_title']),
+          'author': _tw(tw, authors[r['book_id']]),
+          'cover': '/api/covers/${r['book_id']}',
           'files': [],
         },
       );

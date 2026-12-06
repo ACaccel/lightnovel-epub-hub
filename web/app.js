@@ -113,6 +113,8 @@ const state = {
   libVariant: 'all',
   libSel: new Set(),
   libOpen: new Set(),
+  libSort: lsGet('libSort') || 'recent',
+  libView: lsGet('libView') === 'grid' ? 'grid' : 'list',
 };
 
 const settings = () => state.status?.settings || { defaultMerge: false };
@@ -529,7 +531,8 @@ function jobFiles(job) {
 }
 
 function renderJobs(force) {
-  if (state.tab !== 'jobs') return;
+  // Polling must not rebuild the list under a card being dragged.
+  if (state.tab !== 'jobs' || queueDrag) return;
   const doneIds = state.jobs.filter((j) => j.status === 'done').map((j) => j.id).join(',');
   const sig = JSON.stringify([state.jobs.map((j) => [j.id, j.status, j.progressDone, j.progressTotal, j.currentLabel, j.message]), state.library?.length, doneIds]);
   if (!force && sig === jobSig) return;
@@ -543,9 +546,94 @@ function renderJobs(force) {
   const active = state.jobs.filter(isActive);
   const ended = state.jobs.filter((j) => !isActive(j));
   clear(view,
-    active.length ? [activeHead(active), h('ul', { class: 'list' }, active.map(activeJob))] : null,
+    active.length ? [activeHead(active), h('ul', { class: 'list queue' }, active.map((j) => activeJob(j, active)))] : null,
     ended.length ? [endedHead(ended), h('ul', { class: 'card ended' }, ended.map(endedJob))] : null);
   tickElapsed();
+}
+
+// ---------- queue reordering ----------
+
+let queueDrag = null;
+
+const queuedItems = (list) => [...list.querySelectorAll('li[data-queued]')];
+const queueIds = (list) => queuedItems(list).map((li) => Number(li.dataset.job));
+
+function dragHandle() {
+  const btn = h('button', { type: 'button', class: 'drag-handle', title: '拖曳調整順序（也可用上下鍵）', 'aria-label': '調整順序' },
+    h('span', { 'aria-hidden': 'true' }, '⠿'));
+  btn.addEventListener('pointerdown', startQueueDrag);
+  btn.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    const li = btn.closest('li');
+    const items = queuedItems(li.parentElement);
+    const i = items.indexOf(li);
+    const to = items[e.key === 'ArrowUp' ? i - 1 : i + 1];
+    if (!to) return;
+    const before = queueIds(li.parentElement);
+    e.key === 'ArrowUp' ? to.before(li) : to.after(li);
+    btn.focus();
+    saveQueueOrder(li.parentElement, before);
+  });
+  return btn;
+}
+
+function startQueueDrag(e) {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  const handle = e.currentTarget;
+  const li = handle.closest('li');
+  const list = li.parentElement;
+  handle.setPointerCapture(e.pointerId);
+  queueDrag = { li, list, startY: e.pageY, before: queueIds(list) };
+  li.classList.add('dragging');
+
+  const move = (ev) => {
+    const d = queueDrag;
+    // Scroll when the finger nears the top or bottom edge.
+    if (ev.clientY < 70) window.scrollBy(0, -12);
+    else if (ev.clientY > window.innerHeight - 70) window.scrollBy(0, 12);
+    const center = li.getBoundingClientRect().top + li.offsetHeight / 2 + (ev.pageY - d.startY) - currentShift(li);
+    const items = queuedItems(list);
+    const i = items.indexOf(li);
+    const prev = items[i - 1], next = items[i + 1];
+    const top = li.offsetTop;
+    if (prev && center < mid(prev)) prev.before(li);
+    else if (next && center > mid(next)) next.after(li);
+    // Keep the card under the pointer after it moved in the DOM.
+    d.startY += li.offsetTop - top;
+    li.style.transform = `translateY(${ev.pageY - d.startY}px)`;
+  };
+  const end = () => {
+    handle.removeEventListener('pointermove', move);
+    handle.removeEventListener('pointerup', end);
+    handle.removeEventListener('pointercancel', end);
+    li.classList.remove('dragging');
+    li.style.transform = '';
+    const { before } = queueDrag;
+    queueDrag = null;
+    saveQueueOrder(list, before);
+  };
+  handle.addEventListener('pointermove', move);
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
+}
+
+const currentShift = (li) => new DOMMatrixReadOnly(getComputedStyle(li).transform).m42;
+const mid = (el) => el.getBoundingClientRect().top + el.offsetHeight / 2;
+
+async function saveQueueOrder(list, before) {
+  const ids = queueIds(list);
+  if (ids.join() === before.join()) return renderJobs(true);
+  // Mirror the new order locally so the next poll does not flash the old one.
+  const rank = new Map(ids.map((id, i) => [id, i]));
+  const queued = state.jobs.filter((j) => j.status === 'queued').sort((a, c) => rank.get(a.id) - rank.get(c.id));
+  let k = 0;
+  state.jobs = state.jobs.map((j) => (j.status === 'queued' ? queued[k++] : j));
+  try {
+    await api('/api/jobs/reorder', { method: 'POST', body: { ids } });
+  } catch { /* toasted; the reload below restores the server order */ }
+  loadJobs();
 }
 
 async function jobPost(url, body, okText) {
@@ -600,11 +688,12 @@ function jobTags(j) {
 
 const bookLink = (j) => h('a', { class: 'title', href: `#/book/${encodeURIComponent(j.bookId)}`, title: '開啟書籍' }, j.bookTitle);
 
-function activeJob(j) {
+function activeJob(j, active) {
   const pct = j.progressTotal ? Math.min(100, Math.round((j.progressDone / j.progressTotal) * 100)) : 0;
   const current = j.currentLabel ? shortVolume(j.bookTitle, j.currentLabel) : '';
-  return h('li', { class: 'card row' },
-    h('div', { class: 'row-top' }, bookLink(j), jobTags(j), h('span', { class: 'spacer' }),
+  const movable = j.status === 'queued' && active.filter((x) => x.status === 'queued').length > 1;
+  return h('li', { class: 'card row', 'data-job': j.id, 'data-queued': j.status === 'queued' ? '' : null },
+    h('div', { class: 'row-top' }, movable ? dragHandle() : null, bookLink(j), jobTags(j), h('span', { class: 'spacer' }),
       h('button', { type: 'button', class: 'btn small', onclick: () => jobPost(`/api/jobs/${j.id}/cancel`) }, '取消')),
     h('div', { class: 'sub' }, volumeSummary(j)),
     j.status === 'queued'
@@ -690,18 +779,46 @@ async function loadLibrary(silent) {
   if (state.tab === 'jobs') renderJobs();
 }
 
+const LIB_SORTS = [
+  ['recent', '最近下載'],
+  ['oldest', '最早下載'],
+  ['title', '書名'],
+  ['author', '作者'],
+  ['files', '檔案數'],
+  ['size', '容量'],
+];
+const zhCollator = new Intl.Collator('zh-Hant-TW', { numeric: true });
+
+// Books arrive with files newest first.
+function sortBooks(books, key) {
+  const latest = (b) => b.files[0].createdAt;
+  const earliest = (b) => b.files[b.files.length - 1].createdAt;
+  const size = (b) => b.files.reduce((n, f) => n + (f.size || 0), 0);
+  const byTitle = (a, c) => zhCollator.compare(a.bookTitle, c.bookTitle);
+  const cmp = {
+    recent: (a, c) => latest(c).localeCompare(latest(a)),
+    oldest: (a, c) => earliest(a).localeCompare(earliest(c)),
+    title: byTitle,
+    // Books without a known author go last.
+    author: (a, c) => (!a.author - !c.author) || zhCollator.compare(a.author || '', c.author || '') || byTitle(a, c),
+    files: (a, c) => c.files.length - a.files.length || byTitle(a, c),
+    size: (a, c) => size(c) - size(a),
+  }[key] || ((a, c) => latest(c).localeCompare(latest(a)));
+  return books.sort(cmp);
+}
+
 function renderLibrary() {
   if (state.tab !== 'library') return;
   const view = $('#view-library');
-  const books = (state.library || [])
+  const books = sortBooks((state.library || [])
     .map((b) => ({ ...b, files: [...b.files].sort((a, c) => c.createdAt.localeCompare(a.createdAt)) }))
-    .filter((b) => b.files.length)
-    .sort((a, c) => c.files[0].createdAt.localeCompare(a.files[0].createdAt));
+    .filter((b) => b.files.length), state.libSort);
   const allIds = new Set(books.flatMap((b) => b.files.map((f) => f.id)));
   for (const id of state.libSel) if (!allIds.has(id)) state.libSel.delete(id);
   if (!books.length) return clear(view, h('div', { class: 'empty' }, '書庫是空的。下載完成的檔案會出現在這裡。'));
 
-  const list = h('div', { class: 'list' });
+  const grid = state.libView === 'grid';
+  const list = h('div', { class: grid ? 'lib-grid' : 'list' });
   const selBar = h('div', { class: 'sel-bar' });
   const selectAll = h('button', { type: 'button', class: 'btn small' });
   let visible = [];
@@ -732,7 +849,8 @@ function renderLibrary() {
       .map((b) => ({ ...b, files: b.files.filter((f) => v === 'all' || f.variant === v) }))
       .filter((b) => b.files.length);
     const autoOpen = !!q || visible.length === 1;
-    clear(list, visible.length ? visible.map((b) => libBook(b, autoOpen, renderList)) : h('div', { class: 'empty' }, '沒有符合的檔案'));
+    // A single match opens in the list; a grid tile stays closed so the cover shows.
+    clear(list, visible.length ? visible.map((b) => libBook(b, autoOpen && !grid, renderList, grid)) : h('div', { class: 'empty' }, '沒有符合的檔案'));
     renderSel();
   };
 
@@ -750,11 +868,19 @@ function renderLibrary() {
       type: 'button', class: state.libVariant === key ? 'on' : '', 'aria-pressed': String(state.libVariant === key),
       onclick: () => { state.libVariant = key; renderLibrary(); },
     }, label)));
+  const sortSel = h('select', { class: 'sort-sel', 'aria-label': '排序方式' },
+    LIB_SORTS.map(([key, label]) => h('option', { value: key, selected: state.libSort === key }, label)));
+  sortSel.addEventListener('change', () => { state.libSort = sortSel.value; lsSet('libSort', state.libSort); renderLibrary(); });
+  const viewSeg = h('div', { class: 'seg', role: 'group', 'aria-label': '呈現方式' },
+    [['list', '清單'], ['grid', '封面']].map(([key, label]) => h('button', {
+      type: 'button', class: state.libView === key ? 'on' : '', 'aria-pressed': String(state.libView === key),
+      onclick: () => { state.libView = key; lsSet('libView', key); renderLibrary(); },
+    }, label)));
   const total = books.reduce((n, b) => n + b.files.length, 0);
   const totalSize = books.reduce((n, b) => n + b.files.reduce((m, f) => m + (f.size || 0), 0), 0);
 
   clear(view,
-    h('div', { class: 'toolbar wrap' }, filterInput, seg, selectAll),
+    h('div', { class: 'toolbar wrap' }, filterInput, seg, sortSel, viewSeg, selectAll),
     h('p', { class: 'muted small lib-sum' }, `${books.length} 本書 · ${total} 個檔案 · ${fmtSize(totalSize)}`),
     list, selBar);
   renderList();
@@ -770,7 +896,7 @@ async function deleteFiles(ids, question) {
   } catch { /* toasted */ }
 }
 
-function libBook(b, autoOpen, rerender) {
+function libBook(b, autoOpen, rerender, tile = false) {
   const ids = b.files.map((f) => f.id);
   const picked = ids.filter((id) => state.libSel.has(id)).length;
   const bookCb = h('input', { type: 'checkbox', 'aria-label': `選取「${b.bookTitle}」的全部檔案`, checked: picked === ids.length });
@@ -780,12 +906,21 @@ function libBook(b, autoOpen, rerender) {
     rerender();
   });
   const size = b.files.reduce((n, f) => n + (f.size || 0), 0);
-  const details = h('details', { class: 'lib', open: autoOpen || state.libOpen.has(b.bookId) },
-    h('summary', {}, bookCb,
-      h('span', { class: 't' }, b.bookTitle),
-      h('span', { class: 'chip lib-size' }, `${b.files.length} 個檔案 · ${fmtSize(size)}`),
-      h('a', { class: 'btn small', href: `#/book/${encodeURIComponent(b.bookId)}` }, '開啟書籍'),
-      h('button', { type: 'button', class: 'btn small danger', onclick: () => deleteFiles(ids, `刪除「${b.bookTitle}」的 ${ids.length} 個檔案？`) }, '刪除這本')),
+  const sizeChip = h('span', { class: 'chip lib-size' }, `${b.files.length} 個檔案 · ${fmtSize(size)}`);
+  const actions = [
+    h('a', { class: 'btn small', href: `#/book/${encodeURIComponent(b.bookId)}` }, '開啟書籍'),
+    h('button', { type: 'button', class: 'btn small danger', onclick: () => deleteFiles(ids, `刪除「${b.bookTitle}」的 ${ids.length} 個檔案？`) }, '刪除這本'),
+  ];
+  const summary = tile
+    ? h('summary', {},
+        h('div', { class: 'tile-cover' }, coverImg(b, ''), bookCb),
+        h('div', { class: 'tile-text' },
+          h('span', { class: 't' }, b.bookTitle),
+          h('span', { class: 'tile-meta' }, `${b.files.length} 個檔案`)))
+    : h('summary', {}, bookCb, h('span', { class: 't' }, b.bookTitle), sizeChip, actions);
+  const details = h('details', { class: tile ? 'lib tile' : 'lib', open: autoOpen || state.libOpen.has(b.bookId) },
+    summary,
+    tile ? h('div', { class: 'tile-actions' }, sizeChip, actions) : null,
     b.files.map((f) => {
       const cb = h('input', { type: 'checkbox', 'aria-label': '選取', checked: state.libSel.has(f.id) });
       cb.addEventListener('change', () => { cb.checked ? state.libSel.add(f.id) : state.libSel.delete(f.id); rerender(); });

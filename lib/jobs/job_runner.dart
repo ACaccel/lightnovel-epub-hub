@@ -62,8 +62,11 @@ class JobRunner {
 
   /// Re-queues jobs interrupted by a restart and starts processing.
   void start() {
+    // The interrupted job resumes before anything the user queued after it.
     db.execute(
-      "UPDATE jobs SET status = 'queued', progress_done = 0, current_label = '' "
+      "UPDATE jobs SET status = 'queued', progress_done = 0, current_label = '', "
+      "queue_pos = (SELECT COALESCE(MIN(queue_pos), 0) - 1 FROM jobs "
+      "WHERE status = 'queued') "
       "WHERE status = 'running'",
     );
     _cleanupOldJobDirs();
@@ -73,7 +76,8 @@ class JobRunner {
   int enqueue(NewJob job) {
     db.execute(
       'INSERT INTO jobs (book_id, book_title, volumes_json, merge, '
-      'traditional, origin, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      'traditional, origin, created_at, queue_pos) VALUES (?, ?, ?, ?, ?, ?, ?, '
+      '(SELECT COALESCE(MAX(queue_pos), 0) + 1 FROM jobs))',
       [
         job.bookId,
         job.bookTitle,
@@ -87,6 +91,48 @@ class JobRunner {
     final id = db.lastInsertRowId;
     _pump();
     return id;
+  }
+
+  /// Puts the queued jobs in the order of [ids]. Ids no longer queued are
+  /// ignored and queued jobs missing from [ids] (added meanwhile) keep their
+  /// order after the others, so a stale client list never fails.
+  void reorder(List<int> ids) {
+    final queued = [
+      for (final r in db.select(
+        "SELECT id, queue_pos FROM jobs WHERE status = 'queued' "
+        'ORDER BY queue_pos, id',
+      ))
+        (id: r['id'] as int, pos: r['queue_pos'] as int),
+    ];
+    if (queued.isEmpty) return;
+    final queuedIds = {for (final q in queued) q.id};
+    final wanted = [
+      ...{
+        for (final id in ids)
+          if (queuedIds.contains(id)) id,
+      },
+    ];
+    final order = [
+      ...wanted,
+      for (final q in queued)
+        if (!wanted.contains(q.id)) q.id,
+    ];
+    // Reusing the lowest existing position keeps the block after the running
+    // job and before jobs enqueued later (which take MAX + 1).
+    final base = queued.first.pos;
+    db.execute('BEGIN');
+    try {
+      for (var i = 0; i < order.length; i++) {
+        db.execute('UPDATE jobs SET queue_pos = ? WHERE id = ?', [
+          base + i,
+          order[i],
+        ]);
+      }
+      db.execute('COMMIT');
+    } catch (_) {
+      db.execute('ROLLBACK');
+      rethrow;
+    }
   }
 
   bool hasPendingForBook(int bookId) => db.select(
@@ -182,7 +228,8 @@ class JobRunner {
     try {
       while (true) {
         final next = db.select(
-          "SELECT * FROM jobs WHERE status = 'queued' ORDER BY id LIMIT 1",
+          "SELECT * FROM jobs WHERE status = 'queued' "
+          'ORDER BY queue_pos, id LIMIT 1',
         );
         if (next.isEmpty) break;
         await _runJob(next.first);

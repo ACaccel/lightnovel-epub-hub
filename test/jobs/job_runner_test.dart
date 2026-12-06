@@ -43,6 +43,34 @@ void main() {
     dataDir.deleteSync(recursive: true);
   });
 
+  List<int> queueOrder() => [
+    for (final r in db.select(
+      "SELECT id FROM jobs WHERE status = 'queued' ORDER BY queue_pos, id",
+    ))
+      r['id'] as int,
+  ];
+
+  test('reorder puts queued jobs in the given order', () {
+    addJob('running', ['a']);
+    final a = addJob('queued', ['a']);
+    final b = addJob('queued', ['a']);
+    final c = addJob('queued', ['a']);
+    runner.reorder([c, a, b]);
+    expect(queueOrder(), [c, a, b]);
+    runner.reorder([b, c, a]);
+    expect(queueOrder(), [b, c, a]);
+  });
+
+  test('reorder tolerates a stale list', () {
+    final done = addJob('done', ['a']);
+    final a = addJob('queued', ['a']);
+    final b = addJob('queued', ['a']);
+    final added = addJob('queued', ['a']);
+    // [done] finished and [added] arrived after the client loaded the list.
+    runner.reorder([b, done, 999, a, b]);
+    expect(queueOrder(), [b, a, added]);
+  });
+
   test('clearFinished removes only the given finished statuses', () {
     final done = addJob('done', ['a']);
     final failed = addJob('failed', ['a']);

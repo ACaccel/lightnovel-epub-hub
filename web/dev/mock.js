@@ -53,13 +53,17 @@
   ];
   let nextFile = 20;
 
-  // Jobs advance by wall-clock time: one chapter per 400 ms after a 1.5 s queue delay.
+  const queueOrder = (a, b) => (a.queuePos ?? a.id) - (b.queuePos ?? b.id) || a.id - b.id;
+  const nextPos = () => Math.max(0, ...jobs.map((j) => j.queuePos ?? j.id)) + 1;
+
+  // One job runs at a time, in queue order: one chapter per 400 ms after a 1.5 s queue delay.
   function tickJobs() {
+    if (!jobs.some((j) => j.status === 'running')) {
+      const next = jobs.filter((j) => j.status === 'queued' && now() - Date.parse(j.createdAt) >= 1500).sort(queueOrder)[0];
+      if (next) { next.status = 'running'; next.startedAt = iso(now()); }
+    }
     for (const j of jobs) {
-      if (j.status !== 'queued' && j.status !== 'running') continue;
-      const age = now() - Date.parse(j.createdAt);
-      if (age < 1500) continue;
-      if (j.status === 'queued') { j.status = 'running'; j.startedAt = iso(now()); }
+      if (j.status !== 'running') continue;
       j.progressDone = Math.min(j.progressTotal, Math.floor((now() - Date.parse(j.startedAt)) / 400));
       j.currentLabel = `第 ${j.progressDone + 1} 章`;
       if (j.progressDone >= j.progressTotal) {
@@ -108,11 +112,23 @@
     }
     if (p === '/api/jobs' && method === 'POST') {
       const b = books.find((x) => x.id === Number(body.bookId));
-      const job = { id: nextJob++, bookId: body.bookId, bookTitle: b?.title || '未知', volumes: body.volumes, merge: body.merge, traditional: body.traditional, origin: 'manual', status: 'queued', progressDone: 0, progressTotal: 12 * body.volumes.length, currentLabel: '', message: '', createdAt: iso(now()) };
+      const job = { id: nextJob++, bookId: body.bookId, bookTitle: b?.title || '未知', volumes: body.volumes, merge: body.merge, traditional: body.traditional, origin: 'manual', status: 'queued', progressDone: 0, progressTotal: 12 * body.volumes.length, currentLabel: '', message: '', createdAt: iso(now()), queuePos: nextPos() };
       jobs.unshift(job);
       return json(job);
     }
-    if (p === '/api/jobs') { tickJobs(); return json({ jobs: [...jobs].sort((a, b) => (b.status === 'queued' || b.status === 'running') - (a.status === 'queued' || a.status === 'running') || b.id - a.id) }); }
+    if (p === '/api/jobs') {
+      tickJobs();
+      const rank = (j) => (j.status === 'running' ? 0 : j.status === 'queued' ? 1 : 2);
+      return json({ jobs: [...jobs].sort((a, b) => rank(a) - rank(b) || (rank(a) < 2 ? queueOrder(a, b) : b.id - a.id)) });
+    }
+    if (p === '/api/jobs/reorder' && method === 'POST') {
+      const queued = jobs.filter((j) => j.status === 'queued').sort(queueOrder);
+      const wanted = [...new Set(body.ids)].map((id) => queued.find((j) => j.id === id)).filter(Boolean);
+      const order = [...wanted, ...queued.filter((j) => !wanted.includes(j))];
+      const base = queued.length ? Math.min(...queued.map((j) => j.queuePos ?? j.id)) : 0;
+      order.forEach((j, i) => { j.queuePos = base + i; });
+      return json({ ok: true });
+    }
     if (p === '/api/jobs/clear' && method === 'POST') {
       const before = jobs.length;
       for (let i = jobs.length - 1; i >= 0; i--) if (body.statuses.includes(jobs[i].status)) jobs.splice(i, 1);
@@ -126,7 +142,7 @@
     if ((m = p.match(/^\/api\/jobs\/(\d+)\/retry$/))) {
       const j = jobs.find((x) => x.id === Number(m[1]));
       if (!j) return err('這個任務沒有需要重試的分卷', 409);
-      const job = { ...j, id: nextJob++, status: 'queued', progressDone: 0, message: '', createdAt: iso(now()), finishedAt: null, startedAt: null };
+      const job = { ...j, id: nextJob++, status: 'queued', progressDone: 0, message: '', createdAt: iso(now()), finishedAt: null, startedAt: null, queuePos: nextPos() };
       jobs.unshift(job);
       return json(job);
     }
@@ -146,7 +162,8 @@
     if (p === '/api/library') {
       const by = new Map();
       for (const f of files) {
-        if (!by.has(f.bookId)) by.set(f.bookId, { bookId: f.bookId, bookTitle: f.bookTitle, files: [] });
+        const b = books.find((x) => x.id === f.bookId);
+        if (!by.has(f.bookId)) by.set(f.bookId, { bookId: f.bookId, bookTitle: f.bookTitle, author: b?.author ?? null, cover: b?.cover, files: [] });
         by.get(f.bookId).files.push({ id: f.id, volumes: f.volumes, variant: f.variant, merged: f.merged, size: f.size, createdAt: f.createdAt, url: f.url });
       }
       return json({ books: [...by.values()] });
