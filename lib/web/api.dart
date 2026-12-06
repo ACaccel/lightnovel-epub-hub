@@ -15,6 +15,7 @@ import '../catalog/normalize.dart';
 import '../catalog/search.dart';
 import '../follow/follow_checker.dart';
 import '../jobs/job_runner.dart';
+import '../library/zip_names.dart';
 import '../text/display_text.dart';
 import '../update/upstream_check.dart';
 import '../upstream/adapter.dart';
@@ -501,9 +502,10 @@ class Api {
     );
     final encoder = ZipFileEncoder()
       ..create(zipPath, level: ZipFileEncoder.store);
+    final names = zipEntryNames(paths);
     try {
       for (final rel in paths) {
-        await encoder.addFile(File(p.join(runner.libraryDir, rel)), rel);
+        await encoder.addFile(File(p.join(runner.libraryDir, rel)), names[rel]);
       }
     } finally {
       await encoder.close();
