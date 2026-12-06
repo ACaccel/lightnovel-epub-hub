@@ -6,6 +6,8 @@ import 'package:bili_novel_server/epub/layout.dart';
 import 'package:bili_novel_server/epub/postprocess.dart';
 import 'package:test/test.dart';
 
+import 'pictures.dart';
+
 const _jpg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3];
 
 String _xhtml(String title, String body) =>
@@ -16,8 +18,9 @@ String _xhtml(String title, String body) =>
     '<div class="chapter-title">$title</div>$body</body></html>';
 
 /// Mirrors upstream's output: a front-matter chapter with credits, intro
-/// and colour pages, then a story chapter.
-List<int> _upstreamEpub() {
+/// and colour pages, then a story chapter. [colourPage] is the first colour
+/// page and [cover] the cover thumbnail.
+List<int> _upstreamEpub({List<int> colourPage = _jpg, List<int> cover = _jpg}) {
   final files = <String, List<int>>{
     'mimetype': utf8.encode('application/epub+zip'),
     'META-INF/container.xml': utf8.encode(
@@ -83,8 +86,8 @@ List<int> _upstreamEpub() {
             '<img src="images/000001.jpg" alt=""/>',
       ),
     ),
-    'OEBPS/images/000001.jpg': _jpg,
-    'OEBPS/images/000002.jpg': _jpg,
+    'OEBPS/images/000001.jpg': colourPage,
+    'OEBPS/images/000002.jpg': cover,
   };
   final archive = Archive();
   files.forEach((name, bytes) => archive.add(ArchiveFile.bytes(name, bytes)));
@@ -95,9 +98,11 @@ void main() {
   late Directory dir;
   late Map<String, String> out;
 
-  Future<void> run() async {
+  Future<void> run({List<int>? colourPage, List<int>? cover}) async {
     final input = File('${dir.path}/in.epub')
-      ..writeAsBytesSync(_upstreamEpub());
+      ..writeAsBytesSync(
+        _upstreamEpub(colourPage: colourPage ?? _jpg, cover: cover ?? _jpg),
+      );
     final output = '${dir.path}/out.epub';
     await postprocessEpub(input.path, output, toTraditional: false);
     final archive = ZipDecoder().decodeBytes(File(output).readAsBytesSync());
@@ -156,6 +161,45 @@ void main() {
     expect(
       out['OEBPS/content.opf'],
       contains('<meta name="cover" content="img2"/>'),
+    );
+  });
+
+  test('uses the full-size scan of the cover from the front matter', () async {
+    await run(colourPage: picture(600, 900), cover: picture(200, 300));
+    final opf = out['OEBPS/content.opf']!;
+    expect(
+      opf,
+      contains(
+        'id="img1" href="images/000001.jpg" '
+        'media-type="image/jpeg" properties="cover-image"',
+      ),
+    );
+    expect(
+      opf,
+      contains(
+        'id="img2" href="images/000002.jpg" '
+        'media-type="image/jpeg"/>',
+      ),
+    );
+    expect(opf, contains('<meta name="cover" content="img1"/>'));
+    expect(
+      out['OEBPS/bili-cover.xhtml'],
+      contains('<img src="images/000001.jpg"'),
+    );
+  });
+
+  test('keeps the cover when no front-matter picture matches', () async {
+    await run(
+      colourPage: picture(600, 900, scene: 1),
+      cover: picture(200, 300),
+    );
+    expect(
+      out['OEBPS/content.opf'],
+      contains('<meta name="cover" content="img2"/>'),
+    );
+    expect(
+      out['OEBPS/bili-cover.xhtml'],
+      contains('<img src="images/000002.jpg"'),
     );
   });
 

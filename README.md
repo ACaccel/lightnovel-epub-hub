@@ -8,7 +8,7 @@ Self-hosted web service for searching 嗶哩輕小說 (bilinovel / linovelib) an
 - **Download state**: skips volumes already downloaded and flags volumes whose chapter list changed.
 - **Follow books**: a daily check for new or changed volumes, with optional auto-download.
 - **EPUB fixes**: correct `dc:language` and image media types, replace obsolete `<center>`.
-- **Book layout** (`lib/epub/layout.dart`): indented paragraphs, real chapter headings, a cover page, illustrations on their own pages with a volume's colour pages first, repost credits moved to a page at the end, drawn separator lines and half-width punctuation normalised. Translator notes stay inline. Applies to new downloads only.
+- **Book layout** (`lib/epub/layout.dart`): indented paragraphs, real chapter headings, a cover page (using the full-size scan from the front matter when its pixels match the site's thumbnail), illustrations on their own pages with a volume's colour pages first, repost credits moved to a page at the end, drawn separator lines and half-width punctuation normalised. Translator notes stay inline. Applies to new downloads only.
 - **Series**: volumes upstream leaves out of the series (上冊, 短篇集, 後日談 and similar names) get `calibre:series` set to the book title, without an index. Merged files get none.
 - **Management**: retry failed jobs (unfinished volumes only), bulk-clear job records, and multi-select library files to delete or download as one ZIP.
 - **Upstream release notice** in the UI.

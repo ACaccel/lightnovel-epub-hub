@@ -117,6 +117,7 @@ Future<PostprocessResult> postprocessEpub(
     xmlDocs: xmlDocs,
     changed: changed,
     language: language,
+    readEntry: (path) => entries[path]?.readBytes(),
   );
 
   final output = Archive();

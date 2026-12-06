@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
+import 'cover_match.dart';
+
 /// Gives upstream's web-like EPUB the conventions of a published Chinese
 /// ebook. Works on upstream's markup but degrades to a no-op for anything it
 /// does not recognise, so an upstream change can only lose an improvement.
@@ -16,7 +18,8 @@ import 'package:xml/xml.dart';
 ///   end of the book.
 /// - Replaces drawn separator lines and half-width punctuation next to
 ///   Chinese text.
-/// - Adds a cover page as the first page.
+/// - Adds a cover page as the first page, using the full-size scan of the
+///   cover when the front matter has one ([readEntry] supplies image bytes).
 ///
 /// Mutates the parsed documents, records changed entries in [changed] and
 /// returns the new entries to add to the archive.
@@ -25,6 +28,7 @@ Map<String, List<int>> applyLayout({
   required Map<String, XmlDocument> xmlDocs,
   required Set<String> changed,
   required String language,
+  List<int>? Function(String path)? readEntry,
 }) {
   final opfPath = xmlDocs.keys.where((k) => k.toLowerCase().endsWith('.opf'));
   if (opfPath.isEmpty) return const {};
@@ -34,6 +38,7 @@ Map<String, List<int>> applyLayout({
     xmlDocs: xmlDocs,
     changed: changed,
     simplified: language == 'zh-CN',
+    readEntry: readEntry,
   ).apply();
 }
 
@@ -58,6 +63,7 @@ class _Book {
   final Map<String, XmlDocument> xmlDocs;
   final Set<String> changed;
   final bool simplified;
+  final List<int>? Function(String path)? readEntry;
 
   late final XmlDocument opf = xmlDocs[opfPath]!;
   late final String opfDir = p.posix.dirname(opfPath);
@@ -72,6 +78,7 @@ class _Book {
     required this.xmlDocs,
     required this.changed,
     required this.simplified,
+    this.readEntry,
   });
 
   String get lang => simplified ? 'zh-CN' : 'zh-TW';
@@ -106,6 +113,7 @@ class _Book {
       changed.add(navPath);
     }
     if (credits.isNotEmpty) _addCreditsPage(credits, navPath);
+    _useFullSizeCover();
     _addCoverPage();
     _addManifestItem('bili-css', _cssName, 'text/css');
     added[cssPath] = utf8.encode(_css);
@@ -261,6 +269,66 @@ class _Book {
     if (navPath != null) _addNavEntry(navPath, path, title);
     _addNcxEntry(path, title);
   }
+
+  /// Upstream's cover image is the site's ~400px thumbnail, while the first
+  /// pictures of the front matter usually include the scan it was made from.
+  /// Moves `cover-image` to that scan when the pixels confirm it.
+  void _useFullSizeCover() {
+    final read = readEntry;
+    if (read == null) return;
+    final items = {
+      for (final item in manifest.childElements)
+        if (item.getAttribute('href') case final href?) _resolve(href): item,
+    };
+    final cover = items.values
+        .where((i) => _props(i).contains('cover-image'))
+        .firstOrNull;
+    final coverHref = cover?.getAttribute('href');
+    if (cover == null || coverHref == null) return;
+    final coverBytes = read(_resolve(coverHref));
+    if (coverBytes == null) return;
+
+    for (final path in _spinePaths()) {
+      final images = xhtmlDocs[path]!.descendantElements
+          .where((e) => e.name.local == 'img')
+          .map((e) => e.getAttribute('src'))
+          .whereType<String>()
+          .map(
+            (src) => p.posix.normalize(
+              p.posix.join(p.posix.dirname(path), Uri.decodeFull(src)),
+            ),
+          )
+          .where((image) => items[image] != cover)
+          .toList();
+      if (images.isEmpty) continue;
+      // Only the first page with pictures is front matter worth decoding.
+      for (final image in images.take(6)) {
+        final item = items[image];
+        final bytes = read(image);
+        if (item == null || bytes == null) continue;
+        if (!isLargerSameImage(coverBytes, bytes)) continue;
+        _setProps(cover, _props(cover)..remove('cover-image'));
+        _setProps(item, _props(item)..add('cover-image'));
+        final id = item.getAttribute('id');
+        for (final m in metadata.childElements) {
+          if (m.name.local == 'meta' && m.getAttribute('name') == 'cover') {
+            if (id != null) m.setAttribute('content', id);
+          }
+        }
+        return;
+      }
+      return;
+    }
+  }
+
+  Set<String> _props(XmlElement item) => {
+    for (final v in (item.getAttribute('properties') ?? '').split(' '))
+      if (v.isNotEmpty) v,
+  };
+
+  void _setProps(XmlElement item, Set<String> props) => props.isEmpty
+      ? item.removeAttribute('properties')
+      : item.setAttribute('properties', props.join(' '));
 
   void _addCoverPage() {
     XmlElement? cover;
