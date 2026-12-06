@@ -113,6 +113,23 @@
       return json(job);
     }
     if (p === '/api/jobs') { tickJobs(); return json({ jobs: [...jobs].sort((a, b) => (b.status === 'queued' || b.status === 'running') - (a.status === 'queued' || a.status === 'running') || b.id - a.id) }); }
+    if (p === '/api/jobs/clear' && method === 'POST') {
+      const before = jobs.length;
+      for (let i = jobs.length - 1; i >= 0; i--) if (body.statuses.includes(jobs[i].status)) jobs.splice(i, 1);
+      return json({ deleted: before - jobs.length });
+    }
+    if (p === '/api/jobs/cancel-all' && method === 'POST') {
+      const active = jobs.filter((j) => j.status === 'queued' || j.status === 'running');
+      for (const j of active) { j.status = 'cancelled'; j.finishedAt = iso(now()); j.message = '已由使用者取消'; }
+      return json({ cancelled: active.length });
+    }
+    if ((m = p.match(/^\/api\/jobs\/(\d+)\/retry$/))) {
+      const j = jobs.find((x) => x.id === Number(m[1]));
+      if (!j) return err('這個任務沒有需要重試的分卷', 409);
+      const job = { ...j, id: nextJob++, status: 'queued', progressDone: 0, message: '', createdAt: iso(now()), finishedAt: null, startedAt: null };
+      jobs.unshift(job);
+      return json(job);
+    }
     if ((m = p.match(/^\/api\/jobs\/(\d+)\/cancel$/))) {
       const j = jobs.find((x) => x.id === Number(m[1]));
       if (j) { j.status = 'cancelled'; j.finishedAt = iso(now()); j.message = '已由使用者取消'; }
@@ -133,6 +150,11 @@
         by.get(f.bookId).files.push({ id: f.id, volumes: f.volumes, variant: f.variant, merged: f.merged, size: f.size, createdAt: f.createdAt, url: f.url });
       }
       return json({ books: [...by.values()] });
+    }
+    if (p === '/api/library/delete' && method === 'POST') {
+      const before = files.length;
+      for (let i = files.length - 1; i >= 0; i--) if (body.ids.includes(files[i].id)) files.splice(i, 1);
+      return json({ deleted: before - files.length });
     }
     if ((m = p.match(/^\/api\/library\/(\d+)$/)) && method === 'DELETE') {
       const i = files.findIndex((x) => x.id === Number(m[1]));

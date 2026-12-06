@@ -110,6 +110,9 @@ const state = {
   library: null,
   follows: null,
   libFilter: '',
+  libVariant: 'all',
+  libSel: new Set(),
+  libOpen: new Set(),
 };
 
 const settings = () => state.status?.settings || { defaultTraditional: true, defaultMerge: false, defaultChapterTitle: true };
@@ -532,8 +535,34 @@ function renderJobs(force) {
     loadLibrary(true);
   }
   if (!state.jobs.length) return clear(view, h('div', { class: 'empty' }, '目前沒有下載任務'));
-  clear(view, h('ul', { class: 'list' }, state.jobs.map(jobRow)));
+  clear(view, jobsToolbar(), h('ul', { class: 'list' }, state.jobs.map(jobRow)));
   tickElapsed();
+}
+
+function jobsToolbar() {
+  const count = (pred) => state.jobs.filter(pred).length;
+  const active = count(isActive);
+  const done = count((j) => j.status === 'done');
+  const ended = count((j) => j.status === 'failed' || j.status === 'cancelled');
+  const post = async (url, body, okText) => {
+    try {
+      const res = await api(url, { method: 'POST', body });
+      toast(okText(res), 'ok');
+      loadJobs(); loadStatus();
+    } catch { /* toasted */ }
+  };
+  const clearBtn = (label, statuses, n) => n ? h('button', { type: 'button', class: 'btn small', title: '只清除任務記錄，已下載的檔案會留在書庫',
+    onclick: () => post('/api/jobs/clear', { statuses }, (r) => `已清除 ${r.deleted} 筆記錄`) }, `${label}（${n}）`) : null;
+  return h('div', { class: 'toolbar wrap' },
+    h('span', { class: 'muted small' }, [active ? `${active} 個進行中` : '', done + ended ? `${done + ended} 個已結束` : ''].filter(Boolean).join(' · ')),
+    h('span', { class: 'spacer' }),
+    clearBtn('清除已完成', ['done'], done),
+    clearBtn('清除失敗與取消', ['failed', 'cancelled'], ended),
+    done && ended ? clearBtn('清除全部已結束', ['done', 'failed', 'cancelled'], done + ended) : null,
+    active ? h('button', { type: 'button', class: 'btn small danger', onclick: () => {
+      if (!confirm(`取消全部 ${active} 個進行中與排隊的任務？`)) return;
+      post('/api/jobs/cancel-all', undefined, (r) => `已取消 ${r.cancelled} 個任務`);
+    } }, '全部取消') : null);
 }
 
 function jobRow(j) {
@@ -561,14 +590,19 @@ function jobRow(j) {
       }
       if (!jobFiles(j).length) actions.push(h('a', { class: 'btn small', href: '#/library' }, '到書庫'));
     }
+    if (j.status === 'failed' || j.status === 'cancelled') {
+      actions.push(h('button', { type: 'button', class: 'btn small primary', title: '只重新下載還沒完成的分卷', onclick: async () => {
+        try { await api(`/api/jobs/${j.id}/retry`, { method: 'POST' }); toast('已重新加入下載佇列', 'ok'); loadJobs(); loadStatus(); } catch { /* toasted */ }
+      } }, '重試'));
+    }
     actions.push(h('button', { type: 'button', class: 'btn small', onclick: () => showLog(j) }, '查看記錄'));
-    actions.push(h('button', { type: 'button', class: 'btn small', onclick: async () => {
+    actions.push(h('button', { type: 'button', class: 'btn small', title: '只刪除任務記錄，已下載的檔案會留在書庫', onclick: async () => {
       try { await api(`/api/jobs/${j.id}`, { method: 'DELETE' }); loadJobs(); } catch { /* toasted */ }
-    } }, '刪除'));
+    } }, '刪除記錄'));
   }
 
   return h('li', { class: 'card row' },
-    h('div', { class: 'row-top' }, h('div', { class: 'title' }, j.bookTitle), statusChip),
+    h('div', { class: 'row-top' }, h('a', { class: 'title', href: `#/book/${encodeURIComponent(j.bookId)}`, title: '開啟書籍' }, j.bookTitle), statusChip),
     h('div', { class: 'sub' }, [volText, variant, j.merge ? '合併' : '', j.origin === 'follow' ? '自動追蹤' : ''].filter(Boolean).join(' · ')),
     j.status === 'running' || j.status === 'queued' ? [
       h('div', { class: 'progress' + (j.progressTotal ? '' : ' indet'), role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': pct }, h('i', { style: `width:${pct}%` })),
@@ -630,33 +664,110 @@ function renderLibrary() {
     .map((b) => ({ ...b, files: [...b.files].sort((a, c) => c.createdAt.localeCompare(a.createdAt)) }))
     .filter((b) => b.files.length)
     .sort((a, c) => c.files[0].createdAt.localeCompare(a.files[0].createdAt));
+  const allIds = new Set(books.flatMap((b) => b.files.map((f) => f.id)));
+  for (const id of state.libSel) if (!allIds.has(id)) state.libSel.delete(id);
   if (!books.length) return clear(view, h('div', { class: 'empty' }, '書庫是空的。下載完成的檔案會出現在這裡。'));
 
   const list = h('div', { class: 'list' });
-  const filterInput = h('input', { type: 'search', placeholder: '篩選書名', 'aria-label': '篩選書名', value: state.libFilter });
-  const renderList = () => {
-    const f = state.libFilter.trim().toLowerCase();
-    const shown = books.filter((b) => !f || b.bookTitle.toLowerCase().includes(f));
-    clear(list, shown.length ? shown.map((b) => libBook(b, !!f || books.length === 1)) : h('div', { class: 'empty' }, '沒有符合的書'));
+  const selBar = h('div', { class: 'sel-bar' });
+  const selectAll = h('button', { type: 'button', class: 'btn small' });
+  let visible = [];
+
+  const visibleFiles = () => visible.flatMap((b) => b.files);
+  const renderSel = () => {
+    const ids = [...state.libSel];
+    const files = books.flatMap((b) => b.files).filter((f) => state.libSel.has(f.id));
+    const allShown = visibleFiles().length > 0 && visibleFiles().every((f) => state.libSel.has(f.id));
+    selectAll.textContent = allShown ? '取消全選' : '全選';
+    selBar.hidden = ids.length === 0;
+    if (!ids.length) return clear(selBar);
+    const size = files.reduce((n, f) => n + (f.size || 0), 0);
+    const href = ids.length === 1 ? files[0].url : `/api/library/zip?ids=${ids.join(',')}`;
+    clear(selBar,
+      h('span', { class: 'sel-count' }, `已選 ${ids.length} 個檔案 · ${fmtSize(size)}`),
+      h('span', { class: 'spacer' }),
+      h('button', { type: 'button', class: 'btn small', onclick: () => { state.libSel.clear(); renderList(); } }, '取消選取'),
+      h('button', { type: 'button', class: 'btn small danger', onclick: () => deleteFiles(ids, `刪除選取的 ${ids.length} 個檔案？`) }, '刪除'),
+      h('a', { class: 'btn small primary', href, download: '' }, ids.length === 1 ? '下載' : '打包下載 (ZIP)'));
   };
+
+  const renderList = () => {
+    const q = state.libFilter.trim().toLowerCase();
+    const v = state.libVariant;
+    visible = books
+      .filter((b) => !q || b.bookTitle.toLowerCase().includes(q))
+      .map((b) => ({ ...b, files: b.files.filter((f) => v === 'all' || f.variant === v) }))
+      .filter((b) => b.files.length);
+    const autoOpen = !!q || visible.length === 1;
+    clear(list, visible.length ? visible.map((b) => libBook(b, autoOpen, renderList)) : h('div', { class: 'empty' }, '沒有符合的檔案'));
+    renderSel();
+  };
+
+  selectAll.addEventListener('click', () => {
+    const files = visibleFiles();
+    const allShown = files.every((f) => state.libSel.has(f.id));
+    for (const f of files) allShown ? state.libSel.delete(f.id) : state.libSel.add(f.id);
+    renderList();
+  });
+
+  const filterInput = h('input', { type: 'search', placeholder: '篩選書名', 'aria-label': '篩選書名', value: state.libFilter });
   filterInput.addEventListener('input', () => { state.libFilter = filterInput.value; renderList(); });
-  clear(view, h('div', { class: 'toolbar' }, filterInput), list);
+  const seg = h('div', { class: 'seg', role: 'group', 'aria-label': '版本' },
+    [['all', '全部'], ['tw', '繁'], ['original', '簡']].map(([key, label]) => h('button', {
+      type: 'button', class: state.libVariant === key ? 'on' : '', 'aria-pressed': String(state.libVariant === key),
+      onclick: () => { state.libVariant = key; renderLibrary(); },
+    }, label)));
+  const total = books.reduce((n, b) => n + b.files.length, 0);
+  const totalSize = books.reduce((n, b) => n + b.files.reduce((m, f) => m + (f.size || 0), 0), 0);
+
+  clear(view,
+    h('div', { class: 'toolbar wrap' }, filterInput, seg, selectAll),
+    h('p', { class: 'muted small lib-sum' }, `${books.length} 本書 · ${total} 個檔案 · ${fmtSize(totalSize)}`),
+    list, selBar);
   renderList();
 }
 
-function libBook(b, open) {
-  return h('details', { class: 'lib', open },
-    h('summary', {}, h('span', { class: 't' }, b.bookTitle), h('span', { class: 'chip' }, `${b.files.length} 個檔案`)),
-    b.files.map((f) => h('div', { class: 'file' },
-      h('div', { class: 'f-name' },
-        f.merged ? '合併檔　' : '', f.volumes.join('、'),
-        h('div', { class: 'f-meta' }, `${fmtSize(f.size)} · ${fmtDate(f.createdAt)}`)),
-      h('span', { class: 'chip ' + (f.variant === 'tw' ? 'accent' : '') }, f.variant === 'tw' ? '繁' : '簡'),
-      h('a', { class: 'btn small primary', href: f.url, download: '' }, '下載'),
-      h('button', { type: 'button', class: 'btn small danger', onclick: async () => {
-        if (!confirm(`刪除「${f.volumes.join('、')}」的${f.variant === 'tw' ? '繁體' : '簡體'}檔案？`)) return;
-        try { await api(`/api/library/${f.id}`, { method: 'DELETE' }); loadLibrary(); } catch { /* toasted */ }
-      } }, '刪除'))));
+async function deleteFiles(ids, question) {
+  if (!confirm(question)) return;
+  try {
+    const res = await api('/api/library/delete', { method: 'POST', body: { ids } });
+    for (const id of ids) state.libSel.delete(id);
+    toast(`已刪除 ${res.deleted} 個檔案`, 'ok');
+    loadLibrary();
+  } catch { /* toasted */ }
+}
+
+function libBook(b, autoOpen, rerender) {
+  const ids = b.files.map((f) => f.id);
+  const picked = ids.filter((id) => state.libSel.has(id)).length;
+  const bookCb = h('input', { type: 'checkbox', 'aria-label': `選取「${b.bookTitle}」的全部檔案`, checked: picked === ids.length });
+  bookCb.indeterminate = picked > 0 && picked < ids.length;
+  bookCb.addEventListener('change', () => {
+    for (const id of ids) bookCb.checked ? state.libSel.add(id) : state.libSel.delete(id);
+    rerender();
+  });
+  const size = b.files.reduce((n, f) => n + (f.size || 0), 0);
+  const details = h('details', { class: 'lib', open: autoOpen || state.libOpen.has(b.bookId) },
+    h('summary', {}, bookCb,
+      h('span', { class: 't' }, b.bookTitle),
+      h('span', { class: 'chip' }, `${b.files.length} 個檔案 · ${fmtSize(size)}`)),
+    h('div', { class: 'lib-actions' },
+      h('a', { class: 'btn small', href: `#/book/${encodeURIComponent(b.bookId)}` }, '開啟書籍'),
+      h('button', { type: 'button', class: 'btn small danger', onclick: () => deleteFiles(ids, `刪除「${b.bookTitle}」的 ${ids.length} 個檔案？`) }, '刪除這本')),
+    b.files.map((f) => {
+      const cb = h('input', { type: 'checkbox', 'aria-label': '選取', checked: state.libSel.has(f.id) });
+      cb.addEventListener('change', () => { cb.checked ? state.libSel.add(f.id) : state.libSel.delete(f.id); rerender(); });
+      return h('div', { class: 'file' },
+        h('label', { class: 'f-pick' }, cb,
+          h('div', { class: 'f-name' },
+            f.merged ? '合併檔　' : '', f.volumes.join('、'),
+            h('div', { class: 'f-meta' }, `${fmtSize(f.size)} · ${fmtDate(f.createdAt)}`))),
+        h('span', { class: 'chip ' + (f.variant === 'tw' ? 'accent' : '') }, f.variant === 'tw' ? '繁' : '簡'),
+        h('a', { class: 'btn small primary', href: f.url, download: '' }, '下載'),
+        h('button', { type: 'button', class: 'btn small danger', onclick: () => deleteFiles([f.id], `刪除「${f.volumes.join('、')}」的${f.variant === 'tw' ? '繁體' : '簡體'}檔案？`) }, '刪除'));
+    }));
+  details.addEventListener('toggle', () => { details.open ? state.libOpen.add(b.bookId) : state.libOpen.delete(b.bookId); });
+  return details;
 }
 
 // ---------- follows ----------

@@ -8,6 +8,7 @@ Self-hosted web service for searching 嗶哩輕小說 (bilinovel / linovelib) an
 - **Download state**: skips volumes already downloaded and flags volumes whose chapter list changed.
 - **Follow books**: a daily check for new or changed volumes, with optional auto-download.
 - **EPUB fixes**: correct `dc:language` and image media types, replace obsolete `<center>`.
+- **Management**: retry failed jobs (unfinished volumes only), bulk-clear job records, and multi-select library files to delete or download as one ZIP.
 - **Upstream release notice** in the UI.
 
 ## Run

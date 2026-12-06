@@ -194,3 +194,18 @@ dialog form { display: block; }
   .bar { padding-left: 12px; padding-right: 4px; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+.toolbar.wrap { flex-wrap: wrap; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex: none; }
+.seg button { background: transparent; border: 0; color: var(--muted); padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button.on { background: var(--accent-soft); color: var(--accent); }
+.lib-sum { margin: -4px 0 10px; }
+.lib-actions { display: flex; gap: 6px; padding: 0 14px 10px; }
+.file .f-pick { display: flex; gap: 10px; align-items: center; flex: 1 1 160px; min-width: 0; cursor: pointer; }
+.sel-bar { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: 0 -4px 16px rgb(0 0 0 / .15); }
+.sel-bar[hidden] { display: none; }
+.sel-bar .spacer { flex: 1; }
+.sel-count { font-weight: 600; }
+a.title { color: inherit; text-decoration: none; }
+a.title:hover { text-decoration: underline; }

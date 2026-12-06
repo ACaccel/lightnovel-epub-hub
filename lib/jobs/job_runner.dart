@@ -125,6 +125,61 @@ class JobRunner {
     return true;
   }
 
+  /// Deletes every finished job whose status is in [statuses]; returns the
+  /// number removed. Downloaded files are not touched.
+  int clearFinished(Set<String> statuses) {
+    final ids = db
+        .select(
+          "SELECT id, status FROM jobs WHERE status IN ('done','failed','cancelled')",
+        )
+        .where((r) => statuses.contains(r['status']))
+        .map((r) => r['id'] as int)
+        .toList();
+    return ids.where(delete).length;
+  }
+
+  /// Cancels the running job and everything queued; returns how many.
+  int cancelAll() {
+    final ids = db
+        .select("SELECT id FROM jobs WHERE status IN ('queued','running')")
+        .map((r) => r['id'] as int)
+        .toList();
+    return ids.where(cancel).length;
+  }
+
+  /// The job to enqueue to retry a failed or cancelled job, limited to the
+  /// volumes it did not finish. Returns null when nothing is left to retry.
+  NewJob? retryOf(int id) {
+    final rows = db.select(
+      "SELECT * FROM jobs WHERE id = ? AND status IN ('failed','cancelled')",
+      [id],
+    );
+    if (rows.isEmpty) return null;
+    final row = rows.first;
+    final volumes = (jsonDecode(row['volumes_json'] as String) as List)
+        .cast<String>();
+    final merge = row['merge'] == 1;
+    final finished = merge
+        ? const <String>{}
+        : db
+              .select('SELECT volume_name FROM downloads WHERE job_id = ?', [
+                id,
+              ])
+              .map((r) => r['volume_name'] as String)
+              .toSet();
+    final remaining = volumes.where((v) => !finished.contains(v)).toList();
+    if (remaining.isEmpty) return null;
+    return NewJob(
+      bookId: row['book_id'] as int,
+      bookTitle: row['book_title'] as String,
+      volumes: remaining,
+      merge: merge && remaining.length > 1,
+      chapterTitle: row['chapter_title'] == 1,
+      traditional: row['traditional'] == 1,
+      origin: row['origin'] as String,
+    );
+  }
+
   Future<void> _pump() async {
     if (_pumping) return;
     _pumping = true;

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive_io.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart';
@@ -59,11 +60,16 @@ class Api {
       ..get('/api/books/<id|\\d+>', _book)
       ..post('/api/jobs', _createJob)
       ..get('/api/jobs', _listJobs)
+      ..post('/api/jobs/clear', _clearJobs)
+      ..post('/api/jobs/cancel-all', _cancelAllJobs)
       ..post('/api/jobs/<id|\\d+>/cancel', _cancelJob)
+      ..post('/api/jobs/<id|\\d+>/retry', _retryJob)
       ..delete('/api/jobs/<id|\\d+>', _deleteJob)
       ..get('/api/jobs/<id|\\d+>/log', _jobLog)
       ..get('/api/library', _library)
       ..delete('/api/library/<id|\\d+>', _deleteDownload)
+      ..post('/api/library/delete', _deleteDownloads)
+      ..get('/api/library/zip', _zipDownloads)
       ..get('/files/<id|\\d+>', _file)
       ..get('/api/follows', _listFollows)
       ..post('/api/follows/check', _checkFollows)
@@ -354,6 +360,27 @@ class Api {
     };
   }
 
+  Future<Response> _clearJobs(Request req) async {
+    final body = await _body(req);
+    final statuses = (body['statuses'] as List?)?.whereType<String>().toSet();
+    if (statuses == null || statuses.isEmpty) {
+      return _error(400, '請指定要清除的狀態');
+    }
+    return _json({'deleted': runner.clearFinished(statuses)});
+  }
+
+  Response _cancelAllJobs(Request _) =>
+      _json({'cancelled': runner.cancelAll()});
+
+  Future<Response> _retryJob(Request _, String id) async {
+    final job = runner.retryOf(int.parse(id));
+    if (job == null) return _error(409, '這個任務沒有需要重試的分卷');
+    final newId = runner.enqueue(job);
+    final row = db.select('SELECT * FROM jobs WHERE id = ?', [newId]).first;
+    final tw = await display.lookup([job.bookTitle, ...job.volumes]);
+    return _json(_jobJson(row, tw));
+  }
+
   Response _cancelJob(Request _, String id) => runner.cancel(int.parse(id))
       ? _json({'ok': true})
       : _error(409, '這個任務已經結束');
@@ -421,12 +448,80 @@ class Api {
   Response _deleteDownload(Request _, String id) {
     final rel = _downloadPath(int.parse(id));
     if (rel == null) return _error(404, '找不到這個檔案');
+    _removeDownload(rel);
+    return _json({'ok': true});
+  }
+
+  Future<Response> _deleteDownloads(Request req) async {
+    final ids = _ids((await _body(req))['ids']);
+    if (ids.isEmpty) return _error(400, '請選擇要刪除的檔案');
+    var deleted = 0;
+    for (final id in ids) {
+      final rel = _downloadPath(id);
+      if (rel == null) continue;
+      _removeDownload(rel);
+      deleted++;
+    }
+    return _json({'deleted': deleted});
+  }
+
+  void _removeDownload(String rel) {
     final file = File(p.join(runner.libraryDir, rel));
     if (file.existsSync()) file.deleteSync();
     final dir = file.parent;
     if (dir.existsSync() && dir.listSync().isEmpty) dir.deleteSync();
     db.execute('DELETE FROM downloads WHERE file_path = ?', [rel]);
-    return _json({'ok': true});
+  }
+
+  /// Bundles the selected EPUBs (stored, since EPUBs are already compressed)
+  /// into a temporary ZIP that is deleted once it has been streamed.
+  Future<Response> _zipDownloads(Request req) async {
+    final ids = _ids((req.url.queryParameters['ids'] ?? '').split(','));
+    final paths = {for (final id in ids) ?_downloadPath(id)}
+        .where((rel) => File(p.join(runner.libraryDir, rel)).existsSync())
+        .toList();
+    if (paths.isEmpty) return _error(404, '找不到選取的檔案');
+    final tmpDir = Directory(p.join(dataDir, 'cache', 'zip'))
+      ..createSync(recursive: true);
+    // Leftovers from interrupted downloads.
+    final stale = DateTime.now().subtract(const Duration(hours: 1));
+    for (final f in tmpDir.listSync().whereType<File>()) {
+      if (f.statSync().modified.isBefore(stale)) f.deleteSync();
+    }
+    final zipPath = p.join(
+      tmpDir.path,
+      '${DateTime.now().microsecondsSinceEpoch}.zip',
+    );
+    final encoder = ZipFileEncoder()
+      ..create(zipPath, level: ZipFileEncoder.store);
+    try {
+      for (final rel in paths) {
+        await encoder.addFile(File(p.join(runner.libraryDir, rel)), rel);
+      }
+    } finally {
+      await encoder.close();
+    }
+    final zip = File(zipPath);
+    final books = paths.map((rel) => p.split(rel).first).toSet();
+    final name = books.length == 1 ? '${books.single}.zip' : '輕小說.zip';
+    final controller = StreamController<List<int>>();
+    zip.openRead().listen(
+      controller.add,
+      onError: controller.addError,
+      onDone: () {
+        controller.close();
+        if (zip.existsSync()) zip.deleteSync();
+      },
+    );
+    return Response.ok(
+      controller.stream,
+      headers: {
+        'Content-Type': 'application/zip',
+        'Content-Length': '${zip.lengthSync()}',
+        'Content-Disposition':
+            "attachment; filename=\"books.zip\"; filename*=UTF-8''${Uri.encodeComponent(name)}",
+      },
+    );
   }
 
   Response _file(Request _, String id) {
@@ -519,6 +614,12 @@ class Api {
     return _json({'ok': true});
   }
 }
+
+List<int> _ids(Object? raw) => [
+  if (raw is List)
+    for (final v in raw)
+      if (v is int) v else if (int.tryParse('$v') case final int id) id,
+];
 
 String? _tw(String Function(String) tw, Object? text) =>
     text is String ? tw(text) : null;
