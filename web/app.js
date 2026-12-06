@@ -118,6 +118,12 @@ const settings = () => state.status?.settings || { defaultTraditional: true, def
 
 const TABS = ['search', 'jobs', 'library', 'follows'];
 
+const OPTION_HINTS = {
+  traditional: '用 OpenCC 轉成台灣繁體字形，不替換用語；原本就是繁體的書不受影響',
+  merge: '選了多卷時打包成一個 EPUB；不勾則每卷一個檔案',
+  chapterTitle: '在每章內文最上方加上章節名稱',
+};
+
 function parseHash() {
   const raw = location.hash.replace(/^#\/?/, '');
   const [path, query = ''] = raw.split('?');
@@ -363,7 +369,7 @@ function renderPanel() {
   const countEl = h('span', { class: 'muted small' });
   const dlBtn = h('button', { type: 'button', class: 'btn primary' });
   const mergeInput = h('input', { type: 'checkbox' });
-  const mergeLabel = h('label', { class: 'switch' }, mergeInput, h('span', {}, '合併成單一檔案'));
+  const mergeLabel = h('label', { class: 'switch', title: OPTION_HINTS.merge }, mergeInput, h('span', {}, '合併成單一檔案'));
 
   const refresh = () => {
     const n = bk.selected.size;
@@ -386,7 +392,7 @@ function renderPanel() {
     const dl = v.downloaded || {};
     const got = dl.original && dl.tw ? '簡/繁' : dl.tw ? '繁' : dl.original ? '簡' : '';
     return h('li', {}, h('label', {}, cb,
-      h('span', { class: 'name' }, v.name, h('span', { class: 'count' }, `  ${v.chapterCount} 章`)),
+      h('span', { class: 'name' }, v.label || v.name, h('span', { class: 'count' }, `  ${v.chapterCount} 章`)),
       got ? h('span', { class: 'chip ok' }, `已下載 ${got}`) : null,
       v.updated ? h('span', { class: 'chip warn' }, '有更新') : null));
   };
@@ -397,7 +403,7 @@ function renderPanel() {
       if (key === 'traditional' && !bk.touched) applyDefaultSelection();
       refresh();
     } });
-    return h('label', { class: 'switch' }, cb, h('span', {}, label));
+    return h('label', { class: 'switch', title: OPTION_HINTS[key] }, cb, h('span', {}, label));
   };
   mergeInput.addEventListener('change', () => { bk.opts.merge = mergeInput.checked; });
 
@@ -417,7 +423,7 @@ function renderPanel() {
 
   // Follow controls
   const followCb = h('input', { type: 'checkbox', checked: !!d.follow });
-  const autoCb = h('input', { type: 'checkbox', checked: !!d.follow?.autoDownload, disabled: !d.follow });
+  const autoCb = h('input', { type: 'checkbox', checked: !!d.follow?.autoDownload });
   const saveFollow = async () => {
     try {
       if (followCb.checked) {
@@ -431,12 +437,17 @@ function renderPanel() {
       followCb.checked = !!d.follow;
       autoCb.checked = !!d.follow?.autoDownload;
     }
-    autoCb.disabled = !d.follow;
-    if (!d.follow) autoCb.checked = false;
     loadStatus();
   };
-  followCb.addEventListener('change', saveFollow);
-  autoCb.addEventListener('change', saveFollow);
+  // Auto-download implies following; unfollowing also stops auto-download.
+  followCb.addEventListener('change', () => {
+    if (!followCb.checked) autoCb.checked = false;
+    saveFollow();
+  });
+  autoCb.addEventListener('change', () => {
+    if (autoCb.checked) followCb.checked = true;
+    saveFollow();
+  });
 
   const intro = h('p', { class: 'intro' + (bk.introOpen ? '' : ' clamp') }, d.intro || '');
   const introBtn = h('button', { type: 'button', class: 'btn link small', onclick: () => {
@@ -457,7 +468,8 @@ function renderPanel() {
     d.intro ? [intro, introBtn] : null,
     h('div', { class: 'follow-box' },
       h('label', { class: 'switch' }, followCb, h('span', {}, '追蹤更新')),
-      h('label', { class: 'switch sub' }, autoCb, h('span', {}, '自動下載新卷'))),
+      h('label', { class: 'switch sub' }, autoCb, h('span', {}, '自動下載新卷')),
+      h('p', { class: 'hint' }, '每天檢查一次。追蹤：有新卷時在「追蹤」分頁提醒；自動下載：同時把新卷加入下載。')),
     h('div', { class: 'sec-head' },
       h('h3', {}, '分卷'), countEl,
       h('button', { type: 'button', class: 'btn link small', onclick: () => select(() => true) }, '全選'),
@@ -502,11 +514,10 @@ function schedulePoll() {
 }
 
 function jobFiles(job) {
-  if (!state.library) return [];
+  if (!state.library || !job.downloadIds?.length) return [];
   const entry = state.library.find((b) => String(b.bookId) === String(job.bookId));
   if (!entry) return [];
-  const since = new Date(job.createdAt).getTime() - 1000;
-  return entry.files.filter((f) => new Date(f.createdAt).getTime() >= since && f.volumes.some((v) => job.volumes.includes(v)));
+  return entry.files.filter((f) => job.downloadIds.includes(f.id));
 }
 
 function renderJobs(force) {

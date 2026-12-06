@@ -4,6 +4,7 @@ Self-hosted web service for searching 嗶哩輕小說 (bilinovel / linovelib) an
 
 - **Local search**: an index of the site's book list (~5,500 books). The site's own search requires a captcha.
 - **Traditional Chinese option**: OpenCC `s2tw` (Taiwan glyphs, no phrase rewriting); books already in Traditional are left as is.
+- **Traditional UI**: titles, tags, intros and volume names are shown through `s2tw` (display only; requests keep the site's original names).
 - **Download state**: skips volumes already downloaded and flags volumes whose chapter list changed.
 - **Follow books**: a daily check for new or changed volumes, with optional auto-download.
 - **EPUB fixes**: correct `dc:language` and image media types, replace obsolete `<center>`.

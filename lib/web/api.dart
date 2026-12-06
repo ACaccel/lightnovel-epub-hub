@@ -14,6 +14,7 @@ import '../catalog/normalize.dart';
 import '../catalog/search.dart';
 import '../follow/follow_checker.dart';
 import '../jobs/job_runner.dart';
+import '../text/display_text.dart';
 import '../update/upstream_check.dart';
 import '../upstream/adapter.dart';
 
@@ -32,6 +33,7 @@ class Api {
   final FollowChecker follows;
   final UpstreamCheck upstream;
   final Future<NovelInfo> Function(int bookId) fetchNovel;
+  final DisplayText display;
   final http.Client _http = http.Client();
 
   final Map<int, (DateTime, NovelInfo)> _novelCache = {};
@@ -45,7 +47,8 @@ class Api {
     required this.follows,
     required this.upstream,
     required this.fetchNovel,
-  });
+    DisplayText? display,
+  }) : display = display ?? DisplayText();
 
   Router get router {
     final r = Router()
@@ -146,10 +149,26 @@ class Api {
     if (ref != null) return _json({'type': 'book', 'id': ref});
     if (q.isEmpty) return _json({'type': 'results', 'items': []});
     final normalized = (await normalizeAll([q])).single;
-    final items = searchBooks(
-      db,
-      normalized,
-    ).map((b) => {...b, 'cover': '/api/covers/${b['id']}'}).toList();
+    final books = searchBooks(db, normalized);
+    final tw = await display.lookup([
+      for (final b in books) ...[
+        b['title'] as String?,
+        b['author'] as String?,
+        b['status'] as String?,
+        ...(b['tags'] as List).cast<String>(),
+      ],
+    ]);
+    final items = [
+      for (final b in books)
+        {
+          ...b,
+          'title': _tw(tw, b['title']),
+          'author': _tw(tw, b['author']),
+          'status': _tw(tw, b['status']),
+          'tags': [for (final t in (b['tags'] as List).cast<String>()) tw(t)],
+          'cover': '/api/covers/${b['id']}',
+        },
+    ];
     return _json({'type': 'results', 'items': items});
   }
 
@@ -168,19 +187,29 @@ class Api {
     final follow = db.select('SELECT * FROM follows WHERE book_id = ?', [
       bookId,
     ]);
+    final tw = await display.lookup([
+      info.title,
+      info.author,
+      info.status,
+      info.description,
+      info.publisher,
+      ...info.tags,
+      for (final v in info.volumes) v.name,
+    ]);
     return _json({
       'id': bookId,
-      'title': info.title,
-      'author': info.author,
-      'status': info.status,
-      'tags': info.tags,
-      'intro': info.description ?? '',
-      'publisher': info.publisher,
+      'title': tw(info.title),
+      'author': tw(info.author),
+      'status': tw(info.status),
+      'tags': [for (final t in info.tags) tw(t)],
+      'intro': tw(info.description ?? ''),
+      'publisher': info.publisher == null ? null : tw(info.publisher!),
       'cover': '/api/covers/$bookId',
       'volumes': [
         for (final v in info.volumes)
           {
             'name': v.name,
+            'label': tw(v.name),
             'chapterCount': v.chapterCount,
             'downloaded': {
               'original': states[v.name]!.original,
@@ -270,12 +299,12 @@ class Api {
         traditional: body['traditional'] == true,
       ),
     );
-    return _json(
-      _jobJson(db.select('SELECT * FROM jobs WHERE id = ?', [id]).first),
-    );
+    final row = db.select('SELECT * FROM jobs WHERE id = ?', [id]).first;
+    final tw = await display.lookup([title, ...volumes]);
+    return _json(_jobJson(row, tw));
   }
 
-  Response _listJobs(Request _) {
+  Future<Response> _listJobs(Request _) async {
     final active = db.select(
       "SELECT * FROM jobs WHERE status IN ('running','queued') "
       "ORDER BY status = 'running' DESC, id",
@@ -284,14 +313,20 @@ class Api {
       "SELECT * FROM jobs WHERE status NOT IN ('running','queued') "
       'ORDER BY id DESC LIMIT 50',
     );
-    return _json({
-      'jobs': [
-        for (final r in [...active, ...finished]) _jobJson(r),
+    final rows = [...active, ...finished];
+    final tw = await display.lookup([
+      for (final r in rows) ...[
+        r['book_title'] as String?,
+        r['current_label'] as String?,
+        ...(jsonDecode(r['volumes_json'] as String) as List).cast<String>(),
       ],
+    ]);
+    return _json({
+      'jobs': [for (final r in rows) _jobJson(r, tw)],
     });
   }
 
-  Map<String, Object?> _jobJson(Row r) {
+  Map<String, Object?> _jobJson(Row r, String Function(String) tw) {
     final files = db.select(
       'SELECT MIN(id) id, variant FROM downloads WHERE job_id = ? GROUP BY file_path',
       [r['id']],
@@ -299,15 +334,18 @@ class Api {
     return {
       'id': r['id'],
       'bookId': r['book_id'],
-      'bookTitle': r['book_title'],
-      'volumes': jsonDecode(r['volumes_json'] as String),
+      'bookTitle': _tw(tw, r['book_title']),
+      'volumes': [
+        for (final v in jsonDecode(r['volumes_json'] as String) as List)
+          tw(v as String),
+      ],
       'merge': r['merge'] == 1,
       'traditional': r['traditional'] == 1,
       'origin': r['origin'],
       'status': r['status'],
       'progressDone': r['progress_done'],
       'progressTotal': r['progress_total'],
-      'currentLabel': r['current_label'],
+      'currentLabel': _tw(tw, r['current_label']),
       'message': r['message'],
       'createdAt': r['created_at'],
       'startedAt': r['started_at'],
@@ -335,26 +373,34 @@ class Api {
 
   // ---- library ----
 
-  Response _library(Request _) {
+  Future<Response> _library(Request _) async {
     final rows = db.select(
       'SELECT MIN(id) id, book_id, book_title, file_path, variant, merged, '
       'file_size, MAX(created_at) created_at, '
       "GROUP_CONCAT(volume_name, '\u0001') volumes "
       'FROM downloads GROUP BY file_path ORDER BY created_at DESC',
     );
+    final tw = await display.lookup([
+      for (final r in rows) ...[
+        r['book_title'] as String?,
+        ...(r['volumes'] as String).split('\u0001'),
+      ],
+    ]);
     final books = <int, Map<String, Object?>>{};
     for (final r in rows) {
       final book = books.putIfAbsent(
         r['book_id'] as int,
         () => {
           'bookId': r['book_id'],
-          'bookTitle': r['book_title'],
+          'bookTitle': _tw(tw, r['book_title']),
           'files': [],
         },
       );
       (book['files'] as List).add({
         'id': r['id'],
-        'volumes': (r['volumes'] as String).split('\u0001'),
+        'volumes': [
+          for (final v in (r['volumes'] as String).split('\u0001')) tw(v),
+        ],
         'variant': r['variant'],
         'merged': r['merged'] == 1,
         'size': r['file_size'],
@@ -401,21 +447,27 @@ class Api {
 
   // ---- follows ----
 
-  Response _listFollows(Request _) {
+  Future<Response> _listFollows(Request _) async {
     final rows = db.select(
       'SELECT * FROM follows ORDER BY has_update DESC, book_title',
     );
+    final tw = await display.lookup([
+      for (final r in rows) ...[
+        r['book_title'] as String?,
+        r['update_summary'] as String?,
+      ],
+    ]);
     return _json({
       'checking': follows.isRunning,
       'follows': [
         for (final r in rows)
           {
             'bookId': r['book_id'],
-            'bookTitle': r['book_title'],
+            'bookTitle': _tw(tw, r['book_title']),
             'autoDownload': r['auto_download'] == 1,
             'traditional': r['traditional'] == 1,
             'hasUpdate': r['has_update'] == 1,
-            'updateSummary': r['update_summary'],
+            'updateSummary': _tw(tw, r['update_summary']),
             'lastCheckedAt': r['last_checked_at'],
           },
       ],
@@ -467,6 +519,9 @@ class Api {
     return _json({'ok': true});
   }
 }
+
+String? _tw(String Function(String) tw, Object? text) =>
+    text is String ? tw(text) : null;
 
 Response _json(Object? data, {int status = 200}) => Response(
   status,
