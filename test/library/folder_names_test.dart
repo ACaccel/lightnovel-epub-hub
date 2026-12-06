@@ -31,6 +31,27 @@ void main() {
       );
     });
 
+    test('marks vertical files after the variant marker', () async {
+      expect(
+        await libraryFileName(
+          'ABC 1.epub',
+          traditional: false,
+          vertical: true,
+          convert: _fake,
+        ),
+        'ABC 1（簡）（直排）.epub',
+      );
+      expect(
+        await libraryFileName(
+          '来 上册.epub',
+          traditional: true,
+          vertical: true,
+          convert: _fake,
+        ),
+        '來 上冊（直排）.epub',
+      );
+    });
+
     test('folder name is always Traditional', () async {
       expect(await libraryFolderName('来自/书', convert: _fake), '來自_書');
     });

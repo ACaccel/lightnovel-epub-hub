@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
 import '../text/opencc.dart';
+import 'layout.dart';
 import 'script_detect.dart';
 
 class PostprocessResult {
@@ -30,11 +31,14 @@ class PostprocessResult {
 /// Corrects `dc:language` and xhtml language attributes, repairs image media
 /// types by sniffing bytes (hrefs are kept), and, when [toTraditional] is set
 /// and the text is not already Traditional, converts all human-readable text
-/// with OpenCC `s2tw`. Entries that need no change are copied unchanged.
+/// with OpenCC `s2tw`. Then applies the book layout ([applyLayout]), in
+/// vertical writing when [vertical] is set. Entries that need no change are
+/// copied unchanged.
 Future<PostprocessResult> postprocessEpub(
   String inputPath,
   String outputPath, {
   required bool toTraditional,
+  bool vertical = false,
 }) async {
   final input = ZipDecoder().decodeBytes(await File(inputPath).readAsBytes());
   final entries = <String, ArchiveFile>{
@@ -100,6 +104,13 @@ Future<PostprocessResult> postprocessEpub(
     if (!e.key.toLowerCase().endsWith('.opf')) continue;
     if (_fixOpf(e.key, e.value, entries, language)) changed.add(e.key);
   }
+  final added = applyLayout(
+    xhtmlDocs: xhtmlDocs,
+    xmlDocs: xmlDocs,
+    changed: changed,
+    language: language,
+    vertical: vertical,
+  );
 
   final output = Archive();
   final mimetype = entries['mimetype'];
@@ -122,6 +133,12 @@ Future<PostprocessResult> postprocessEpub(
     }
     output.add(
       ArchiveFile.bytes(e.key, bytes)..compression = CompressionType.deflate,
+    );
+  }
+  for (final e in added.entries) {
+    if (entries.containsKey(e.key)) continue;
+    output.add(
+      ArchiveFile.bytes(e.key, e.value)..compression = CompressionType.deflate,
     );
   }
 

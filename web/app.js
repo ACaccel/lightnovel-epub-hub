@@ -115,7 +115,7 @@ const state = {
   libOpen: new Set(),
 };
 
-const settings = () => state.status?.settings || { defaultMerge: false };
+const settings = () => state.status?.settings || { defaultMerge: false, defaultVertical: false };
 
 // ---------- routing ----------
 
@@ -331,7 +331,7 @@ async function loadBook() {
     if (bk !== session) return;
     session.data = data;
     const s = settings();
-    session.opts = { merge: s.defaultMerge, traditional: true };
+    session.opts = { merge: s.defaultMerge, traditional: true, vertical: s.defaultVertical };
     applyDefaultSelection();
   } catch (e) {
     if (bk !== session) return;
@@ -422,6 +422,7 @@ function renderPanel() {
       await api('/api/jobs', { method: 'POST', body: {
         bookId: d.id, volumes, merge: bk.opts.merge && volumes.length > 1,
         traditional: bk.opts.traditional,
+        vertical: bk.opts.vertical,
       } });
       toast('已加入下載佇列', 'ok', { href: '#/jobs', text: '查看' });
       loadJobs();
@@ -490,7 +491,7 @@ function renderPanel() {
     // Options live in the sticky bar so they stay visible next to the button
     // even when the volume list is long.
     h('div', { class: 'dl-bar' },
-      h('div', { class: 'options' }, opt('traditional', '轉成繁體'), mergeLabel),
+      h('div', { class: 'options' }, opt('traditional', '轉成繁體'), opt('vertical', '直排'), mergeLabel),
       dlBtn)));
   refresh();
 }
@@ -593,6 +594,7 @@ function volumeSummary(j) {
 function jobTags(j) {
   return [
     j.traditional ? null : h('span', { class: 'chip' }, '簡'),
+    j.vertical ? h('span', { class: 'chip' }, '直排') : null,
     j.merge ? h('span', { class: 'chip' }, '合併') : null,
     j.origin === 'follow' ? h('span', { class: 'chip' }, '自動') : null,
   ];
@@ -795,6 +797,7 @@ function libBook(b, autoOpen, rerender) {
             f.merged ? '合併檔　' : '', f.volumes.join('、'),
             h('div', { class: 'f-meta' }, `${fmtSize(f.size)} · ${fmtDate(f.createdAt)}`))),
         f.variant === 'tw' ? null : h('span', { class: 'chip' }, '簡'),
+        f.vertical ? h('span', { class: 'chip' }, '直排') : null,
         h('a', { class: 'btn small primary', href: f.url, download: '' }, '下載'),
         h('button', { type: 'button', class: 'btn small danger', onclick: () => deleteFiles([f.id], `刪除「${f.volumes.join('、')}」的${f.variant === 'tw' ? '' : '簡體'}檔案？`) }, '刪除'));
     }));
@@ -849,7 +852,7 @@ function renderFollows() {
 
 function initSettings() {
   const dlg = $('#dlg-settings');
-  const map = { '#set-merge': 'defaultMerge' };
+  const map = { '#set-vertical': 'defaultVertical', '#set-merge': 'defaultMerge' };
   $('#btn-settings').addEventListener('click', () => {
     const s = settings();
     for (const [sel, key] of Object.entries(map)) $(sel).checked = !!s[key];

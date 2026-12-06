@@ -22,6 +22,7 @@ class NewJob {
   final List<String> volumes;
   final bool merge;
   final bool traditional;
+  final bool vertical;
   final String origin;
 
   const NewJob({
@@ -30,6 +31,7 @@ class NewJob {
     required this.volumes,
     required this.merge,
     required this.traditional,
+    this.vertical = false,
     this.origin = 'manual',
   });
 }
@@ -73,13 +75,15 @@ class JobRunner {
   int enqueue(NewJob job) {
     db.execute(
       'INSERT INTO jobs (book_id, book_title, volumes_json, merge, '
-      'traditional, origin, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      'traditional, vertical, origin, created_at) '
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
       [
         job.bookId,
         job.bookTitle,
         jsonEncode(job.volumes),
         job.merge ? 1 : 0,
         job.traditional ? 1 : 0,
+        job.vertical ? 1 : 0,
         job.origin,
         nowIso(),
       ],
@@ -172,6 +176,7 @@ class JobRunner {
       volumes: remaining,
       merge: merge && remaining.length > 1,
       traditional: row['traditional'] == 1,
+      vertical: row['vertical'] == 1,
       origin: row['origin'] as String,
     );
   }
@@ -202,6 +207,7 @@ class JobRunner {
           .cast<String>(),
       merge: row['merge'] == 1,
       traditional: row['traditional'] == 1,
+      vertical: row['vertical'] == 1,
       workDir: dir.path,
       libraryDir: libraryDir,
     );
@@ -308,8 +314,9 @@ class JobRunner {
       for (final v in volumes) {
         db.execute(
           'INSERT INTO downloads (book_id, book_title, volume_name, volume_key, '
-          'chapter_count, variant, merged, file_path, file_size, job_id, created_at) '
-          'VALUES (?, (SELECT book_title FROM jobs WHERE id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          'chapter_count, variant, vertical, merged, file_path, file_size, '
+          'job_id, created_at) VALUES (?, (SELECT book_title FROM jobs '
+          'WHERE id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
           [
             spec.bookId,
             jobId,
@@ -317,6 +324,7 @@ class JobRunner {
             v['key'],
             v['chapterCount'],
             variant,
+            spec.vertical ? 1 : 0,
             merged ? 1 : 0,
             path,
             event['size'],
