@@ -19,7 +19,7 @@ import '../text/display_text.dart';
 import '../update/upstream_check.dart';
 import '../upstream/adapter.dart';
 
-const _settingsDefaults = {'defaultTraditional': false, 'defaultMerge': false};
+const _settingsDefaults = {'defaultMerge': false};
 
 /// JSON API consumed by web/app.js; see .plan task 00 for the contract.
 class Api {
@@ -297,7 +297,7 @@ class Api {
         bookTitle: title,
         volumes: volumes,
         merge: body['merge'] == true && volumes.length > 1,
-        traditional: body['traditional'] == true,
+        traditional: body['traditional'] != false,
       ),
     );
     final row = db.select('SELECT * FROM jobs WHERE id = ?', [id]).first;
@@ -587,12 +587,12 @@ class Api {
         bookId,
         title,
         body['autoDownload'] == true ? 1 : 0,
-        body['traditional'] == true ? 1 : 0,
+        body['traditional'] != false ? 1 : 0,
       ],
     );
     return _json({
       'autoDownload': body['autoDownload'] == true,
-      'traditional': body['traditional'] == true,
+      'traditional': body['traditional'] != false,
     });
   }
 

@@ -1,13 +1,19 @@
+import '../text/display_text.dart';
 import '../text/opencc.dart';
 
 /// Converts a file or folder name to Traditional Chinese, keeping its
 /// extension untouched.
-Future<String> traditionalFileName(String name) async {
+Future<String> traditionalFileName(
+  String name, {
+  TextConverter? convert,
+}) async {
   final dot = name.lastIndexOf('.');
   final hasExt = dot > 0 && dot < name.length - 1 && name.length - dot <= 6;
   final base = hasExt ? name.substring(0, dot) : name;
   final ext = hasExt ? name.substring(dot) : '';
-  final converted = (await openccConvert([base], 's2tw')).single;
+  final converted = (await (convert ?? (i) => openccConvert(i, 's2tw'))([
+    base,
+  ])).single;
   return '$converted$ext';
 }
 

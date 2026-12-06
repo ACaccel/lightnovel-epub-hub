@@ -38,7 +38,7 @@
   }));
 
   const follows = new Map([[books[0].id, { bookId: books[0].id, bookTitle: books[0].title, autoDownload: false, traditional: true, hasUpdate: true, updateSummary: '新增 第5卷', lastCheckedAt: iso(now() - 3600e3) }]]);
-  let settings = { defaultTraditional: true, defaultMerge: false };
+  let settings = { defaultMerge: false };
   const t0 = now();
   const index = { state: 'building', pagesDone: 0, pagesTotal: 40, bookCount: 0 };
   const jobs = [

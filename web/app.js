@@ -115,7 +115,7 @@ const state = {
   libOpen: new Set(),
 };
 
-const settings = () => state.status?.settings || { defaultTraditional: true, defaultMerge: false };
+const settings = () => state.status?.settings || { defaultMerge: false };
 
 // ---------- routing ----------
 
@@ -321,7 +321,7 @@ async function loadBook() {
     if (bk !== session) return;
     session.data = data;
     const s = settings();
-    session.opts = { merge: s.defaultMerge, traditional: s.defaultTraditional };
+    session.opts = { merge: s.defaultMerge, traditional: true };
     applyDefaultSelection();
   } catch (e) {
     if (bk !== session) return;
@@ -388,10 +388,10 @@ function renderPanel() {
     } });
     checks.set(v.name, cb);
     const dl = v.downloaded || {};
-    const got = dl.original && dl.tw ? '簡/繁' : dl.tw ? '繁' : dl.original ? '簡' : '';
+    const got = dl.tw ? '已下載' : dl.original ? '已下載簡體' : '';
     return h('li', {}, h('label', {}, cb,
       h('span', { class: 'name' }, v.label || v.name, h('span', { class: 'count' }, `  ${v.chapterCount} 章`)),
-      got ? h('span', { class: 'chip ok' }, `已下載 ${got}`) : null,
+      got ? h('span', { class: 'chip ok' }, got) : null,
       v.updated ? h('span', { class: 'chip warn' }, '有更新') : null));
   };
 
@@ -583,7 +583,7 @@ function volumeSummary(j) {
 
 function jobTags(j) {
   return [
-    h('span', { class: 'chip ' + (j.traditional ? 'accent' : '') }, j.traditional ? '繁' : '簡'),
+    j.traditional ? null : h('span', { class: 'chip' }, '簡'),
     j.merge ? h('span', { class: 'chip' }, '合併') : null,
     j.origin === 'follow' ? h('span', { class: 'chip' }, '自動') : null,
   ];
@@ -786,9 +786,9 @@ function libBook(b, autoOpen, rerender) {
           h('div', { class: 'f-name' },
             f.merged ? '合併檔　' : '', f.volumes.join('、'),
             h('div', { class: 'f-meta' }, `${fmtSize(f.size)} · ${fmtDate(f.createdAt)}`))),
-        h('span', { class: 'chip ' + (f.variant === 'tw' ? 'accent' : '') }, f.variant === 'tw' ? '繁' : '簡'),
+        f.variant === 'tw' ? null : h('span', { class: 'chip' }, '簡'),
         h('a', { class: 'btn small primary', href: f.url, download: '' }, '下載'),
-        h('button', { type: 'button', class: 'btn small danger', onclick: () => deleteFiles([f.id], `刪除「${f.volumes.join('、')}」的${f.variant === 'tw' ? '繁體' : '簡體'}檔案？`) }, '刪除'));
+        h('button', { type: 'button', class: 'btn small danger', onclick: () => deleteFiles([f.id], `刪除「${f.volumes.join('、')}」的${f.variant === 'tw' ? '' : '簡體'}檔案？`) }, '刪除'));
     }));
   details.addEventListener('toggle', () => { details.open ? state.libOpen.add(b.bookId) : state.libOpen.delete(b.bookId); });
   return details;
@@ -824,7 +824,7 @@ function renderFollows() {
     h('div', { class: 'row-top' },
       h('div', { class: 'title' }, f.bookTitle),
       f.hasUpdate ? h('span', { class: 'chip warn' }, '有更新') : null),
-    h('div', { class: 'sub' }, [f.autoDownload ? '自動下載' : '', f.traditional ? '繁體' : '簡體', f.lastCheckedAt ? `上次檢查 ${fmtDate(f.lastCheckedAt)}` : '尚未檢查'].filter(Boolean).join(' · ')),
+    h('div', { class: 'sub' }, [f.autoDownload ? '自動下載' : '', f.traditional ? '' : '簡體', f.lastCheckedAt ? `上次檢查 ${fmtDate(f.lastCheckedAt)}` : '尚未檢查'].filter(Boolean).join(' · ')),
     f.hasUpdate && f.updateSummary ? h('div', { class: 'sub', style: 'color:var(--warn);font-weight:500' }, f.updateSummary) : null,
     h('div', { class: 'actions' },
       h('a', { class: 'btn small primary', href: `#/book/${encodeURIComponent(f.bookId)}` }, '開啟'),
@@ -841,7 +841,7 @@ function renderFollows() {
 
 function initSettings() {
   const dlg = $('#dlg-settings');
-  const map = { '#set-traditional': 'defaultTraditional', '#set-merge': 'defaultMerge' };
+  const map = { '#set-merge': 'defaultMerge' };
   $('#btn-settings').addEventListener('click', () => {
     const s = settings();
     for (const [sel, key] of Object.entries(map)) $(sel).checked = !!s[key];

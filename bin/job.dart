@@ -6,9 +6,9 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:bili_novel_server/epub/file_name.dart';
 import 'package:bili_novel_server/epub/postprocess.dart';
 import 'package:bili_novel_server/jobs/job_protocol.dart';
+import 'package:bili_novel_server/library/folder_names.dart';
 import 'package:bili_novel_server/upstream/adapter.dart';
 import 'package:path/path.dart' as p;
 
@@ -91,15 +91,11 @@ Future<void> _publish(
   File epub,
   List<VolumeInfo> volumes,
 ) async {
-  final folder = safeFileName(info.title);
-  var name = safeFileName(p.basename(epub.path));
-  if (spec.traditional) {
-    final converted = safeFileName(await traditionalFileName(name));
-    // Keep the two variants apart even when the name has no convertible chars.
-    name = converted == name
-        ? '${p.basenameWithoutExtension(name)}（繁）.epub'
-        : converted;
-  }
+  final folder = await libraryFolderName(info.title);
+  final name = await libraryFileName(
+    p.basename(epub.path),
+    traditional: spec.traditional,
+  );
   final relative = p.join(folder, name);
   final target = File(p.join(spec.libraryDir, relative));
   target.parent.createSync(recursive: true);

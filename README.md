@@ -3,7 +3,7 @@
 Self-hosted web service for searching 嗶哩輕小說 (bilinovel / linovelib) and downloading light novels as EPUB. It wraps the unmodified [bili_novel_packer](https://github.com/Montaro2017/bili_novel_packer) library and adds:
 
 - **Local search**: an index of the site's book list (~5,500 books). The site's own search requires a captcha.
-- **Traditional Chinese option**: OpenCC `s2tw` (Taiwan glyphs, no phrase rewriting); books already in Traditional are left as is.
+- **Traditional by default**: OpenCC `s2tw` (Taiwan glyphs, no phrase rewriting); books already in Traditional are left as is. Untick per download for Simplified.
 - **Traditional UI**: titles, tags, intros and volume names are shown through `s2tw` (display only; requests keep the site's original names).
 - **Download state**: skips volumes already downloaded and flags volumes whose chapter list changed.
 - **Follow books**: a daily check for new or changed volumes, with optional auto-download.
@@ -27,7 +27,7 @@ Data lives in `./data`:
 | Path | Contents |
 |---|---|
 | `app.db` | SQLite: index, jobs, downloads, follows, settings |
-| `library/<book>/` | EPUBs |
+| `library/<book>/` | EPUBs; folder name always Traditional, file name follows content (Simplified gets `（簡）` on a clash) |
 | `jobs/<id>/` | Per-job log, kept 7 days |
 | `cache/covers/` | Cover cache |
 | `logs/` | Upstream log |
