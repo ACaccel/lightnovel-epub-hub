@@ -190,15 +190,14 @@ class Api {
       bookId,
     ]);
     // Upstream reads the last item of "字数|完结|已动画化", so prefer the
-    // index's 完结/连载 and keep upstream's value as a tag when it differs.
+    // index's 完结/连载 and keep upstream's value as a badge when it differs.
     final indexed = db.select('SELECT status FROM books WHERE id = ?', [
       bookId,
     ]);
     final serial = indexed.isEmpty ? '' : indexed.first['status'] as String;
     final status = serial.isEmpty ? info.status : serial;
-    final tags = [
+    final badges = [
       if (status != info.status && info.status.isNotEmpty) info.status,
-      ...info.tags,
     ];
     final tw = await display.lookup([
       info.title,
@@ -206,7 +205,8 @@ class Api {
       status,
       info.description,
       info.publisher,
-      ...tags,
+      ...badges,
+      ...info.tags,
       for (final v in info.volumes) v.name,
     ]);
     return _json({
@@ -214,7 +214,8 @@ class Api {
       'title': tw(info.title),
       'author': tw(info.author),
       'status': tw(status),
-      'tags': [for (final t in tags) tw(t)],
+      'badges': [for (final b in badges) tw(b)],
+      'tags': [for (final t in info.tags) tw(t)],
       'intro': tw(info.description ?? ''),
       'publisher': info.publisher == null ? null : tw(info.publisher!),
       'cover': '/api/covers/$bookId',

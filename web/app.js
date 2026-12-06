@@ -272,8 +272,18 @@ function renderSearch(error) {
         h('div', { class: 't' }, b.title),
         h('div', { class: 'meta' }, [b.author, fmtWords(b.words)].filter(Boolean).join(' · ')),
         h('div', { class: 'chips' },
-          b.status ? h('span', { class: 'chip accent' }, b.status) : null,
+          statusBadges(b.status),
           (b.tags || []).slice(0, 3).map((t) => h('span', { class: 'chip' }, t)))))))));
+}
+
+// Serial status and site badges (e.g. 已動畫化) are facts about the book, not
+// genre tags, so they get their own solid style.
+function statusBadges(status, extra = []) {
+  const kind = { '完結': 'done', '連載': 'ongoing' }[status];
+  return [
+    status ? h('span', { class: 'state-tag ' + (kind || 'extra') }, status) : null,
+    extra.map((b) => h('span', { class: 'state-tag extra' }, b)),
+  ];
 }
 
 // ---------- book panel ----------
@@ -462,13 +472,12 @@ function renderPanel() {
         h('div', { class: 'muted small', style: 'margin-bottom:6px' }, [d.author, d.publisher].filter(Boolean).join(' · '),
           h('a', { class: 'ext', href: `https://www.bilinovel.com/novel/${encodeURIComponent(d.id)}.html`, target: '_blank', rel: 'noopener' }, '在網站查看 ↗')),
         h('div', { class: 'chips' },
-          d.status ? h('span', { class: 'chip accent' }, d.status) : null,
+          statusBadges(d.status, d.badges),
           (d.tags || []).map((t) => h('span', { class: 'chip' }, t))))),
     d.intro ? [intro, introBtn] : null,
     h('div', { class: 'follow-box' },
       h('label', { class: 'switch' }, followCb, h('span', {}, '追蹤更新')),
-      h('label', { class: 'switch sub' }, autoCb, h('span', {}, '自動下載新卷')),
-      h('p', { class: 'hint' }, '每天檢查一次。追蹤：有新卷時在「追蹤」分頁提醒；自動下載：同時把新卷加入下載。')),
+      h('label', { class: 'switch sub' }, autoCb, h('span', {}, '自動下載新卷'))),
     h('div', { class: 'sec-head' },
       h('h3', {}, '分卷'), countEl,
       h('button', { type: 'button', class: 'btn link small', onclick: () => select(() => true) }, '全選'),
@@ -820,12 +829,12 @@ function renderFollows() {
   }
   const sorted = [...state.follows].sort((a, b) => Number(b.hasUpdate) - Number(a.hasUpdate));
   clear(view, bar, h('ul', { class: 'list' }, sorted.map((f) => h('li', { class: 'card row' },
-    h('div', { class: 'row-top' },
-      h('div', { class: 'title' }, f.bookTitle),
-      f.hasUpdate ? h('span', { class: 'chip warn' }, '有更新') : null),
-    h('div', { class: 'sub' }, [f.autoDownload ? '自動下載' : '', f.traditional ? '' : '簡體', f.lastCheckedAt ? `上次檢查 ${fmtDate(f.lastCheckedAt)}` : '尚未檢查'].filter(Boolean).join(' · ')),
-    f.hasUpdate && f.updateSummary ? h('div', { class: 'sub', style: 'color:var(--warn);font-weight:500' }, f.updateSummary) : null,
-    h('div', { class: 'actions' },
+    h('div', { class: 'follow-row' },
+      h('div', { class: 'follow-main' },
+        h('div', { class: 'title' }, f.bookTitle, f.hasUpdate ? h('span', { class: 'chip warn' }, '有更新') : null),
+        h('div', { class: 'sub' }, [f.autoDownload ? '自動下載' : '', f.traditional ? '' : '簡體', f.lastCheckedAt ? `上次檢查 ${fmtDate(f.lastCheckedAt)}` : '尚未檢查'].filter(Boolean).join(' · ')),
+        f.hasUpdate && f.updateSummary ? h('div', { class: 'sub', style: 'color:var(--warn);font-weight:500' }, f.updateSummary) : null),
+      h('div', { class: 'follow-actions' },
       h('a', { class: 'btn small primary', href: `#/book/${encodeURIComponent(f.bookId)}` }, '開啟'),
       f.hasUpdate ? h('button', { type: 'button', class: 'btn small', onclick: async () => {
         try { await api(`/api/follows/${encodeURIComponent(f.bookId)}/ack`, { method: 'POST' }); loadFollows(); loadStatus(); } catch { /* toasted */ }
@@ -833,7 +842,7 @@ function renderFollows() {
       h('button', { type: 'button', class: 'btn small danger', onclick: async () => {
         if (!confirm(`停止追蹤「${f.bookTitle}」？`)) return;
         try { await api(`/api/follows/${encodeURIComponent(f.bookId)}`, { method: 'DELETE' }); loadFollows(); loadStatus(); } catch { /* toasted */ }
-      } }, '停止追蹤'))))));
+      } }, '停止追蹤')))))));
 }
 
 // ---------- settings ----------
