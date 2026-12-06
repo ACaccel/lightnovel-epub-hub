@@ -1,0 +1,140 @@
+import 'package:sqlite3/sqlite3.dart';
+
+import '../db.dart';
+import '../jobs/job_runner.dart';
+import '../upstream/adapter.dart';
+
+/// Download state of one volume, derived from the downloads table.
+class VolumeState {
+  final bool original;
+  final bool tw;
+
+  /// A downloaded copy exists but its chapter list differs from the site.
+  final bool updated;
+
+  const VolumeState(this.original, this.tw, this.updated);
+}
+
+Map<String, VolumeState> volumeStates(
+  Database db,
+  int bookId,
+  List<VolumeInfo> volumes,
+) {
+  final rows = db.select(
+    'SELECT volume_name, volume_key, variant FROM downloads WHERE book_id = ?',
+    [bookId],
+  );
+  return {
+    for (final v in volumes)
+      v.name: () {
+        final mine = rows.where((r) => r['volume_name'] == v.name).toList();
+        bool has(String variant) => mine.any((r) => r['variant'] == variant);
+        return VolumeState(
+          has('original'),
+          has('tw'),
+          mine.isNotEmpty && mine.every((r) => r['volume_key'] != v.key),
+        );
+      }(),
+  };
+}
+
+/// Daily check of followed books for new or changed volumes.
+class FollowChecker {
+  final Database db;
+  final Future<NovelInfo> Function(int bookId) fetchNovel;
+  final JobRunner runner;
+  final Duration spacing;
+  bool _running = false;
+
+  FollowChecker(
+    this.db, {
+    required this.fetchNovel,
+    required this.runner,
+    this.spacing = const Duration(seconds: 20),
+  });
+
+  bool get isRunning => _running;
+
+  /// Checks when the last full pass is older than [maxAge].
+  Future<void> checkIfDue({Duration maxAge = const Duration(hours: 24)}) async {
+    final last = db.select(
+      "SELECT value FROM kv WHERE key = 'follow.checked_at'",
+    );
+    if (last.isNotEmpty) {
+      final at = DateTime.tryParse(last.first['value'] as String);
+      if (at != null && DateTime.now().toUtc().difference(at) < maxAge) return;
+    }
+    await checkAll();
+  }
+
+  Future<void> checkAll() async {
+    if (_running) return;
+    _running = true;
+    try {
+      final follows = db.select('SELECT * FROM follows ORDER BY book_id');
+      for (var i = 0; i < follows.length; i++) {
+        if (i > 0) await Future<void>.delayed(spacing);
+        await _checkOne(follows[i]);
+      }
+      db.execute(
+        "INSERT OR REPLACE INTO kv (key, value) VALUES ('follow.checked_at', ?)",
+        [nowIso()],
+      );
+    } finally {
+      _running = false;
+    }
+  }
+
+  Future<void> _checkOne(Row follow) async {
+    final bookId = follow['book_id'] as int;
+    final traditional = follow['traditional'] == 1;
+    NovelInfo info;
+    try {
+      info = await fetchNovel(bookId);
+    } catch (e) {
+      db.execute(
+        'UPDATE follows SET update_summary = ?, last_checked_at = ? WHERE book_id = ?',
+        ['檢查失敗：$e', nowIso(), bookId],
+      );
+      return;
+    }
+    final states = volumeStates(db, bookId, info.volumes);
+    final variantKey = traditional ? 'tw' : 'original';
+    final added = <String>[];
+    final changed = <String>[];
+    for (final v in info.volumes) {
+      final s = states[v.name]!;
+      final hasVariant = variantKey == 'tw' ? s.tw : s.original;
+      if (s.updated) {
+        changed.add(v.name);
+      } else if (!hasVariant) {
+        added.add(v.name);
+      }
+    }
+    final hasUpdate = added.isNotEmpty || changed.isNotEmpty;
+    final summary = [
+      if (added.isNotEmpty) '未下載 ${added.length} 卷：${added.join('、')}',
+      if (changed.isNotEmpty) '內容有更新：${changed.join('、')}',
+    ].join('；');
+    db.execute(
+      'UPDATE follows SET book_title = ?, has_update = ?, update_summary = ?, '
+      'last_checked_at = ? WHERE book_id = ?',
+      [info.title, hasUpdate ? 1 : 0, summary, nowIso(), bookId],
+    );
+    if (hasUpdate &&
+        follow['auto_download'] == 1 &&
+        !runner.hasPendingForBook(bookId)) {
+      runner.enqueue(
+        NewJob(
+          bookId: bookId,
+          bookTitle: info.title,
+          volumes: [...added, ...changed],
+          merge: false,
+          chapterTitle: false,
+          traditional: traditional,
+          origin: 'follow',
+        ),
+      );
+    }
+  }
+}

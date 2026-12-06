@@ -1,0 +1,85 @@
+# bili-novel-server
+
+Self-hosted web service for searching 嗶哩輕小說 (bilinovel / linovelib) and downloading light novels as EPUB. It wraps the unmodified [bili_novel_packer](https://github.com/Montaro2017/bili_novel_packer) library and adds:
+
+- **Local search**: an index of the site's book list (~5,500 books). The site's own search requires a captcha.
+- **Traditional Chinese option**: OpenCC `s2tw` (Taiwan glyphs, no phrase rewriting); books already in Traditional are left as is.
+- **Download state**: skips volumes already downloaded and flags volumes whose chapter list changed.
+- **Follow books**: a daily check for new or changed volumes, with optional auto-download.
+- **EPUB fixes**: correct `dc:language` and image media types, replace obsolete `<center>`.
+- **Upstream release notice** in the UI.
+
+## Run
+
+```bash
+docker compose build            # or scripts/update.sh for upstream bumps
+docker compose up -d
+sudo tailscale serve --bg --https=8445 http://127.0.0.1:8445
+```
+
+The UI is at `https://<host>.<tailnet>.ts.net:8445`. The service binds to loopback only and has no login, so access control is the tailnet.
+
+Data lives in `./data`:
+
+| Path | Contents |
+|---|---|
+| `app.db` | SQLite: index, jobs, downloads, follows, settings |
+| `library/<book>/` | EPUBs |
+| `jobs/<id>/` | Per-job log, kept 7 days |
+| `cache/covers/` | Cover cache |
+| `logs/` | Upstream log |
+
+## Configuration (environment)
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `HOST` / `PORT` | `127.0.0.1` / `8445` | Listen address (image sets `HOST=0.0.0.0`) |
+| `DATA_DIR` | `data` | Data root |
+| `WEB_DIR` | `web` | Static UI |
+| `JOB_BIN` | `dart run bin/job.dart` | Job executable |
+| `UPSTREAM_VERSION` / `UPSTREAM_VERSION_FILE` | from image | Pinned upstream tag shown in the UI |
+| `UPSTREAM_CHECK` | on | `0` disables the daily GitHub tag lookup |
+| `OPENCC_BIN` | `opencc` | OpenCC CLI |
+
+## Updating upstream
+
+The upstream tag is pinned in `pubspec.yaml`, and the resolved commit is recorded in `pubspec.lock`.
+
+```bash
+scripts/update.sh v0.2.53   # bump, build, smoke-test, swap, commit
+git push
+scripts/rollback.sh         # back to the previous image if needed
+```
+
+`update.sh` stops before touching the running service if any of these fail:
+
+- the adapter no longer compiles against the new upstream;
+- the smoke test fails (it fetches book 1000's metadata and checks OpenCC and SQLite).
+
+## Design
+
+- `lib/upstream/adapter.dart` is the only file that imports upstream. It uses only the public `BiliNovelSource`, `NovelPacker`, `PackOption` and model classes.
+- Each download runs as a separate process (`bin/job.dart`) in its own work directory. Upstream writes to the cwd and stdout and uses a global logger, so a separate process keeps that away from the server. Progress is reported through prefixed JSON lines on stdout.
+- Jobs run one at a time. Upstream already rate-limits, at 15 text requests and 10 image requests per minute.
+- The catalog index crawls `/wenku/lastupdate_*` pages at one page per 6 s. After that it refreshes incrementally every day.
+
+## Development
+
+Dart is not needed on the host. Use the toolchain image:
+
+```bash
+docker build -t bili-novel-server-dev -f docker/dev.Dockerfile docker
+alias d='docker run --rm -u 1000:1000 -e HOME=/tmp -e PUB_CACHE=/app/.dart_tool/pub-cache -v "$PWD":/app -w /app bili-novel-server-dev dart'
+d pub get && d format . && d analyze && d test
+```
+
+UI without a backend: serve `web/` statically and open `index.html?mock`.
+
+## Uninstall
+
+```bash
+sudo tailscale serve --https=8445 off
+docker compose down --rmi all
+docker image rm bili-novel-server-dev bili-novel-server:previous 2>/dev/null
+rm -rf ~/bili-novel-server   # also deletes downloaded EPUBs in data/
+```

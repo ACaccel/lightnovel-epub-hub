@@ -1,0 +1,9 @@
+.git
+.plan
+.dart_tool
+data
+build
+test
+web/dev
+docker
+scripts

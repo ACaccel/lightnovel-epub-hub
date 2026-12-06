@@ -1,0 +1,764 @@
+'use strict';
+
+// ---------- helpers ----------
+
+const $ = (sel, root = document) => root.querySelector(sel);
+
+const PROP_ATTRS = new Set(['checked', 'disabled', 'value', 'hidden', 'textContent']);
+
+// Builds DOM with textContent only, so server-provided text is never parsed as HTML.
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (PROP_ATTRS.has(k)) e[k] = v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid == null || kid === false) continue;
+    e.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  }
+  return e;
+}
+
+function clear(el, ...kids) {
+  el.replaceChildren();
+  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) el.append(kid);
+}
+
+function debounce(fn, ms) {
+  let t;
+  const run = (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+  run.cancel = () => clearTimeout(t);
+  return run;
+}
+
+const pad = (n) => String(n).padStart(2, '0');
+
+function fmtDate(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function fmtSize(n) {
+  if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+  if (n >= 1024) return Math.round(n / 1024) + ' KB';
+  return n + ' B';
+}
+
+function fmtDuration(sec) {
+  sec = Math.max(0, Math.round(sec));
+  if (sec < 60) return `${sec} 秒`;
+  const m = Math.floor(sec / 60);
+  if (m < 60) return `${m} 分 ${pad(sec % 60)} 秒`;
+  return `${Math.floor(m / 60)} 小時 ${m % 60} 分`;
+}
+
+function fmtWords(n) {
+  if (!n) return '';
+  return n >= 10000 ? `${(n / 10000).toFixed(1).replace(/\.0$/, '')} 萬字` : `${n} 字`;
+}
+
+function lsGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
+function lsSet(k, v) { try { localStorage.setItem(k, v); } catch { /* storage unavailable */ } }
+
+// ---------- api / toast ----------
+
+function toast(msg, kind, link) {
+  const el = h('div', { class: 'toast' + (kind === 'error' ? ' error' : ''), role: kind === 'error' ? 'alert' : 'status' }, msg);
+  if (link) el.append(h('a', { href: link.href }, link.text));
+  $('#toasts').append(el);
+  setTimeout(() => el.remove(), kind === 'error' ? 6000 : 4000);
+}
+
+async function api(path, { method = 'GET', body, quiet = false, text = false } = {}) {
+  let res;
+  try {
+    res = await fetch(path, {
+      method,
+      headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    const err = new Error('無法連線到伺服器');
+    if (!quiet) toast(err.message, 'error');
+    throw err;
+  }
+  const isJson = (res.headers.get('content-type') || '').includes('json');
+  const data = text ? await res.text() : isJson ? await res.json().catch(() => null) : await res.text();
+  if (!res.ok) {
+    const err = new Error((data && data.error) || `操作失敗（${res.status}）`);
+    if (!quiet) toast(err.message, 'error');
+    throw err;
+  }
+  return data;
+}
+
+// ---------- state ----------
+
+const state = {
+  tab: 'search',
+  q: '',
+  bookId: null,
+  status: null,
+  results: null,
+  searching: false,
+  jobs: [],
+  library: null,
+  follows: null,
+  libFilter: '',
+};
+
+const settings = () => state.status?.settings || { defaultTraditional: true, defaultMerge: false, defaultChapterTitle: true };
+
+// ---------- routing ----------
+
+const TABS = ['search', 'jobs', 'library', 'follows'];
+
+function parseHash() {
+  const raw = location.hash.replace(/^#\/?/, '');
+  const [path, query = ''] = raw.split('?');
+  const parts = path.split('/');
+  const params = new URLSearchParams(query);
+  if (parts[0] === 'book' && parts[1]) return { book: decodeURIComponent(parts[1]) };
+  return { tab: TABS.includes(parts[0]) ? parts[0] : 'search', q: params.get('q') || '' };
+}
+
+function tabHash(tab = state.tab) {
+  return tab === 'search' && state.q ? `#/search?q=${encodeURIComponent(state.q)}` : `#/${tab}`;
+}
+
+function applyRoute() {
+  const r = parseHash();
+  if (r.book) {
+    state.bookId = r.book;
+  } else {
+    state.bookId = null;
+    state.tab = r.tab;
+    if (r.tab === 'search' && r.q !== state.q) {
+      state.q = r.q;
+      $('#q').value = r.q;
+      runSearch(r.q);
+    }
+  }
+  renderTabs();
+  syncPanel();
+}
+
+function renderTabs() {
+  for (const a of document.querySelectorAll('.tabs a')) {
+    const on = a.dataset.tab === state.tab;
+    if (a.dataset.tab === 'search') a.setAttribute('href', tabHash('search'));
+    a.classList.toggle('active', on);
+    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  }
+  for (const v of document.querySelectorAll('[data-view]')) v.hidden = v.dataset.view !== state.tab;
+  if (state.tab === 'jobs') renderJobs(true);
+  if (state.tab === 'library') loadLibrary();
+  if (state.tab === 'follows') loadFollows();
+  if (state.tab === 'search') renderSearch();
+}
+
+// ---------- status / banner ----------
+
+async function loadStatus() {
+  try {
+    state.status = await api('/api/status', { quiet: true });
+  } catch { return; }
+  renderStatus();
+}
+
+function renderStatus() {
+  const s = state.status;
+  if (!s) return;
+  const badge = (id, n) => { const b = $(id); b.hidden = !n; b.textContent = n || ''; };
+  badge('#badge-jobs', s.counts?.activeJobs);
+  badge('#badge-follows', s.counts?.followUpdates);
+
+  const ix = s.index || {};
+  const line = $('#index-line');
+  line.classList.remove('warn');
+  if (ix.state === 'building' || ix.state === 'updating') {
+    line.hidden = false;
+    line.textContent = `書目索引建立中 ${ix.pagesDone}/${ix.pagesTotal} 頁，已可搜尋 ${ix.bookCount} 本`;
+  } else if (ix.state === 'error') {
+    line.hidden = false;
+    line.classList.add('warn');
+    line.textContent = `書目索引更新失敗${ix.error ? '：' + ix.error : ''}，目前可搜尋 ${ix.bookCount || 0} 本`;
+  } else {
+    line.hidden = true;
+  }
+
+  const up = s.upstream;
+  const banner = $('#banner');
+  if (up?.updateAvailable && up.latest && lsGet('dismissedUpdate') !== up.latest) {
+    banner.hidden = false;
+    clear(banner,
+      h('span', {}, `bili_novel_packer 有新版本 ${up.latest}（目前 ${up.current}）。在伺服器執行 scripts/update.sh ${up.latest} 更新。`),
+      h('button', { type: 'button', 'aria-label': '關閉提示', onclick: () => { lsSet('dismissedUpdate', up.latest); banner.hidden = true; } }, '×'));
+  } else {
+    banner.hidden = true;
+  }
+  updateTopHeight();
+}
+
+function updateTopHeight() {
+  document.documentElement.style.setProperty('--top-h', $('#top').offsetHeight + 'px');
+}
+
+// ---------- search ----------
+
+let searchSeq = 0;
+
+async function runSearch(q, { openFirst = false } = {}) {
+  q = q.trim();
+  const seq = ++searchSeq;
+  if (!q) {
+    state.results = null;
+    state.searching = false;
+    renderSearch();
+    return;
+  }
+  state.searching = true;
+  renderSearch();
+  try {
+    const res = await api('/api/search?q=' + encodeURIComponent(q), { quiet: true });
+    if (seq !== searchSeq) return;
+    state.searching = false;
+    if (res.type === 'book') {
+      state.results = null;
+      renderSearch();
+      location.hash = `#/book/${encodeURIComponent(res.id)}`;
+      return;
+    }
+    state.results = res.items || [];
+    renderSearch();
+    if (openFirst && state.results.length) location.hash = `#/book/${encodeURIComponent(state.results[0].id)}`;
+  } catch (e) {
+    if (seq !== searchSeq) return;
+    state.searching = false;
+    state.results = null;
+    renderSearch(e.message);
+  }
+}
+
+function coverImg(book, cls = 'cover') {
+  const img = h('img', { class: cls, src: book.cover, alt: '', loading: 'lazy', width: 60, height: 80 });
+  img.addEventListener('error', () => img.removeAttribute('src'), { once: true });
+  return img;
+}
+
+function renderSearch(error) {
+  const view = $('#view-search');
+  if (error) return clear(view, h('div', { class: 'empty' }, error));
+  if (state.searching && !state.results) return clear(view, h('div', { class: 'empty' }, '搜尋中…'));
+  if (state.results == null) {
+    return clear(view, h('div', { class: 'empty' },
+      h('p', {}, '輸入書名或作者即可搜尋。'),
+      h('p', { class: 'small' }, '也可以直接貼上書籍網址或書號。')));
+  }
+  if (!state.results.length) return clear(view, h('div', { class: 'empty' }, '找不到符合的書'));
+  clear(view, h('ul', { class: 'results' }, state.results.map((b) => h('li', {},
+    h('a', { class: 'card book-card' + (String(b.id) === state.bookId ? ' active' : ''), href: `#/book/${encodeURIComponent(b.id)}` },
+      coverImg(b),
+      h('div', { class: 'info' },
+        h('div', { class: 't' }, b.title),
+        h('div', { class: 'meta' }, [b.author, fmtWords(b.words)].filter(Boolean).join(' · ')),
+        h('div', { class: 'chips' },
+          b.status ? h('span', { class: 'chip accent' }, b.status) : null,
+          (b.tags || []).slice(0, 3).map((t) => h('span', { class: 'chip' }, t)))))))));
+}
+
+// ---------- book panel ----------
+
+let bk = null; // current book session
+let lastFocus = null;
+
+const panel = $('#panel');
+
+function syncPanel() {
+  const id = state.bookId;
+  if (!id) {
+    if (!panel.hidden) {
+      panel.hidden = true;
+      document.body.classList.remove('has-panel');
+      document.body.style.overflow = '';
+      bk = null;
+      if (lastFocus && document.contains(lastFocus)) lastFocus.focus();
+      lastFocus = null;
+      if (state.tab === 'search') renderSearch();
+    }
+    return;
+  }
+  if (bk && bk.id === id) return;
+  if (panel.hidden) lastFocus = document.activeElement;
+  bk = { id, data: null, selected: new Set(), touched: false, opts: null, error: null, introOpen: false };
+  panel.hidden = false;
+  document.body.classList.add('has-panel');
+  document.body.style.overflow = window.matchMedia('(min-width: 900px)').matches ? '' : 'hidden';
+  updateTopHeight();
+  loadBook();
+  if (state.tab === 'search') renderSearch();
+}
+
+function closePanel() {
+  location.hash = tabHash();
+}
+
+async function loadBook() {
+  const session = bk;
+  renderPanel();
+  panel.focus({ preventScroll: true });
+  try {
+    const data = await api(`/api/books/${encodeURIComponent(session.id)}`, { quiet: true });
+    if (bk !== session) return;
+    session.data = data;
+    const s = settings();
+    session.opts = { merge: s.defaultMerge, chapterTitle: s.defaultChapterTitle, traditional: s.defaultTraditional };
+    applyDefaultSelection();
+  } catch (e) {
+    if (bk !== session) return;
+    session.error = e.message;
+  }
+  renderPanel();
+}
+
+function targetVariant() { return bk.opts.traditional ? 'tw' : 'original'; }
+
+function applyDefaultSelection() {
+  const v = targetVariant();
+  bk.selected = new Set(bk.data.volumes.filter((x) => !x.downloaded?.[v] || x.updated).map((x) => x.name));
+}
+
+function panelHead() {
+  return h('div', { class: 'panel-head' },
+    h('button', { type: 'button', class: 'icon-btn', 'aria-label': '關閉書籍面板', title: '關閉 (Esc)', onclick: closePanel },
+      h('span', { 'aria-hidden': 'true', style: 'font-size:26px;line-height:1' }, '×')));
+}
+
+function renderPanel() {
+  if (!bk) return;
+  if (bk.error) {
+    return clear(panel, panelHead(), h('div', { class: 'panel-body' }, h('div', { class: 'err-box' },
+      h('p', {}, bk.error),
+      h('button', { class: 'btn', type: 'button', onclick: () => { bk.error = null; loadBook(); } }, '重試'))));
+  }
+  if (!bk.data) {
+    return clear(panel, panelHead(), h('div', { class: 'panel-body', 'aria-busy': 'true' },
+      h('div', { class: 'book-head' },
+        h('div', { class: 'skel', style: 'width:90px;height:120px' }),
+        h('div', { style: 'flex:1' },
+          h('div', { class: 'skel', style: 'height:22px;width:80%;margin-bottom:10px' }),
+          h('div', { class: 'skel', style: 'height:14px;width:50%' }))),
+      h('div', { class: 'skel', style: 'height:60px;margin-bottom:14px' }),
+      [1, 2, 3, 4].map(() => h('div', { class: 'skel', style: 'height:38px;margin-bottom:6px' })),
+      h('p', { class: 'muted small' }, '正在從站台取得書籍資料…')));
+  }
+
+  const d = bk.data;
+  const checks = new Map();
+  const countEl = h('span', { class: 'muted small' });
+  const dlBtn = h('button', { type: 'button', class: 'btn primary' });
+  const mergeInput = h('input', { type: 'checkbox' });
+  const mergeLabel = h('label', { class: 'switch' }, mergeInput, h('span', {}, '合併成單一檔案'));
+
+  const refresh = () => {
+    const n = bk.selected.size;
+    for (const [name, cb] of checks) cb.checked = bk.selected.has(name);
+    countEl.textContent = `已選 ${n} / ${d.volumes.length} 卷`;
+    dlBtn.textContent = `下載 ${n} 卷`;
+    dlBtn.disabled = n === 0;
+    mergeInput.disabled = n < 2;
+    mergeInput.checked = n >= 2 && bk.opts.merge;
+  };
+  const select = (pred) => { bk.touched = true; bk.selected = new Set(d.volumes.filter(pred).map((v) => v.name)); refresh(); };
+
+  const volRow = (v) => {
+    const cb = h('input', { type: 'checkbox', onchange: () => {
+      bk.touched = true;
+      if (cb.checked) bk.selected.add(v.name); else bk.selected.delete(v.name);
+      refresh();
+    } });
+    checks.set(v.name, cb);
+    const dl = v.downloaded || {};
+    const got = dl.original && dl.tw ? '簡/繁' : dl.tw ? '繁' : dl.original ? '簡' : '';
+    return h('li', {}, h('label', {}, cb,
+      h('span', { class: 'name' }, v.name, h('span', { class: 'count' }, `  ${v.chapterCount} 章`)),
+      got ? h('span', { class: 'chip ok' }, `已下載 ${got}`) : null,
+      v.updated ? h('span', { class: 'chip warn' }, '有更新') : null));
+  };
+
+  const opt = (key, label) => {
+    const cb = h('input', { type: 'checkbox', checked: bk.opts[key], onchange: () => {
+      bk.opts[key] = cb.checked;
+      if (key === 'traditional' && !bk.touched) applyDefaultSelection();
+      refresh();
+    } });
+    return h('label', { class: 'switch' }, cb, h('span', {}, label));
+  };
+  mergeInput.addEventListener('change', () => { bk.opts.merge = mergeInput.checked; });
+
+  dlBtn.addEventListener('click', async () => {
+    const volumes = d.volumes.filter((v) => bk.selected.has(v.name)).map((v) => v.name);
+    dlBtn.disabled = true;
+    try {
+      await api('/api/jobs', { method: 'POST', body: {
+        bookId: d.id, volumes, merge: bk.opts.merge && volumes.length > 1,
+        chapterTitle: bk.opts.chapterTitle, traditional: bk.opts.traditional,
+      } });
+      toast('已加入下載佇列', 'ok', { href: '#/jobs', text: '查看' });
+      loadJobs();
+    } catch { /* toast already shown */ }
+    refresh();
+  });
+
+  // Follow controls
+  const followCb = h('input', { type: 'checkbox', checked: !!d.follow });
+  const autoCb = h('input', { type: 'checkbox', checked: !!d.follow?.autoDownload, disabled: !d.follow });
+  const saveFollow = async () => {
+    try {
+      if (followCb.checked) {
+        d.follow = await api(`/api/follows/${encodeURIComponent(d.id)}`, { method: 'PUT',
+          body: { autoDownload: autoCb.checked, traditional: bk.opts.traditional } });
+      } else {
+        await api(`/api/follows/${encodeURIComponent(d.id)}`, { method: 'DELETE' });
+        d.follow = null;
+      }
+    } catch {
+      followCb.checked = !!d.follow;
+      autoCb.checked = !!d.follow?.autoDownload;
+    }
+    autoCb.disabled = !d.follow;
+    if (!d.follow) autoCb.checked = false;
+    loadStatus();
+  };
+  followCb.addEventListener('change', saveFollow);
+  autoCb.addEventListener('change', saveFollow);
+
+  const intro = h('p', { class: 'intro' + (bk.introOpen ? '' : ' clamp') }, d.intro || '');
+  const introBtn = h('button', { type: 'button', class: 'btn link small', onclick: () => {
+    bk.introOpen = !bk.introOpen;
+    intro.classList.toggle('clamp', !bk.introOpen);
+    introBtn.textContent = bk.introOpen ? '收合' : '展開簡介';
+  } }, bk.introOpen ? '收合' : '展開簡介');
+
+  clear(panel, panelHead(), h('div', { class: 'panel-body' },
+    h('div', { class: 'book-head' },
+      coverImg(d, 'cover'),
+      h('div', { style: 'min-width:0' },
+        h('h2', {}, d.title),
+        h('div', { class: 'muted small', style: 'margin-bottom:6px' }, [d.author, d.publisher].filter(Boolean).join(' · ')),
+        h('div', { class: 'chips' },
+          d.status ? h('span', { class: 'chip accent' }, d.status) : null,
+          (d.tags || []).map((t) => h('span', { class: 'chip' }, t))))),
+    d.intro ? [intro, introBtn] : null,
+    h('div', { class: 'follow-box' },
+      h('label', { class: 'switch' }, followCb, h('span', {}, '追蹤更新')),
+      h('label', { class: 'switch sub' }, autoCb, h('span', {}, '自動下載新卷'))),
+    h('div', { class: 'sec-head' },
+      h('h3', {}, '分卷'), countEl,
+      h('button', { type: 'button', class: 'btn link small', onclick: () => select(() => true) }, '全選'),
+      h('button', { type: 'button', class: 'btn link small', onclick: () => {
+        const v = targetVariant();
+        select((x) => !x.downloaded?.[v]);
+      } }, '只選未下載'),
+      h('button', { type: 'button', class: 'btn link small', onclick: () => select(() => false) }, '清除')),
+    h('ul', { class: 'vols' }, d.volumes.map(volRow)),
+    // Options live in the sticky bar so they stay visible next to the button
+    // even when the volume list is long.
+    h('div', { class: 'dl-bar' },
+      h('div', { class: 'options' }, opt('traditional', '轉成繁體'), mergeLabel, opt('chapterTitle', '每章加標題')),
+      dlBtn)));
+  refresh();
+}
+
+// ---------- jobs ----------
+
+let jobTimer = null;
+let jobSig = '';
+let lastDoneIds = '';
+
+const isActive = (j) => j.status === 'queued' || j.status === 'running';
+
+async function loadJobs() {
+  try {
+    const res = await api('/api/jobs', { quiet: true });
+    state.jobs = res.jobs || [];
+  } catch { return; }
+  renderJobs();
+}
+
+function schedulePoll() {
+  clearTimeout(jobTimer);
+  const fast = state.jobs.some(isActive) && !document.hidden;
+  jobTimer = setTimeout(async () => {
+    await Promise.all([loadJobs(), loadStatus()]);
+    if (state.tab === 'follows') loadFollows(true);
+    schedulePoll();
+  }, fast ? 1500 : 10000);
+}
+
+function jobFiles(job) {
+  if (!state.library) return [];
+  const entry = state.library.find((b) => String(b.bookId) === String(job.bookId));
+  if (!entry) return [];
+  const since = new Date(job.createdAt).getTime() - 1000;
+  return entry.files.filter((f) => new Date(f.createdAt).getTime() >= since && f.volumes.some((v) => job.volumes.includes(v)));
+}
+
+function renderJobs(force) {
+  if (state.tab !== 'jobs') return;
+  const doneIds = state.jobs.filter((j) => j.status === 'done').map((j) => j.id).join(',');
+  const sig = JSON.stringify([state.jobs.map((j) => [j.id, j.status, j.progressDone, j.progressTotal, j.currentLabel, j.message]), state.library?.length, doneIds]);
+  if (!force && sig === jobSig) return;
+  jobSig = sig;
+  const view = $('#view-jobs');
+  if (doneIds && doneIds !== lastDoneIds) {
+    lastDoneIds = doneIds;
+    loadLibrary(true);
+  }
+  if (!state.jobs.length) return clear(view, h('div', { class: 'empty' }, '目前沒有下載任務'));
+  clear(view, h('ul', { class: 'list' }, state.jobs.map(jobRow)));
+  tickElapsed();
+}
+
+function jobRow(j) {
+  const variant = j.traditional ? '繁體' : '簡體';
+  const pct = j.progressTotal ? Math.min(100, Math.round((j.progressDone / j.progressTotal) * 100)) : 0;
+  const volText = j.volumes.length > 2 ? `${j.volumes.slice(0, 2).join('、')} 等 ${j.volumes.length} 卷` : j.volumes.join('、');
+  const statusChip = {
+    queued: h('span', { class: 'chip' }, '排隊中'),
+    running: h('span', { class: 'chip accent' }, '下載中'),
+    done: h('span', { class: 'chip ok' }, '完成'),
+    failed: h('span', { class: 'chip danger' }, '失敗'),
+    cancelled: h('span', { class: 'chip' }, '已取消'),
+  }[j.status];
+
+  const actions = [];
+  if (isActive(j)) {
+    actions.push(h('button', { type: 'button', class: 'btn small', onclick: async () => {
+      try { await api(`/api/jobs/${j.id}/cancel`, { method: 'POST' }); loadJobs(); loadStatus(); } catch { /* toasted */ }
+    } }, '取消'));
+  } else {
+    if (j.status === 'done') {
+      for (const f of jobFiles(j)) {
+        actions.push(h('a', { class: 'btn small primary', href: f.url, download: '' },
+          `下載 ${f.merged ? '合併檔' : f.volumes.join('、')}（${f.variant === 'tw' ? '繁' : '簡'}，${fmtSize(f.size)}）`));
+      }
+      if (!jobFiles(j).length) actions.push(h('a', { class: 'btn small', href: '#/library' }, '到書庫'));
+    }
+    actions.push(h('button', { type: 'button', class: 'btn small', onclick: () => showLog(j) }, '查看記錄'));
+    actions.push(h('button', { type: 'button', class: 'btn small', onclick: async () => {
+      try { await api(`/api/jobs/${j.id}`, { method: 'DELETE' }); loadJobs(); } catch { /* toasted */ }
+    } }, '刪除'));
+  }
+
+  return h('li', { class: 'card row' },
+    h('div', { class: 'row-top' }, h('div', { class: 'title' }, j.bookTitle), statusChip),
+    h('div', { class: 'sub' }, [volText, variant, j.merge ? '合併' : '', j.origin === 'follow' ? '自動追蹤' : ''].filter(Boolean).join(' · ')),
+    j.status === 'running' || j.status === 'queued' ? [
+      h('div', { class: 'progress' + (j.progressTotal ? '' : ' indet'), role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': pct }, h('i', { style: `width:${pct}%` })),
+      h('div', { class: 'sub' },
+        j.progressTotal ? `${j.progressDone} / ${j.progressTotal} 章` : '準備中',
+        j.currentLabel ? `　${j.currentLabel}` : '',
+        j.status === 'running' ? h('span', { class: 'js-elapsed', 'data-start': j.startedAt || '', 'data-done': j.progressDone, 'data-total': j.progressTotal }) : null),
+    ] : [
+      h('div', { class: 'sub' }, `${fmtDate(j.finishedAt || j.createdAt)}${j.status === 'done' && j.startedAt && j.finishedAt ? `　耗時 ${fmtDuration((new Date(j.finishedAt) - new Date(j.startedAt)) / 1000)}` : ''}`),
+      j.status === 'failed' || j.status === 'cancelled' ? (j.message ? h('div', { class: 'msg' }, j.message) : null) : null,
+    ],
+    h('div', { class: 'actions' }, actions));
+}
+
+// Elapsed/ETA text is refreshed every second without rebuilding rows (keeps clicks reliable).
+function tickElapsed() {
+  for (const el of document.querySelectorAll('.js-elapsed')) {
+    const start = new Date(el.dataset.start).getTime();
+    if (isNaN(start)) { el.textContent = ''; continue; }
+    const elapsed = (Date.now() - start) / 1000;
+    const done = Number(el.dataset.done), total = Number(el.dataset.total);
+    let text = `　已用 ${fmtDuration(elapsed)}`;
+    if (done > 0 && total > done) text += `　約剩 ${fmtDuration((elapsed / done) * (total - done))}`;
+    el.textContent = text;
+  }
+}
+setInterval(tickElapsed, 1000);
+
+async function showLog(job) {
+  const dlg = $('#dlg-log');
+  $('#log-text').textContent = '載入中…';
+  dlg.showModal();
+  try {
+    const text = await api(`/api/jobs/${job.id}/log`, { quiet: true, text: true });
+    $('#log-text').textContent = text || '（沒有記錄）';
+  } catch (e) {
+    $('#log-text').textContent = e.message;
+  }
+}
+
+// ---------- library ----------
+
+async function loadLibrary(silent) {
+  try {
+    const res = await api('/api/library', { quiet: true });
+    state.library = res.books || [];
+  } catch (e) {
+    if (!silent && state.tab === 'library') clear($('#view-library'), h('div', { class: 'empty' }, e.message));
+    return;
+  }
+  renderLibrary();
+  if (state.tab === 'jobs') renderJobs();
+}
+
+function renderLibrary() {
+  if (state.tab !== 'library') return;
+  const view = $('#view-library');
+  const books = (state.library || [])
+    .map((b) => ({ ...b, files: [...b.files].sort((a, c) => c.createdAt.localeCompare(a.createdAt)) }))
+    .filter((b) => b.files.length)
+    .sort((a, c) => c.files[0].createdAt.localeCompare(a.files[0].createdAt));
+  if (!books.length) return clear(view, h('div', { class: 'empty' }, '書庫是空的。下載完成的檔案會出現在這裡。'));
+
+  const list = h('div', { class: 'list' });
+  const filterInput = h('input', { type: 'search', placeholder: '篩選書名', 'aria-label': '篩選書名', value: state.libFilter });
+  const renderList = () => {
+    const f = state.libFilter.trim().toLowerCase();
+    const shown = books.filter((b) => !f || b.bookTitle.toLowerCase().includes(f));
+    clear(list, shown.length ? shown.map((b) => libBook(b, !!f || books.length === 1)) : h('div', { class: 'empty' }, '沒有符合的書'));
+  };
+  filterInput.addEventListener('input', () => { state.libFilter = filterInput.value; renderList(); });
+  clear(view, h('div', { class: 'toolbar' }, filterInput), list);
+  renderList();
+}
+
+function libBook(b, open) {
+  return h('details', { class: 'lib', open },
+    h('summary', {}, h('span', { class: 't' }, b.bookTitle), h('span', { class: 'chip' }, `${b.files.length} 個檔案`)),
+    b.files.map((f) => h('div', { class: 'file' },
+      h('div', { class: 'f-name' },
+        f.merged ? '合併檔　' : '', f.volumes.join('、'),
+        h('div', { class: 'f-meta' }, `${fmtSize(f.size)} · ${fmtDate(f.createdAt)}`)),
+      h('span', { class: 'chip ' + (f.variant === 'tw' ? 'accent' : '') }, f.variant === 'tw' ? '繁' : '簡'),
+      h('a', { class: 'btn small primary', href: f.url, download: '' }, '下載'),
+      h('button', { type: 'button', class: 'btn small danger', onclick: async () => {
+        if (!confirm(`刪除「${f.volumes.join('、')}」的${f.variant === 'tw' ? '繁體' : '簡體'}檔案？`)) return;
+        try { await api(`/api/library/${f.id}`, { method: 'DELETE' }); loadLibrary(); } catch { /* toasted */ }
+      } }, '刪除'))));
+}
+
+// ---------- follows ----------
+
+async function loadFollows(silent) {
+  try {
+    const res = await api('/api/follows', { quiet: true });
+    state.follows = res.follows || [];
+  } catch (e) {
+    if (!silent && state.tab === 'follows') clear($('#view-follows'), h('div', { class: 'empty' }, e.message));
+    return;
+  }
+  renderFollows();
+}
+
+function renderFollows() {
+  if (state.tab !== 'follows') return;
+  const view = $('#view-follows');
+  const check = h('button', { type: 'button', class: 'btn small', onclick: async (e) => {
+    e.currentTarget.disabled = true;
+    try { await api('/api/follows/check', { method: 'POST' }); toast('已開始檢查更新'); setTimeout(() => loadFollows(true), 3000); } catch { /* toasted */ }
+    e.currentTarget.disabled = false;
+  } }, '立即檢查');
+  const bar = h('div', { class: 'toolbar' }, h('span', { class: 'muted small' }, '追蹤中的書會定期檢查是否有新卷。'), h('span', { class: 'spacer' }), check);
+  if (!state.follows.length) {
+    return clear(view, bar, h('div', { class: 'empty' }, '還沒有追蹤任何書。在書籍面板打開「追蹤更新」即可加入。'));
+  }
+  const sorted = [...state.follows].sort((a, b) => Number(b.hasUpdate) - Number(a.hasUpdate));
+  clear(view, bar, h('ul', { class: 'list' }, sorted.map((f) => h('li', { class: 'card row' },
+    h('div', { class: 'row-top' },
+      h('div', { class: 'title' }, f.bookTitle),
+      f.hasUpdate ? h('span', { class: 'chip warn' }, '有更新') : null),
+    h('div', { class: 'sub' }, [f.autoDownload ? '自動下載' : '', f.traditional ? '繁體' : '簡體', f.lastCheckedAt ? `上次檢查 ${fmtDate(f.lastCheckedAt)}` : '尚未檢查'].filter(Boolean).join(' · ')),
+    f.hasUpdate && f.updateSummary ? h('div', { class: 'sub', style: 'color:var(--warn);font-weight:500' }, f.updateSummary) : null,
+    h('div', { class: 'actions' },
+      h('a', { class: 'btn small primary', href: `#/book/${encodeURIComponent(f.bookId)}` }, '開啟'),
+      f.hasUpdate ? h('button', { type: 'button', class: 'btn small', onclick: async () => {
+        try { await api(`/api/follows/${encodeURIComponent(f.bookId)}/ack`, { method: 'POST' }); loadFollows(); loadStatus(); } catch { /* toasted */ }
+      } }, '標為已讀') : null,
+      h('button', { type: 'button', class: 'btn small danger', onclick: async () => {
+        if (!confirm(`停止追蹤「${f.bookTitle}」？`)) return;
+        try { await api(`/api/follows/${encodeURIComponent(f.bookId)}`, { method: 'DELETE' }); loadFollows(); loadStatus(); } catch { /* toasted */ }
+      } }, '停止追蹤'))))));
+}
+
+// ---------- settings ----------
+
+function initSettings() {
+  const dlg = $('#dlg-settings');
+  const map = { '#set-traditional': 'defaultTraditional', '#set-merge': 'defaultMerge', '#set-title': 'defaultChapterTitle' };
+  $('#btn-settings').addEventListener('click', () => {
+    const s = settings();
+    for (const [sel, key] of Object.entries(map)) $(sel).checked = !!s[key];
+    dlg.showModal();
+  });
+  for (const [sel, key] of Object.entries(map)) {
+    $(sel).addEventListener('change', async (e) => {
+      try {
+        const res = await api('/api/settings', { method: 'PUT', body: { [key]: e.target.checked } });
+        if (state.status) state.status.settings = res;
+        toast('已儲存');
+      } catch { e.target.checked = !e.target.checked; }
+    });
+  }
+  for (const d of document.querySelectorAll('dialog')) {
+    d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+  }
+}
+
+// ---------- init ----------
+
+async function init() {
+  if (new URLSearchParams(location.search).has('mock')) await import('./dev/mock.js');
+
+  const input = $('#q');
+  const typed = debounce(() => {
+    const q = input.value;
+    state.q = q.trim();
+    state.tab = 'search';
+    history.replaceState(null, '', tabHash('search'));
+    if (state.bookId) { state.bookId = null; syncPanel(); }
+    renderTabs();
+    runSearch(q);
+  }, 200);
+  input.addEventListener('input', typed);
+  $('#search-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    typed.cancel();
+    if (state.tab !== 'search' || state.bookId) {
+      state.tab = 'search';
+      location.hash = tabHash('search');
+    }
+    state.q = input.value.trim();
+    if (state.results && state.results.length && state.q) {
+      location.hash = `#/book/${encodeURIComponent(state.results[0].id)}`;
+    } else {
+      runSearch(input.value, { openFirst: true });
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && state.bookId && !document.querySelector('dialog[open]')) closePanel();
+  });
+  window.addEventListener('hashchange', applyRoute);
+  window.addEventListener('resize', updateTopHeight);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) schedulePoll(); });
+
+  initSettings();
+  await Promise.all([loadStatus(), loadJobs()]);
+  const r = parseHash();
+  if (!r.book && r.q) input.value = r.q;
+  applyRoute();
+  schedulePoll();
+}
+
+init();

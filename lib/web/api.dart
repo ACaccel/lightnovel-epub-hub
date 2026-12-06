@@ -1,0 +1,497 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
+import 'package:path/path.dart' as p;
+import 'package:shelf/shelf.dart';
+import 'package:shelf_router/shelf_router.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+import '../catalog/book_ref.dart';
+import '../catalog/indexer.dart';
+import '../catalog/normalize.dart';
+import '../catalog/search.dart';
+import '../follow/follow_checker.dart';
+import '../jobs/job_runner.dart';
+import '../update/upstream_check.dart';
+import '../upstream/adapter.dart';
+
+const _settingsDefaults = {
+  'defaultTraditional': false,
+  'defaultMerge': false,
+  'defaultChapterTitle': false,
+};
+
+/// JSON API consumed by web/app.js; see .plan task 00 for the contract.
+class Api {
+  final Database db;
+  final String dataDir;
+  final CatalogIndexer indexer;
+  final JobRunner runner;
+  final FollowChecker follows;
+  final UpstreamCheck upstream;
+  final Future<NovelInfo> Function(int bookId) fetchNovel;
+  final http.Client _http = http.Client();
+
+  final Map<int, (DateTime, NovelInfo)> _novelCache = {};
+  final Map<int, Future<NovelInfo>> _inflight = {};
+
+  Api({
+    required this.db,
+    required this.dataDir,
+    required this.indexer,
+    required this.runner,
+    required this.follows,
+    required this.upstream,
+    required this.fetchNovel,
+  });
+
+  Router get router {
+    final r = Router()
+      ..get('/api/status', _status)
+      ..put('/api/settings', _putSettings)
+      ..get('/api/search', _search)
+      ..get('/api/covers/<id|\\d+>', _cover)
+      ..get('/api/books/<id|\\d+>', _book)
+      ..post('/api/jobs', _createJob)
+      ..get('/api/jobs', _listJobs)
+      ..post('/api/jobs/<id|\\d+>/cancel', _cancelJob)
+      ..delete('/api/jobs/<id|\\d+>', _deleteJob)
+      ..get('/api/jobs/<id|\\d+>/log', _jobLog)
+      ..get('/api/library', _library)
+      ..delete('/api/library/<id|\\d+>', _deleteDownload)
+      ..get('/files/<id|\\d+>', _file)
+      ..get('/api/follows', _listFollows)
+      ..post('/api/follows/check', _checkFollows)
+      ..put('/api/follows/<id|\\d+>', _putFollow)
+      ..delete('/api/follows/<id|\\d+>', _deleteFollow)
+      ..post('/api/follows/<id|\\d+>/ack', _ackFollow)
+      ..all('/api/<ignored|.*>', (Request _) => _error(404, '找不到這個 API'));
+    return r;
+  }
+
+  /// Cached book metadata; concurrent requests share one fetch.
+  Future<NovelInfo> novel(int id, {bool fresh = false}) {
+    final cached = _novelCache[id];
+    if (!fresh &&
+        cached != null &&
+        DateTime.now().difference(cached.$1) < const Duration(hours: 1)) {
+      return Future.value(cached.$2);
+    }
+    return _inflight[id] ??= fetchNovel(id)
+        .then((info) {
+          _novelCache[id] = (DateTime.now(), info);
+          return info;
+        })
+        // Block body on purpose: returning the removed future (this very
+        // chain) from whenComplete would make it wait on itself forever.
+        .whenComplete(() {
+          _inflight.remove(id);
+        });
+  }
+
+  // ---- status & settings ----
+
+  Response _status(Request _) {
+    final activeJobs = db
+        .select(
+          "SELECT COUNT(*) c FROM jobs WHERE status IN ('queued','running')",
+        )
+        .first['c'];
+    final followUpdates = db
+        .select('SELECT COUNT(*) c FROM follows WHERE has_update = 1')
+        .first['c'];
+    return _json({
+      'index': indexer.status.toJson(),
+      'upstream': upstream.status(),
+      'settings': settings(),
+      'counts': {'activeJobs': activeJobs, 'followUpdates': followUpdates},
+    });
+  }
+
+  Map<String, bool> settings() {
+    final rows = db.select(
+      "SELECT key, value FROM kv WHERE key LIKE 'settings.%'",
+    );
+    final stored = {
+      for (final r in rows)
+        (r['key'] as String).substring(9): r['value'] == 'true',
+    };
+    return {
+      for (final e in _settingsDefaults.entries)
+        e.key: stored[e.key] ?? e.value,
+    };
+  }
+
+  Future<Response> _putSettings(Request req) async {
+    final body = await _body(req);
+    for (final key in _settingsDefaults.keys) {
+      final value = body[key];
+      if (value is bool) {
+        db.execute('INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)', [
+          'settings.$key',
+          '$value',
+        ]);
+      }
+    }
+    return _json(settings());
+  }
+
+  // ---- search & books ----
+
+  Future<Response> _search(Request req) async {
+    final q = (req.url.queryParameters['q'] ?? '').trim();
+    final ref = parseBookRef(q);
+    if (ref != null) return _json({'type': 'book', 'id': ref});
+    if (q.isEmpty) return _json({'type': 'results', 'items': []});
+    final normalized = (await normalizeAll([q])).single;
+    final items = searchBooks(
+      db,
+      normalized,
+    ).map((b) => {...b, 'cover': '/api/covers/${b['id']}'}).toList();
+    return _json({'type': 'results', 'items': items});
+  }
+
+  Future<Response> _book(Request req, String id) async {
+    final bookId = int.parse(id);
+    final NovelInfo info;
+    try {
+      info = await novel(
+        bookId,
+        fresh: req.url.queryParameters['fresh'] == '1',
+      );
+    } catch (e) {
+      return _error(502, '無法取得書籍資料：${_short(e)}');
+    }
+    final states = volumeStates(db, bookId, info.volumes);
+    final follow = db.select('SELECT * FROM follows WHERE book_id = ?', [
+      bookId,
+    ]);
+    return _json({
+      'id': bookId,
+      'title': info.title,
+      'author': info.author,
+      'status': info.status,
+      'tags': info.tags,
+      'intro': info.description ?? '',
+      'publisher': info.publisher,
+      'cover': '/api/covers/$bookId',
+      'volumes': [
+        for (final v in info.volumes)
+          {
+            'name': v.name,
+            'chapterCount': v.chapterCount,
+            'downloaded': {
+              'original': states[v.name]!.original,
+              'tw': states[v.name]!.tw,
+            },
+            'updated': states[v.name]!.updated,
+          },
+      ],
+      'follow': follow.isEmpty
+          ? null
+          : {
+              'autoDownload': follow.first['auto_download'] == 1,
+              'traditional': follow.first['traditional'] == 1,
+            },
+    });
+  }
+
+  Future<Response> _cover(Request req, String id) async {
+    final bookId = int.parse(id);
+    final file = File(p.join(dataDir, 'cache', 'covers', '$bookId.img'));
+    if (!file.existsSync()) {
+      var url = _bookCoverUrl(bookId);
+      if (url == null || url.isEmpty) {
+        url = _novelCache[bookId]?.$2.coverUrl;
+      }
+      if (url == null || url.isEmpty) return Response.notFound(null);
+      try {
+        final res = await _http
+            .get(
+              Uri.parse(url),
+              headers: {
+                'Referer': 'https://www.bilinovel.com/',
+                'User-Agent':
+                    'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 '
+                    '(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36',
+              },
+            )
+            .timeout(const Duration(seconds: 20));
+        if (res.statusCode != 200 || res.bodyBytes.isEmpty) {
+          return Response.notFound(null);
+        }
+        file.parent.createSync(recursive: true);
+        file.writeAsBytesSync(res.bodyBytes);
+      } catch (_) {
+        return Response.notFound(null);
+      }
+    }
+    final bytes = file.readAsBytesSync();
+    return Response.ok(
+      bytes,
+      headers: {
+        'Content-Type': _imageType(bytes),
+        'Cache-Control': 'public, max-age=604800',
+      },
+    );
+  }
+
+  String? _bookCoverUrl(int id) {
+    final rows = db.select('SELECT cover_url FROM books WHERE id = ?', [id]);
+    return rows.isEmpty ? null : rows.first['cover_url'] as String;
+  }
+
+  // ---- jobs ----
+
+  Future<Response> _createJob(Request req) async {
+    final body = await _body(req);
+    final bookId = body['bookId'] is int
+        ? body['bookId'] as int
+        : int.tryParse('${body['bookId']}');
+    final volumes = (body['volumes'] as List?)?.whereType<String>().toList();
+    if (bookId == null || volumes == null || volumes.isEmpty) {
+      return _error(400, '請選擇至少一卷');
+    }
+    String title;
+    try {
+      title = (await novel(bookId)).title;
+    } catch (_) {
+      title = '書號 $bookId';
+    }
+    final id = runner.enqueue(
+      NewJob(
+        bookId: bookId,
+        bookTitle: title,
+        volumes: volumes,
+        merge: body['merge'] == true && volumes.length > 1,
+        chapterTitle: body['chapterTitle'] == true,
+        traditional: body['traditional'] == true,
+      ),
+    );
+    return _json(
+      _jobJson(db.select('SELECT * FROM jobs WHERE id = ?', [id]).first),
+    );
+  }
+
+  Response _listJobs(Request _) {
+    final active = db.select(
+      "SELECT * FROM jobs WHERE status IN ('running','queued') "
+      "ORDER BY status = 'running' DESC, id",
+    );
+    final finished = db.select(
+      "SELECT * FROM jobs WHERE status NOT IN ('running','queued') "
+      'ORDER BY id DESC LIMIT 50',
+    );
+    return _json({
+      'jobs': [
+        for (final r in [...active, ...finished]) _jobJson(r),
+      ],
+    });
+  }
+
+  Map<String, Object?> _jobJson(Row r) {
+    final files = db.select(
+      'SELECT MIN(id) id, variant FROM downloads WHERE job_id = ? GROUP BY file_path',
+      [r['id']],
+    );
+    return {
+      'id': r['id'],
+      'bookId': r['book_id'],
+      'bookTitle': r['book_title'],
+      'volumes': jsonDecode(r['volumes_json'] as String),
+      'merge': r['merge'] == 1,
+      'traditional': r['traditional'] == 1,
+      'origin': r['origin'],
+      'status': r['status'],
+      'progressDone': r['progress_done'],
+      'progressTotal': r['progress_total'],
+      'currentLabel': r['current_label'],
+      'message': r['message'],
+      'createdAt': r['created_at'],
+      'startedAt': r['started_at'],
+      'finishedAt': r['finished_at'],
+      'downloadIds': [for (final f in files) f['id']],
+    };
+  }
+
+  Response _cancelJob(Request _, String id) => runner.cancel(int.parse(id))
+      ? _json({'ok': true})
+      : _error(409, '這個任務已經結束');
+
+  Response _deleteJob(Request _, String id) => runner.delete(int.parse(id))
+      ? _json({'ok': true})
+      : _error(409, '只能刪除已結束的任務');
+
+  Response _jobLog(Request _, String id) {
+    final file = File(runner.logPath(int.parse(id)));
+    final text = file.existsSync() ? file.readAsStringSync() : '（沒有記錄）';
+    return Response.ok(
+      text,
+      headers: {'Content-Type': 'text/plain; charset=utf-8'},
+    );
+  }
+
+  // ---- library ----
+
+  Response _library(Request _) {
+    final rows = db.select(
+      'SELECT MIN(id) id, book_id, book_title, file_path, variant, merged, '
+      'file_size, MAX(created_at) created_at, '
+      "GROUP_CONCAT(volume_name, '\u0001') volumes "
+      'FROM downloads GROUP BY file_path ORDER BY created_at DESC',
+    );
+    final books = <int, Map<String, Object?>>{};
+    for (final r in rows) {
+      final book = books.putIfAbsent(
+        r['book_id'] as int,
+        () => {
+          'bookId': r['book_id'],
+          'bookTitle': r['book_title'],
+          'files': [],
+        },
+      );
+      (book['files'] as List).add({
+        'id': r['id'],
+        'volumes': (r['volumes'] as String).split('\u0001'),
+        'variant': r['variant'],
+        'merged': r['merged'] == 1,
+        'size': r['file_size'],
+        'createdAt': r['created_at'],
+        'url': '/files/${r['id']}',
+      });
+    }
+    return _json({'books': books.values.toList()});
+  }
+
+  String? _downloadPath(int id) {
+    final rows = db.select('SELECT file_path FROM downloads WHERE id = ?', [
+      id,
+    ]);
+    return rows.isEmpty ? null : rows.first['file_path'] as String;
+  }
+
+  Response _deleteDownload(Request _, String id) {
+    final rel = _downloadPath(int.parse(id));
+    if (rel == null) return _error(404, '找不到這個檔案');
+    final file = File(p.join(runner.libraryDir, rel));
+    if (file.existsSync()) file.deleteSync();
+    final dir = file.parent;
+    if (dir.existsSync() && dir.listSync().isEmpty) dir.deleteSync();
+    db.execute('DELETE FROM downloads WHERE file_path = ?', [rel]);
+    return _json({'ok': true});
+  }
+
+  Response _file(Request _, String id) {
+    final rel = _downloadPath(int.parse(id));
+    final file = rel == null ? null : File(p.join(runner.libraryDir, rel));
+    if (file == null || !file.existsSync()) return _error(404, '找不到這個檔案');
+    final name = p.basename(rel!);
+    return Response.ok(
+      file.openRead(),
+      headers: {
+        'Content-Type': 'application/epub+zip',
+        'Content-Length': '${file.lengthSync()}',
+        'Content-Disposition':
+            "attachment; filename=\"book.epub\"; filename*=UTF-8''${Uri.encodeComponent(name)}",
+      },
+    );
+  }
+
+  // ---- follows ----
+
+  Response _listFollows(Request _) {
+    final rows = db.select(
+      'SELECT * FROM follows ORDER BY has_update DESC, book_title',
+    );
+    return _json({
+      'checking': follows.isRunning,
+      'follows': [
+        for (final r in rows)
+          {
+            'bookId': r['book_id'],
+            'bookTitle': r['book_title'],
+            'autoDownload': r['auto_download'] == 1,
+            'traditional': r['traditional'] == 1,
+            'hasUpdate': r['has_update'] == 1,
+            'updateSummary': r['update_summary'],
+            'lastCheckedAt': r['last_checked_at'],
+          },
+      ],
+    });
+  }
+
+  Response _checkFollows(Request _) {
+    unawaited(follows.checkAll());
+    return _json({'ok': true});
+  }
+
+  Future<Response> _putFollow(Request req, String id) async {
+    final bookId = int.parse(id);
+    final body = await _body(req);
+    String title;
+    try {
+      title = (await novel(bookId)).title;
+    } catch (_) {
+      title = '書號 $bookId';
+    }
+    db.execute(
+      'INSERT INTO follows (book_id, book_title, auto_download, traditional) '
+      'VALUES (?, ?, ?, ?) ON CONFLICT(book_id) DO UPDATE SET '
+      'auto_download = excluded.auto_download, traditional = excluded.traditional, '
+      'book_title = excluded.book_title',
+      [
+        bookId,
+        title,
+        body['autoDownload'] == true ? 1 : 0,
+        body['traditional'] == true ? 1 : 0,
+      ],
+    );
+    return _json({
+      'autoDownload': body['autoDownload'] == true,
+      'traditional': body['traditional'] == true,
+    });
+  }
+
+  Response _deleteFollow(Request _, String id) {
+    db.execute('DELETE FROM follows WHERE book_id = ?', [int.parse(id)]);
+    return _json({'ok': true});
+  }
+
+  Response _ackFollow(Request _, String id) {
+    db.execute(
+      "UPDATE follows SET has_update = 0, update_summary = '' WHERE book_id = ?",
+      [int.parse(id)],
+    );
+    return _json({'ok': true});
+  }
+}
+
+Response _json(Object? data, {int status = 200}) => Response(
+  status,
+  body: jsonEncode(data),
+  headers: {'Content-Type': 'application/json; charset=utf-8'},
+);
+
+Response _error(int status, String message) =>
+    _json({'error': message}, status: status);
+
+Future<Map<String, Object?>> _body(Request req) async {
+  final text = await req.readAsString();
+  if (text.isEmpty) return {};
+  final decoded = jsonDecode(text);
+  return decoded is Map<String, Object?> ? decoded : {};
+}
+
+String _short(Object e) {
+  final s = '$e';
+  return s.length > 200 ? '${s.substring(0, 200)}…' : s;
+}
+
+String _imageType(List<int> b) {
+  if (b.length > 3 && b[0] == 0x89 && b[1] == 0x50) return 'image/png';
+  if (b.length > 3 && b[0] == 0x47 && b[1] == 0x49) return 'image/gif';
+  if (b.length > 11 && b[8] == 0x57 && b[9] == 0x45) return 'image/webp';
+  return 'image/jpeg';
+}

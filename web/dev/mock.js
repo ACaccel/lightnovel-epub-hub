@@ -1,0 +1,164 @@
+// Dev-only fetch interceptor. Loaded by app.js when the page URL contains ?mock.
+(() => {
+  const realFetch = window.fetch.bind(window);
+  const now = () => Date.now();
+  const iso = (t) => new Date(t).toISOString();
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  const cover = (id, title) => {
+    const hue = (Number(id) * 47) % 360;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="160"><rect width="120" height="160" fill="hsl(${hue},45%,45%)"/><text x="60" y="84" fill="#fff" font-size="22" text-anchor="middle" font-family="sans-serif">${title.slice(0, 2)}</text></svg>`;
+    return 'data:image/svg+xml,' + encodeURIComponent(svg);
+  };
+
+  const titles = [
+    ['關於我轉生變成史萊姆這檔事', '伏瀨', '連載中', ['奇幻', '異世界', '轉生']],
+    ['魔法禁書目錄', '鎌池和馬', '已完結', ['奇幻', '校園', '超能力']],
+    ['埃羅芒阿老師', '伏見司', '已完結', ['戀愛', '日常']],
+    ['為美好的世界獻上祝福！', '暁なつめ', '連載中', ['喜劇', '異世界']],
+    ['Re：從零開始的異世界生活', '長月達平', '連載中', ['奇幻', '異世界', '懸疑', '輪迴']],
+    ['不起眼女主角培育法', '丸戸史明', '已完結', ['戀愛', '喜劇']],
+    ['86－不存在的戰區－', '安里アサト', '連載中', ['戰爭', '科幻']],
+    ['我的青春戀愛喜劇果然有問題', '渡航', '已完結', ['青春', '戀愛', '校園']],
+    ['無職轉生', '理不盡な孫の手', '已完結', ['異世界', '轉生']],
+    ['刀劍神域', '川原礫', '連載中', ['VR', '冒險']],
+  ];
+  const books = titles.map(([title, author, status, tags], i) => ({
+    id: 1000 + i * 37, title, author, status, tags,
+    words: 150000 + i * 213000, rating: 4.1 + (i % 9) / 10,
+    intro: `${title}的簡介。\n這是一段用來測試版面的較長簡介文字，包含多行內容，用來確認收合與展開的行為是否正常。主角在平凡的日常中遇上了意料之外的事件，故事由此展開。`,
+    cover: '',
+  }));
+  for (const b of books) b.cover = cover(b.id, b.title);
+
+  const volumesOf = (b) => Array.from({ length: 4 + (b.id % 7) }, (_, i) => ({
+    name: `第${i + 1}卷`, chapterCount: 8 + ((i * 5 + b.id) % 14),
+    downloaded: { original: i < 2, tw: i === 0 },
+    updated: i === 1 && b.id % 2 === 0,
+  }));
+
+  const follows = new Map([[books[0].id, { bookId: books[0].id, bookTitle: books[0].title, autoDownload: false, traditional: true, hasUpdate: true, updateSummary: '新增 第5卷', lastCheckedAt: iso(now() - 3600e3) }]]);
+  let settings = { defaultTraditional: true, defaultMerge: false, defaultChapterTitle: true };
+  const t0 = now();
+  const index = { state: 'building', pagesDone: 0, pagesTotal: 40, bookCount: 0 };
+  const jobs = [
+    { id: 1, bookId: books[1].id, bookTitle: books[1].title, volumes: ['第1卷'], merge: false, traditional: true, origin: 'manual', status: 'done', progressDone: 10, progressTotal: 10, currentLabel: '', message: '', createdAt: iso(t0 - 7200e3), startedAt: iso(t0 - 7190e3), finishedAt: iso(t0 - 7100e3) },
+    { id: 2, bookId: books[2].id, bookTitle: books[2].title, volumes: ['第1卷', '第2卷'], merge: true, traditional: false, origin: 'follow', status: 'failed', progressDone: 3, progressTotal: 20, currentLabel: '', message: '站台回應逾時（請稍後再試）', createdAt: iso(t0 - 3600e3), startedAt: iso(t0 - 3590e3), finishedAt: iso(t0 - 3500e3) },
+  ];
+  let nextJob = 3;
+  const files = [
+    { id: 11, bookId: books[1].id, bookTitle: books[1].title, volumes: ['第1卷'], variant: 'tw', merged: false, size: 3400000, createdAt: iso(t0 - 7100e3), url: '/files/11' },
+    { id: 12, bookId: books[1].id, bookTitle: books[1].title, volumes: ['第1卷'], variant: 'original', merged: false, size: 3100000, createdAt: iso(t0 - 7100e3), url: '/files/12' },
+    { id: 13, bookId: books[0].id, bookTitle: books[0].title, volumes: ['第1卷'], variant: 'tw', merged: false, size: 5200000, createdAt: iso(t0 - 86400e3), url: '/files/13' },
+  ];
+  let nextFile = 20;
+
+  // Jobs advance by wall-clock time: one chapter per 400 ms after a 1.5 s queue delay.
+  function tickJobs() {
+    for (const j of jobs) {
+      if (j.status !== 'queued' && j.status !== 'running') continue;
+      const age = now() - Date.parse(j.createdAt);
+      if (age < 1500) continue;
+      if (j.status === 'queued') { j.status = 'running'; j.startedAt = iso(now()); }
+      j.progressDone = Math.min(j.progressTotal, Math.floor((now() - Date.parse(j.startedAt)) / 400));
+      j.currentLabel = `第 ${j.progressDone + 1} 章`;
+      if (j.progressDone >= j.progressTotal) {
+        j.status = 'done'; j.finishedAt = iso(now()); j.currentLabel = '';
+        files.push({ id: nextFile++, bookId: j.bookId, bookTitle: j.bookTitle, volumes: j.volumes, variant: j.traditional ? 'tw' : 'original', merged: j.merge, size: 2500000, createdAt: iso(now()), url: `/files/${nextFile}` });
+      }
+    }
+  }
+
+  const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
+  const err = (msg, status = 400) => json({ error: msg }, status);
+
+  async function handle(url, method, body) {
+    const u = new URL(url, location.href);
+    const p = u.pathname;
+    let m;
+    await sleep(120 + Math.random() * 250);
+
+    if (p === '/api/status') {
+      if (index.state === 'building') {
+        index.pagesDone = Math.min(index.pagesTotal, Math.floor((now() - t0) / 700));
+        index.bookCount = index.pagesDone * 20;
+        if (index.pagesDone >= index.pagesTotal) { index.state = 'idle'; index.lastUpdated = iso(now()); }
+      }
+      tickJobs();
+      return json({
+        index, upstream: { current: 'a1b2c3d', latest: 'e4f5a6b', updateAvailable: true, checkedAt: iso(now()) }, settings,
+        counts: { activeJobs: jobs.filter((j) => j.status === 'queued' || j.status === 'running').length, followUpdates: [...follows.values()].filter((f) => f.hasUpdate).length },
+      });
+    }
+    if (p === '/api/settings' && method === 'PUT') { settings = { ...settings, ...body }; return json(settings); }
+    if (p === '/api/search') {
+      const q = (u.searchParams.get('q') || '').trim();
+      if (/^\d+$/.test(q) || /^https?:\/\//.test(q)) return json({ type: 'book', id: String(books.find((b) => String(b.id) === q)?.id ?? books[0].id) });
+      if (q === 'error') return err('搜尋失敗，請稍後再試', 500);
+      const items = books.filter((b) => b.title.includes(q) || b.author.includes(q));
+      return json({ type: 'results', items });
+    }
+    if ((m = p.match(/^\/api\/books\/(\d+)$/))) {
+      await sleep(1200);
+      const b = books.find((x) => String(x.id) === m[1]);
+      if (!b) return err('找不到這本書', 404);
+      if (b.id === books[3].id && !handle.failedOnce) { handle.failedOnce = true; return err('無法從站台取得書籍資料', 502); }
+      const f = follows.get(b.id);
+      return json({ ...b, publisher: 'Mock 文庫', volumes: volumesOf(b), follow: f ? { autoDownload: f.autoDownload, traditional: f.traditional } : null });
+    }
+    if (p === '/api/jobs' && method === 'POST') {
+      const b = books.find((x) => x.id === Number(body.bookId));
+      const job = { id: nextJob++, bookId: body.bookId, bookTitle: b?.title || '未知', volumes: body.volumes, merge: body.merge, traditional: body.traditional, origin: 'manual', status: 'queued', progressDone: 0, progressTotal: 12 * body.volumes.length, currentLabel: '', message: '', createdAt: iso(now()) };
+      jobs.unshift(job);
+      return json(job);
+    }
+    if (p === '/api/jobs') { tickJobs(); return json({ jobs: [...jobs].sort((a, b) => (b.status === 'queued' || b.status === 'running') - (a.status === 'queued' || a.status === 'running') || b.id - a.id) }); }
+    if ((m = p.match(/^\/api\/jobs\/(\d+)\/cancel$/))) {
+      const j = jobs.find((x) => x.id === Number(m[1]));
+      if (j) { j.status = 'cancelled'; j.finishedAt = iso(now()); j.message = '已由使用者取消'; }
+      return json(j || {});
+    }
+    if ((m = p.match(/^\/api\/jobs\/(\d+)\/log$/))) {
+      return new Response('[00:00:01] 取得目錄\n[00:00:02] 下載第 1 章\n[00:00:05] 站台回應逾時\n', { headers: { 'Content-Type': 'text/plain' } });
+    }
+    if ((m = p.match(/^\/api\/jobs\/(\d+)$/)) && method === 'DELETE') {
+      const i = jobs.findIndex((x) => x.id === Number(m[1]));
+      if (i >= 0) jobs.splice(i, 1);
+      return json({});
+    }
+    if (p === '/api/library') {
+      const by = new Map();
+      for (const f of files) {
+        if (!by.has(f.bookId)) by.set(f.bookId, { bookId: f.bookId, bookTitle: f.bookTitle, files: [] });
+        by.get(f.bookId).files.push({ id: f.id, volumes: f.volumes, variant: f.variant, merged: f.merged, size: f.size, createdAt: f.createdAt, url: f.url });
+      }
+      return json({ books: [...by.values()] });
+    }
+    if ((m = p.match(/^\/api\/library\/(\d+)$/)) && method === 'DELETE') {
+      const i = files.findIndex((x) => x.id === Number(m[1]));
+      if (i >= 0) files.splice(i, 1);
+      return json({});
+    }
+    if (p === '/api/follows/check' && method === 'POST') { for (const f of follows.values()) f.lastCheckedAt = iso(now()); return json({}); }
+    if (p === '/api/follows') return json({ follows: [...follows.values()] });
+    if ((m = p.match(/^\/api\/follows\/(\d+)\/ack$/))) { const f = follows.get(Number(m[1])); if (f) { f.hasUpdate = false; f.updateSummary = ''; } return json(f || {}); }
+    if ((m = p.match(/^\/api\/follows\/(\d+)$/))) {
+      const id = Number(m[1]);
+      if (method === 'PUT') {
+        const b = books.find((x) => x.id === id);
+        const f = { ...(follows.get(id) || { hasUpdate: false, updateSummary: '', lastCheckedAt: iso(now()) }), bookId: id, bookTitle: b?.title || '', autoDownload: !!body.autoDownload, traditional: !!body.traditional };
+        follows.set(id, f);
+        return json({ autoDownload: f.autoDownload, traditional: f.traditional });
+      }
+      if (method === 'DELETE') { follows.delete(id); return json({}); }
+    }
+    return err('找不到資源', 404);
+  }
+
+  window.fetch = (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input.url;
+    if (!/^\/api\//.test(new URL(url, location.href).pathname)) return realFetch(input, init);
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    return handle(url, (init.method || 'GET').toUpperCase(), body);
+  };
+})();

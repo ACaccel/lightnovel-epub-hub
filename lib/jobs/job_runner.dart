@@ -1,0 +1,301 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart';
+
+import '../db.dart';
+import 'job_protocol.dart';
+
+/// How to start the job process: the compiled `job` executable in production,
+/// or `dart run bin/job.dart` during development.
+class JobCommand {
+  final String executable;
+  final List<String> leadingArgs;
+  const JobCommand(this.executable, [this.leadingArgs = const []]);
+}
+
+class NewJob {
+  final int bookId;
+  final String bookTitle;
+  final List<String> volumes;
+  final bool merge;
+  final bool chapterTitle;
+  final bool traditional;
+  final String origin;
+
+  const NewJob({
+    required this.bookId,
+    required this.bookTitle,
+    required this.volumes,
+    required this.merge,
+    required this.chapterTitle,
+    required this.traditional,
+    this.origin = 'manual',
+  });
+}
+
+/// Persistent FIFO queue that runs one job process at a time.
+///
+/// One at a time is deliberate: upstream rate-limits per process and the site
+/// throttles aggressively, so parallel jobs would only slow each other down.
+class JobRunner {
+  final Database db;
+  final String dataDir;
+  final JobCommand command;
+  final Duration keepJobDirs;
+
+  Process? _process;
+  int? _runningId;
+  bool _cancelRequested = false;
+  bool _pumping = false;
+
+  JobRunner(
+    this.db, {
+    required this.dataDir,
+    required this.command,
+    this.keepJobDirs = const Duration(days: 7),
+  });
+
+  String get libraryDir => p.join(dataDir, 'library');
+  String jobDir(int id) => p.join(dataDir, 'jobs', '$id');
+  String logPath(int id) => p.join(jobDir(id), 'job.log');
+
+  /// Re-queues jobs interrupted by a restart and starts processing.
+  void start() {
+    db.execute(
+      "UPDATE jobs SET status = 'queued', progress_done = 0, current_label = '' "
+      "WHERE status = 'running'",
+    );
+    _cleanupOldJobDirs();
+    _pump();
+  }
+
+  int enqueue(NewJob job) {
+    db.execute(
+      'INSERT INTO jobs (book_id, book_title, volumes_json, merge, chapter_title, '
+      'traditional, origin, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        job.bookId,
+        job.bookTitle,
+        jsonEncode(job.volumes),
+        job.merge ? 1 : 0,
+        job.chapterTitle ? 1 : 0,
+        job.traditional ? 1 : 0,
+        job.origin,
+        nowIso(),
+      ],
+    );
+    final id = db.lastInsertRowId;
+    _pump();
+    return id;
+  }
+
+  bool hasPendingForBook(int bookId) => db.select(
+    "SELECT 1 FROM jobs WHERE book_id = ? AND status IN ('queued','running')",
+    [bookId],
+  ).isNotEmpty;
+
+  /// Returns false when the job is not queued or running.
+  bool cancel(int id) {
+    if (_runningId == id) {
+      _cancelRequested = true;
+      _process?.kill();
+      return true;
+    }
+    final changed = db.select(
+      "UPDATE jobs SET status = 'cancelled', finished_at = ? "
+      "WHERE id = ? AND status = 'queued' RETURNING id",
+      [nowIso(), id],
+    );
+    return changed.isNotEmpty;
+  }
+
+  /// Deletes a finished job record and its work directory.
+  bool delete(int id) {
+    final rows = db.select(
+      "DELETE FROM jobs WHERE id = ? AND status IN ('done','failed','cancelled') "
+      'RETURNING id',
+      [id],
+    );
+    if (rows.isEmpty) return false;
+    final dir = Directory(jobDir(id));
+    if (dir.existsSync()) dir.deleteSync(recursive: true);
+    return true;
+  }
+
+  Future<void> _pump() async {
+    if (_pumping) return;
+    _pumping = true;
+    try {
+      while (true) {
+        final next = db.select(
+          "SELECT * FROM jobs WHERE status = 'queued' ORDER BY id LIMIT 1",
+        );
+        if (next.isEmpty) break;
+        await _runJob(next.first);
+      }
+    } finally {
+      _pumping = false;
+    }
+  }
+
+  Future<void> _runJob(Row row) async {
+    final id = row['id'] as int;
+    final dir = Directory(jobDir(id))..createSync(recursive: true);
+    final log = File(logPath(id)).openWrite(mode: FileMode.append);
+    final spec = JobSpec(
+      bookId: row['book_id'] as int,
+      volumes: (jsonDecode(row['volumes_json'] as String) as List)
+          .cast<String>(),
+      merge: row['merge'] == 1,
+      chapterTitle: row['chapter_title'] == 1,
+      traditional: row['traditional'] == 1,
+      workDir: dir.path,
+      libraryDir: libraryDir,
+    );
+    final specFile = File(p.join(dir.path, 'spec.json'))
+      ..writeAsStringSync(jsonEncode(spec.toJson()));
+
+    db.execute(
+      "UPDATE jobs SET status = 'running', started_at = ?, message = '' WHERE id = ?",
+      [nowIso(), id],
+    );
+    _runningId = id;
+    _cancelRequested = false;
+    String? error;
+    var producedFiles = 0;
+
+    try {
+      final process = await Process.start(command.executable, [
+        ...command.leadingArgs,
+        specFile.path,
+      ]);
+      _process = process;
+      final stdoutDone = process.stdout
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .forEach((line) {
+            if (!line.startsWith(eventPrefix)) {
+              log.writeln(line);
+              return;
+            }
+            final event =
+                jsonDecode(line.substring(eventPrefix.length))
+                    as Map<String, Object?>;
+            switch (event['type']) {
+              case 'total':
+                db.execute(
+                  'UPDATE jobs SET progress_total = ?, book_title = ? WHERE id = ?',
+                  [event['chapters'], event['bookTitle'], id],
+                );
+              case 'label':
+                db.execute('UPDATE jobs SET current_label = ? WHERE id = ?', [
+                  event['label'],
+                  id,
+                ]);
+              case 'progress':
+                db.execute('UPDATE jobs SET progress_done = ? WHERE id = ?', [
+                  event['done'],
+                  id,
+                ]);
+              case 'file':
+                producedFiles++;
+                _recordDownload(id, spec, event);
+              case 'error':
+                error = event['message'] as String?;
+            }
+          });
+      final stderrDone = process.stderr
+          .transform(utf8.decoder)
+          .forEach(log.write);
+      final exitCode = await process.exitCode;
+      await Future.wait([stdoutDone, stderrDone]);
+      if (exitCode != 0 && error == null && !_cancelRequested) {
+        error = '下載程序異常結束（exit $exitCode）';
+      }
+    } catch (e) {
+      error = '無法啟動下載程序：$e';
+    } finally {
+      _process = null;
+      _runningId = null;
+      await log.close();
+    }
+
+    final status = _cancelRequested
+        ? 'cancelled'
+        : error != null
+        ? 'failed'
+        : 'done';
+    final message = switch (status) {
+      'done' => '已完成，產生 $producedFiles 個檔案',
+      'cancelled' => '已取消',
+      _ => error ?? '',
+    };
+    db.execute(
+      'UPDATE jobs SET status = ?, message = ?, finished_at = ? WHERE id = ?',
+      [status, message, nowIso(), id],
+    );
+    final stage = Directory(p.join(dir.path, 'stage'));
+    if (status == 'done' && stage.existsSync()) {
+      // Keep only the logs; the EPUBs already live in the library.
+      for (final f in stage.listSync(recursive: true).whereType<File>()) {
+        if (f.path.endsWith('.epub')) f.deleteSync();
+      }
+    }
+  }
+
+  void _recordDownload(int jobId, JobSpec spec, Map<String, Object?> event) {
+    final path = event['path'] as String;
+    final variant = event['variant'] as String;
+    final merged = event['merged'] == true;
+    final volumes = (event['volumes'] as List).cast<Map<String, Object?>>();
+    db.execute('BEGIN');
+    try {
+      // A re-download of the same file replaces the old records.
+      db.execute('DELETE FROM downloads WHERE file_path = ?', [path]);
+      for (final v in volumes) {
+        db.execute(
+          'INSERT INTO downloads (book_id, book_title, volume_name, volume_key, '
+          'chapter_count, variant, merged, file_path, file_size, job_id, created_at) '
+          'VALUES (?, (SELECT book_title FROM jobs WHERE id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          [
+            spec.bookId,
+            jobId,
+            v['name'],
+            v['key'],
+            v['chapterCount'],
+            variant,
+            merged ? 1 : 0,
+            path,
+            event['size'],
+            jobId,
+            nowIso(),
+          ],
+        );
+      }
+      db.execute('COMMIT');
+    } catch (_) {
+      db.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
+  void _cleanupOldJobDirs() {
+    final root = Directory(p.join(dataDir, 'jobs'));
+    if (!root.existsSync()) return;
+    final cutoff = DateTime.now().subtract(keepJobDirs);
+    for (final dir in root.listSync().whereType<Directory>()) {
+      final id = int.tryParse(p.basename(dir.path));
+      if (id == null) continue;
+      final active = db.select(
+        "SELECT 1 FROM jobs WHERE id = ? AND status IN ('queued','running')",
+        [id],
+      );
+      if (active.isEmpty && dir.statSync().modified.isBefore(cutoff)) {
+        dir.deleteSync(recursive: true);
+      }
+    }
+  }
+}

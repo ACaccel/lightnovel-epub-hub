@@ -1,0 +1,245 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:archive/archive.dart';
+import 'package:bili_novel_server/epub/file_name.dart';
+import 'package:bili_novel_server/epub/postprocess.dart';
+import 'package:bili_novel_server/epub/script_detect.dart';
+import 'package:test/test.dart';
+import 'package:xml/xml.dart';
+
+const _png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
+const _jpg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3];
+
+const _simplified = '这是一个关于龙与勇者的故事。他们在开发时间里学习了很多东西，发现了门后面的世界。';
+const _traditional = '這是一個關於龍與勇者的故事。他們在開發時間裡學習了很多東西，發現了門後面的世界。';
+
+List<int> _buildEpub(String body, String title, {String lang = 'zh-CN'}) {
+  String xhtml(String inner) =>
+      '<?xml version="1.0" encoding="UTF-8"?>\n'
+      '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="$lang">'
+      '<head><title>$title</title><style>.a{color:red}</style></head>'
+      '<body>$inner</body></html>';
+  final files = <String, List<int>>{
+    'mimetype': utf8.encode('application/epub+zip'),
+    'META-INF/container.xml': utf8.encode(
+      '<?xml version="1.0"?><container version="1.0" '
+      'xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
+      '<rootfile full-path="OEBPS/content.opf" '
+      'media-type="application/oebps-package+xml"/></rootfiles></container>',
+    ),
+    'OEBPS/content.opf': utf8.encode(
+      '<?xml version="1.0" encoding="UTF-8"?>'
+      '<package xmlns="http://www.idpf.org/2007/opf" '
+      'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+      'unique-identifier="bookId" version="3.0"><metadata>'
+      '<dc:identifier id="bookId">uuid-1</dc:identifier>'
+      '<dc:language>zh-CN</dc:language>'
+      '<dc:title>$title</dc:title><dc:creator>$title</dc:creator>'
+      '<dc:description>$body</dc:description>'
+      '<dc:subject>$title</dc:subject><dc:publisher>$title</dc:publisher>'
+      '<meta name="calibre:series" content="$title"/>'
+      '<meta name="calibre:series_index" content="1"/>'
+      '</metadata><manifest>'
+      '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>'
+      '<item id="nav" href="toc.xhtml" media-type="application/xhtml+xml" '
+      'properties="nav"/>'
+      '<item id="chapter000001.xhtml" href="chapter000001.xhtml" '
+      'media-type="application/xhtml+xml"/>'
+      '<item id="images_000001_jpg" href="images/000001.jpg" '
+      'media-type="image/jpeg"/>'
+      '<item id="images_000002_jpg" href="images/000002.jpg" '
+      'media-type="image/jpeg"/>'
+      '</manifest><spine toc="ncx"><itemref idref="chapter000001.xhtml"/>'
+      '</spine></package>',
+    ),
+    'OEBPS/toc.ncx': utf8.encode(
+      '<?xml version="1.0" encoding="UTF-8" standalone="no"?>'
+      '<ncx version="2005-1" xmlns="http://www.daisy.org/z3986/2005/ncx/">'
+      '<docTitle><text>$title</text></docTitle><navMap><navPoint id="n1">'
+      '<navLabel><text>$title</text></navLabel>'
+      '<content src="chapter000001.xhtml"/></navPoint></navMap></ncx>',
+    ),
+    'OEBPS/toc.xhtml': utf8.encode(
+      xhtml(
+        '<nav><ol><li><a href="chapter000001.xhtml">$title</a></li></ol>'
+        '</nav>',
+      ),
+    ),
+    'OEBPS/chapter000001.xhtml': utf8.encode(
+      xhtml(
+        '<h1 title="$title">$title</h1><p>$body</p>'
+        '<img src="images/000001.jpg" alt="$title"/>',
+      ),
+    ),
+    'OEBPS/images/000001.jpg': _png,
+    'OEBPS/images/000002.jpg': _jpg,
+  };
+  final archive = Archive();
+  files.forEach((name, bytes) {
+    archive.add(
+      ArchiveFile.bytes(name, bytes)
+        ..compression = name == 'mimetype'
+            ? CompressionType.none
+            : CompressionType.deflate,
+    );
+  });
+  return ZipEncoder().encodeBytes(archive);
+}
+
+String _text(Archive a, String name) =>
+    utf8.decode(a.findFile(name)!.readBytes()!);
+
+void main() {
+  late Directory tmp;
+  setUp(() => tmp = Directory.systemTemp.createTempSync('epub_test'));
+  tearDown(() => tmp.deleteSync(recursive: true));
+
+  Future<(PostprocessResult, Archive, List<int>)> run(
+    List<int> epub, {
+    required bool toTraditional,
+  }) async {
+    final input = File('${tmp.path}/in.epub')..writeAsBytesSync(epub);
+    final out = '${tmp.path}/out.epub';
+    final r = await postprocessEpub(
+      input.path,
+      out,
+      toTraditional: toTraditional,
+    );
+    final bytes = File(out).readAsBytesSync();
+    return (r, ZipDecoder().decodeBytes(bytes), bytes);
+  }
+
+  group('traditionalRatio', () {
+    test('simplified text is low', () async {
+      expect(await traditionalRatio(_simplified), lessThan(0.2));
+    });
+    test('traditional text is high', () async {
+      expect(await traditionalRatio(_traditional), greaterThan(0.8));
+    });
+    test('neutral text is 0.5', () async {
+      expect(await traditionalRatio('人 一 二 abc'), 0.5);
+      expect(await traditionalRatio(''), 0.5);
+    });
+  });
+
+  group('postprocessEpub', () {
+    test('converts simplified book to traditional', () async {
+      final (r, a, bytes) = await run(
+        _buildEpub(_simplified, '龙与勇者'),
+        toTraditional: true,
+      );
+      expect(r.converted, isTrue);
+      expect(r.language, 'zh-TW');
+      expect(r.traditionalRatio, lessThan(0.6));
+
+      // mimetype is the first local entry and stored uncompressed.
+      expect(String.fromCharCodes(bytes.sublist(30, 38)), 'mimetype');
+      expect(bytes[8] | (bytes[9] << 8), 0);
+      expect(a.files.first.name, 'mimetype');
+
+      final opf = _text(a, 'OEBPS/content.opf');
+      final opfDoc = XmlDocument.parse(opf);
+      expect(opf, contains('<dc:title>龍與勇者</dc:title>'));
+      expect(opf, contains('<dc:language>zh-TW</dc:language>'));
+      expect(opf, contains('name="calibre:series" content="龍與勇者"'));
+      expect(opf, contains('<dc:identifier id="bookId">uuid-1'));
+      expect(opf, contains('id="chapter000001.xhtml" href="chapter000001'));
+      expect(opf, contains('<dc:publisher>龍與勇者</dc:publisher>'));
+      expect(opfDoc.rootElement.name.local, 'package');
+
+      final ch = _text(a, 'OEBPS/chapter000001.xhtml');
+      XmlDocument.parse(ch);
+      expect(ch, contains('龍'));
+      expect(ch, contains('title="龍與勇者"'));
+      expect(ch, contains('alt="龍與勇者"'));
+      expect(ch, contains('src="images/000001.jpg"'));
+      expect(ch, contains('xml:lang="zh-TW"'));
+      expect(ch, contains('.a{color:red}'));
+
+      final ncx = _text(a, 'OEBPS/toc.ncx');
+      expect(ncx, contains('<text>龍與勇者</text>'));
+      expect(ncx, contains('src="chapter000001.xhtml"'));
+      expect(_text(a, 'OEBPS/toc.xhtml'), contains('龍與勇者'));
+      expect(_text(a, 'META-INF/container.xml'), contains('OEBPS/content.opf'));
+    });
+
+    test('fixes image media types without renaming', () async {
+      final (_, a, _) = await run(
+        _buildEpub(_simplified, '龙与勇者'),
+        toTraditional: true,
+      );
+      final opf = _text(a, 'OEBPS/content.opf');
+      expect(opf, contains('href="images/000001.jpg" media-type="image/png"'));
+      expect(opf, contains('href="images/000002.jpg" media-type="image/jpeg"'));
+      expect(a.findFile('OEBPS/images/000001.jpg')!.readBytes(), _png);
+    });
+
+    test('keeps simplified text when conversion is off', () async {
+      final (r, a, _) = await run(
+        _buildEpub(_simplified, '龙与勇者'),
+        toTraditional: false,
+      );
+      expect(r.converted, isFalse);
+      expect(r.language, 'zh-CN');
+      expect(_text(a, 'OEBPS/content.opf'), contains('<dc:title>龙与勇者<'));
+      expect(_text(a, 'OEBPS/chapter000001.xhtml'), contains('龙'));
+    });
+
+    test('replaces obsolete center elements, including nested ones', () async {
+      final (_, a, _) = await run(
+        _buildEpub(
+          '<p>开头</p><center class="c"><center>龙</center>与勇者</center>',
+          '龙与勇者',
+        ),
+        toTraditional: false,
+      );
+      final ch = _text(a, 'OEBPS/chapter000001.xhtml');
+      expect(ch, isNot(contains('<center')));
+      expect(
+        ch,
+        contains(
+          '<div class="c" style="text-align: center">'
+          '<div style="text-align: center">龙</div>与勇者</div>',
+        ),
+      );
+    });
+
+    test('traditional input is not converted but tagged zh-TW', () async {
+      final epub = _buildEpub(_traditional, '龍與勇者');
+      final (r, a, _) = await run(epub, toTraditional: true);
+      expect(r.converted, isFalse);
+      expect(r.language, 'zh-TW');
+      expect(r.traditionalRatio, greaterThanOrEqualTo(0.6));
+      expect(_text(a, 'OEBPS/content.opf'), contains('zh-TW'));
+      expect(_text(a, 'OEBPS/chapter000001.xhtml'), contains(_traditional));
+      // Untouched entries stay byte-identical.
+      expect(
+        a.findFile('OEBPS/toc.ncx')!.readBytes(),
+        ZipDecoder().decodeBytes(epub).findFile('OEBPS/toc.ncx')!.readBytes(),
+      );
+    });
+  });
+
+  group('file names', () {
+    test('traditionalFileName keeps extension', () async {
+      expect(await traditionalFileName('龙与勇者 第1卷.epub'), '龍與勇者 第1卷.epub');
+      expect(await traditionalFileName('龙与勇者'), '龍與勇者');
+    });
+
+    test('safeFileName replaces reserved characters and trims', () {
+      expect(
+        safeFileName(' a/b\\c:d*e?f"g<h>i|j\u0001k. '),
+        'a_b_c_d_e_f_g_h_i_j_k',
+      );
+      expect(safeFileName('..hidden..'), 'hidden');
+    });
+
+    test('safeFileName limits length by code points', () {
+      final long = '龍' * 200;
+      expect(safeFileName(long).runes.length, 150);
+      final emoji = '😀' * 200;
+      expect(safeFileName(emoji).runes.length, 150);
+    });
+  });
+}
