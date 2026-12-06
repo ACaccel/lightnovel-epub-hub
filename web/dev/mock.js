@@ -38,7 +38,7 @@
   }));
 
   const follows = new Map([[books[0].id, { bookId: books[0].id, bookTitle: books[0].title, autoDownload: false, traditional: true, hasUpdate: true, updateSummary: '新增 第5卷', lastCheckedAt: iso(now() - 3600e3) }]]);
-  let settings = { defaultMerge: false, defaultVertical: false };
+  let settings = { defaultMerge: false };
   const t0 = now();
   const index = { state: 'building', pagesDone: 0, pagesTotal: 40, bookCount: 0 };
   const jobs = [
@@ -64,7 +64,7 @@
       j.currentLabel = `第 ${j.progressDone + 1} 章`;
       if (j.progressDone >= j.progressTotal) {
         j.status = 'done'; j.finishedAt = iso(now()); j.currentLabel = '';
-        files.push({ id: nextFile++, bookId: j.bookId, bookTitle: j.bookTitle, volumes: j.volumes, variant: j.traditional ? 'tw' : 'original', vertical: !!j.vertical, merged: j.merge, size: 2500000, createdAt: iso(now()), url: `/files/${nextFile}` });
+        files.push({ id: nextFile++, bookId: j.bookId, bookTitle: j.bookTitle, volumes: j.volumes, variant: j.traditional ? 'tw' : 'original', merged: j.merge, size: 2500000, createdAt: iso(now()), url: `/files/${nextFile}` });
       }
     }
   }
@@ -108,7 +108,7 @@
     }
     if (p === '/api/jobs' && method === 'POST') {
       const b = books.find((x) => x.id === Number(body.bookId));
-      const job = { id: nextJob++, bookId: body.bookId, bookTitle: b?.title || '未知', volumes: body.volumes, merge: body.merge, traditional: body.traditional, vertical: !!body.vertical, origin: 'manual', status: 'queued', progressDone: 0, progressTotal: 12 * body.volumes.length, currentLabel: '', message: '', createdAt: iso(now()) };
+      const job = { id: nextJob++, bookId: body.bookId, bookTitle: b?.title || '未知', volumes: body.volumes, merge: body.merge, traditional: body.traditional, origin: 'manual', status: 'queued', progressDone: 0, progressTotal: 12 * body.volumes.length, currentLabel: '', message: '', createdAt: iso(now()) };
       jobs.unshift(job);
       return json(job);
     }
@@ -147,7 +147,7 @@
       const by = new Map();
       for (const f of files) {
         if (!by.has(f.bookId)) by.set(f.bookId, { bookId: f.bookId, bookTitle: f.bookTitle, files: [] });
-        by.get(f.bookId).files.push({ id: f.id, volumes: f.volumes, variant: f.variant, vertical: f.vertical, merged: f.merged, size: f.size, createdAt: f.createdAt, url: f.url });
+        by.get(f.bookId).files.push({ id: f.id, volumes: f.volumes, variant: f.variant, merged: f.merged, size: f.size, createdAt: f.createdAt, url: f.url });
       }
       return json({ books: [...by.values()] });
     }

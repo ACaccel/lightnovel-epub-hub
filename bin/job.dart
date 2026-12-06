@@ -95,7 +95,6 @@ Future<void> _publish(
   final name = await libraryFileName(
     p.basename(epub.path),
     traditional: spec.traditional,
-    vertical: spec.vertical,
   );
   final relative = p.join(folder, name);
   final target = File(p.join(spec.libraryDir, relative));
@@ -105,7 +104,6 @@ Future<void> _publish(
     epub.path,
     temp.path,
     toTraditional: spec.traditional,
-    vertical: spec.vertical,
   );
   temp.renameSync(target.path);
   _emit({

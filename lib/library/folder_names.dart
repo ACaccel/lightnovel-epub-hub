@@ -16,24 +16,17 @@ Future<String> libraryFolderName(
 
 /// EPUB file name for one variant. Traditional files get the converted name;
 /// Simplified files keep the site's name, marked with （簡） when it would
-/// otherwise collide with the Traditional file. Vertical files get （直排）.
+/// otherwise collide with the Traditional file.
 Future<String> libraryFileName(
   String upstreamName, {
   required bool traditional,
-  bool vertical = false,
   TextConverter convert = _s2tw,
 }) async {
   final original = safeFileName(upstreamName);
   final converted = safeFileName(
     await traditionalFileName(original, convert: convert),
   );
-  final base = p.basenameWithoutExtension(original);
-  final ext = p.extension(original);
-  final name = traditional
-      ? converted
-      : converted != original
-      ? original
-      : '$base（簡）$ext';
-  if (!vertical) return name;
-  return '${p.basenameWithoutExtension(name)}（直排）${p.extension(name)}';
+  if (traditional) return converted;
+  if (converted != original) return original;
+  return '${p.basenameWithoutExtension(original)}（簡）${p.extension(original)}';
 }

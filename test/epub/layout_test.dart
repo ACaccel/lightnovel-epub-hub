@@ -95,16 +95,11 @@ void main() {
   late Directory dir;
   late Map<String, String> out;
 
-  Future<void> run({bool vertical = false}) async {
+  Future<void> run() async {
     final input = File('${dir.path}/in.epub')
       ..writeAsBytesSync(_upstreamEpub());
     final output = '${dir.path}/out.epub';
-    await postprocessEpub(
-      input.path,
-      output,
-      toTraditional: false,
-      vertical: vertical,
-    );
+    await postprocessEpub(input.path, output, toTraditional: false);
     final archive = ZipDecoder().decodeBytes(File(output).readAsBytesSync());
     out = {
       for (final f in archive.files)
@@ -166,14 +161,6 @@ void main() {
     expect(c2, contains('<p>他說：好</p>'));
     expect(c2, contains('<p class="bili-sep">'));
     expect(c2, contains('<div class="bili-illus"><img'));
-  });
-
-  test('vertical writing sets the page direction', () async {
-    await run(vertical: true);
-    expect(out['OEBPS/bili-layout.css'], contains('vertical-rl'));
-    final opf = out['OEBPS/content.opf']!;
-    expect(opf, contains('page-progression-direction="rtl"'));
-    expect(opf, contains('name="primary-writing-mode"'));
   });
 
   test('a book without credits keeps its first chapter order', () async {

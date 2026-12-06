@@ -233,11 +233,10 @@ a.ext:hover { text-decoration: underline; }
 
 
 /* serial status and site badges: solid, unlike the soft genre chips */
-.state-tag { display: inline-flex; align-items: center; gap: 5px; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; line-height: 20px; white-space: nowrap; border: 1px solid transparent; }
+.state-tag { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; line-height: 20px; white-space: nowrap; border: 1px solid transparent; }
 .state-tag.done, .state-tag.ongoing { color: var(--surface); }
 .state-tag.done { background: var(--ok); }
 .state-tag.ongoing { background: var(--accent); }
-.state-tag.done::before, .state-tag.ongoing::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .state-tag.extra { color: var(--warn); border-color: var(--warn); }
 
 /* follows: actions share the title row */

@@ -8,7 +8,7 @@ import 'package:xml/xml.dart';
 /// does not recognise, so an upstream change can only lose an improvement.
 ///
 /// - Adds a stylesheet (indent, line height, illustration pages) linked after
-///   upstream's own, and optionally vertical writing with right-to-left pages.
+///   upstream's own.
 /// - Turns upstream's `div.chapter-title` into a real heading.
 /// - Gives standalone images their own page, and moves a volume's colour
 ///   pages ahead of its front-matter text.
@@ -25,7 +25,6 @@ Map<String, List<int>> applyLayout({
   required Map<String, XmlDocument> xmlDocs,
   required Set<String> changed,
   required String language,
-  required bool vertical,
 }) {
   final opfPath = xmlDocs.keys.where((k) => k.toLowerCase().endsWith('.opf'));
   if (opfPath.isEmpty) return const {};
@@ -35,7 +34,6 @@ Map<String, List<int>> applyLayout({
     xmlDocs: xmlDocs,
     changed: changed,
     simplified: language == 'zh-CN',
-    vertical: vertical,
   ).apply();
 }
 
@@ -60,7 +58,6 @@ class _Book {
   final Map<String, XmlDocument> xmlDocs;
   final Set<String> changed;
   final bool simplified;
-  final bool vertical;
 
   late final XmlDocument opf = xmlDocs[opfPath]!;
   late final String opfDir = p.posix.dirname(opfPath);
@@ -75,7 +72,6 @@ class _Book {
     required this.xmlDocs,
     required this.changed,
     required this.simplified,
-    required this.vertical,
   });
 
   String get lang => simplified ? 'zh-CN' : 'zh-TW';
@@ -111,12 +107,8 @@ class _Book {
     }
     if (credits.isNotEmpty) _addCreditsPage(credits, navPath);
     _addCoverPage();
-    if (vertical) {
-      spine.setAttribute('page-progression-direction', 'rtl');
-      _setMeta('primary-writing-mode', 'vertical-rl');
-    }
     _addManifestItem('bili-css', _cssName, 'text/css');
-    added[cssPath] = utf8.encode(vertical ? _css + _verticalCss : _css);
+    added[cssPath] = utf8.encode(_css);
     changed.add(opfPath);
     return added;
   }
@@ -473,14 +465,4 @@ h2.chapter-title { margin: 0.5em 0 1.5em; text-indent: 0; }
 p.bili-sep { margin: 1em 0; text-indent: 0; text-align: center; }
 body.bili-cover { margin: 0; padding: 0; }
 body.bili-cover .bili-illus img { max-height: 100vh; }
-''';
-
-const _verticalCss = '''
-html {
-  writing-mode: vertical-rl;
-  -webkit-writing-mode: vertical-rl;
-  -epub-writing-mode: vertical-rl;
-}
-h2.chapter-title { margin: 0 0.5em 0 1.5em; }
-p.bili-sep { margin: 0 1em; }
 ''';

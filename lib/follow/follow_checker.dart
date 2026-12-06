@@ -131,17 +131,9 @@ class FollowChecker {
           volumes: [...added, ...changed],
           merge: false,
           traditional: traditional,
-          vertical: _defaultVertical(),
           origin: 'follow',
         ),
       );
     }
   }
-
-  /// Automatic downloads follow the user's default layout.
-  bool _defaultVertical() =>
-      db
-          .select("SELECT value FROM kv WHERE key = 'settings.defaultVertical'")
-          .firstOrNull?['value'] ==
-      'true';
 }

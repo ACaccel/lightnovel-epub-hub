@@ -19,22 +19,11 @@ Database openMemoryDatabase() {
   return db;
 }
 
-const _schemaVersion = 2;
+const _schemaVersion = 1;
 
 void migrate(Database db) {
   final current = db.select('PRAGMA user_version').first.columnAt(0) as int;
   if (current >= _schemaVersion) return;
-  if (current < 1) _createTables(db);
-  if (current < 2) {
-    db.execute('''
-      ALTER TABLE jobs ADD COLUMN vertical INTEGER NOT NULL DEFAULT 0;
-      ALTER TABLE downloads ADD COLUMN vertical INTEGER NOT NULL DEFAULT 0;
-    ''');
-  }
-  db.execute('PRAGMA user_version = $_schemaVersion');
-}
-
-void _createTables(Database db) {
   db.execute('''
     CREATE TABLE IF NOT EXISTS books (
       id          INTEGER PRIMARY KEY,
@@ -105,6 +94,7 @@ void _createTables(Database db) {
       last_checked_at TEXT
     );
   ''');
+  db.execute('PRAGMA user_version = $_schemaVersion');
 }
 
 String nowIso() => DateTime.now().toUtc().toIso8601String();

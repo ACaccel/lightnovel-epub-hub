@@ -7,7 +7,6 @@ class JobSpec {
   final List<String> volumes;
   final bool merge;
   final bool traditional;
-  final bool vertical;
   final String workDir;
   final String libraryDir;
 
@@ -16,7 +15,6 @@ class JobSpec {
     required this.volumes,
     required this.merge,
     required this.traditional,
-    this.vertical = false,
     required this.workDir,
     required this.libraryDir,
   });
@@ -26,7 +24,6 @@ class JobSpec {
     volumes: (json['volumes'] as List).cast<String>(),
     merge: json['merge'] as bool,
     traditional: json['traditional'] as bool,
-    vertical: json['vertical'] as bool? ?? false,
     workDir: json['workDir'] as String,
     libraryDir: json['libraryDir'] as String,
   );
@@ -36,7 +33,6 @@ class JobSpec {
     'volumes': volumes,
     'merge': merge,
     'traditional': traditional,
-    'vertical': vertical,
     'workDir': workDir,
     'libraryDir': libraryDir,
   };

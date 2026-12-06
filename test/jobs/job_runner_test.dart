@@ -66,30 +66,6 @@ void main() {
     expect(retry.traditional, isTrue);
   });
 
-  test('retryOf keeps the vertical layout', () {
-    final id = addJob('failed', ['v1']);
-    db.execute('UPDATE jobs SET vertical = 1 WHERE id = ?', [id]);
-    expect(runner.retryOf(id)!.vertical, isTrue);
-  });
-
-  test('migrate adds the vertical columns to a version 1 database', () {
-    db.execute('''
-      ALTER TABLE jobs DROP COLUMN vertical;
-      ALTER TABLE downloads DROP COLUMN vertical;
-      PRAGMA user_version = 1;
-    ''');
-    migrate(db);
-    final id = addJob('done', ['v1']);
-    expect(
-      db
-          .select('SELECT vertical FROM jobs WHERE id = ?', [id])
-          .first
-          .columnAt(0),
-      0,
-    );
-    expect(db.select('PRAGMA user_version').first.columnAt(0), 2);
-  });
-
   test('retryOf redoes every volume of a merged job', () {
     final id = addJob('cancelled', ['v1', 'v2'], merge: true);
     addDownload(id, 'v1');

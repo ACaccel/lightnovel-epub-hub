@@ -19,7 +19,7 @@ import '../text/display_text.dart';
 import '../update/upstream_check.dart';
 import '../upstream/adapter.dart';
 
-const _settingsDefaults = {'defaultMerge': false, 'defaultVertical': false};
+const _settingsDefaults = {'defaultMerge': false};
 
 /// JSON API consumed by web/app.js; see .plan task 00 for the contract.
 class Api {
@@ -310,7 +310,6 @@ class Api {
         volumes: volumes,
         merge: body['merge'] == true && volumes.length > 1,
         traditional: body['traditional'] != false,
-        vertical: body['vertical'] == true,
       ),
     );
     final row = db.select('SELECT * FROM jobs WHERE id = ?', [id]).first;
@@ -355,7 +354,6 @@ class Api {
       ],
       'merge': r['merge'] == 1,
       'traditional': r['traditional'] == 1,
-      'vertical': r['vertical'] == 1,
       'origin': r['origin'],
       'status': r['status'],
       'progressDone': r['progress_done'],
@@ -412,7 +410,6 @@ class Api {
   Future<Response> _library(Request _) async {
     final rows = db.select(
       'SELECT MIN(id) id, book_id, book_title, file_path, variant, merged, '
-      'MAX(vertical) vertical, '
       'file_size, MAX(created_at) created_at, '
       "GROUP_CONCAT(volume_name, '\u0001') volumes "
       'FROM downloads GROUP BY file_path ORDER BY created_at DESC',
@@ -439,7 +436,6 @@ class Api {
           for (final v in (r['volumes'] as String).split('\u0001')) tw(v),
         ],
         'variant': r['variant'],
-        'vertical': r['vertical'] == 1,
         'merged': r['merged'] == 1,
         'size': r['file_size'],
         'createdAt': r['created_at'],
