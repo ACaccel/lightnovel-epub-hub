@@ -113,6 +113,11 @@ void main() {
   test('adds a linked stylesheet and real chapter headings', () async {
     await run();
     expect(out['OEBPS/bili-layout.css'], contains('text-indent: 2em'));
+    // Pages added here link only bili-layout.css, so it must style headings.
+    expect(
+      out['OEBPS/bili-layout.css'],
+      matches(RegExp(r'h2\.chapter-title \{[^}]*text-align: center')),
+    );
     final c2 = out['OEBPS/chapter000002.xhtml']!;
     expect(c2, contains('<h2 class="chapter-title">第一章</h2>'));
     expect(c2, contains('href="bili-layout.css"'));

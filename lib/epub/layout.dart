@@ -454,7 +454,10 @@ String _escape(String s) => s
 const _css = '''
 body { line-height: 1.75; text-align: justify; }
 p { margin: 0; text-indent: 2em; }
-h2.chapter-title { margin: 0.5em 0 1.5em; text-indent: 0; }
+h2.chapter-title {
+  margin: 0.5em 0 1.5em; text-indent: 0; text-align: center;
+  font-size: 1.25em; font-weight: 800;
+}
 .bili-illus {
   margin: 0; text-indent: 0; text-align: center;
   page-break-before: always; break-before: page;
