@@ -31,12 +31,14 @@ class PostprocessResult {
 /// Corrects `dc:language` and xhtml language attributes, repairs image media
 /// types by sniffing bytes (hrefs are kept), and, when [toTraditional] is set
 /// and the text is not already Traditional, converts all human-readable text
-/// with OpenCC `s2tw`. Then applies the book layout ([applyLayout]).
+/// with OpenCC `s2tw`. Adds `calibre:series` from [series] when upstream
+/// left it out. Then applies the book layout ([applyLayout]).
 /// Entries that need no change are copied unchanged.
 Future<PostprocessResult> postprocessEpub(
   String inputPath,
   String outputPath, {
   required bool toTraditional,
+  String? series,
 }) async {
   final input = ZipDecoder().decodeBytes(await File(inputPath).readAsBytes());
   final entries = <String, ArchiveFile>{
@@ -72,6 +74,14 @@ Future<PostprocessResult> postprocessEpub(
       : 'zh-CN';
 
   final changed = <String>{};
+
+  // Before conversion, so a simplified series name is converted too.
+  if (series != null && series.isNotEmpty) {
+    for (final e in xmlDocs.entries) {
+      if (!e.key.toLowerCase().endsWith('.opf')) continue;
+      if (_addSeries(e.value, series)) changed.add(e.key);
+    }
+  }
 
   if (converted) {
     final targets = <_Target>[];
@@ -268,6 +278,27 @@ bool _setLang(XmlElement root, String language) {
     changed = true;
   }
   return changed;
+}
+
+/// Upstream sets `calibre:series` only for volume names ending in a number
+/// or 第N卷, so 上冊, 短篇集 and the like fall out of the series. The index is
+/// left out because no reliable position can be derived for them.
+bool _addSeries(XmlDocument opf, String series) {
+  final metadata = opf.rootElement.childElements
+      .where((e) => e.name.local == 'metadata')
+      .firstOrNull;
+  if (metadata == null) return false;
+  final exists = metadata.childElements.any(
+    (e) => e.name.local == 'meta' && e.getAttribute('name') == 'calibre:series',
+  );
+  if (exists) return false;
+  metadata.children.add(
+    XmlElement(XmlName('meta'), [
+      XmlAttribute(XmlName('name'), 'calibre:series'),
+      XmlAttribute(XmlName('content'), series),
+    ]),
+  );
+  return true;
 }
 
 bool _fixOpf(

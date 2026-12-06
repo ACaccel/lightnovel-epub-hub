@@ -104,6 +104,8 @@ Future<void> _publish(
     epub.path,
     temp.path,
     toTraditional: spec.traditional,
+    // A merged file is the whole book rather than one volume of a series.
+    series: volumes.length > 1 ? null : info.title,
   );
   temp.renameSync(target.path);
   _emit({

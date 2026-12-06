@@ -14,12 +14,21 @@ const _jpg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3];
 const _simplified = '这是一个关于龙与勇者的故事。他们在开发时间里学习了很多东西，发现了门后面的世界。';
 const _traditional = '這是一個關於龍與勇者的故事。他們在開發時間裡學習了很多東西，發現了門後面的世界。';
 
-List<int> _buildEpub(String body, String title, {String lang = 'zh-CN'}) {
+List<int> _buildEpub(
+  String body,
+  String title, {
+  String lang = 'zh-CN',
+  bool series = true,
+}) {
   String xhtml(String inner) =>
       '<?xml version="1.0" encoding="UTF-8"?>\n'
       '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="$lang">'
       '<head><title>$title</title><style>.a{color:red}</style></head>'
       '<body>$inner</body></html>';
+  final seriesMeta = series
+      ? '<meta name="calibre:series" content="$title"/>'
+            '<meta name="calibre:series_index" content="1"/>'
+      : '';
   final files = <String, List<int>>{
     'mimetype': utf8.encode('application/epub+zip'),
     'META-INF/container.xml': utf8.encode(
@@ -38,8 +47,7 @@ List<int> _buildEpub(String body, String title, {String lang = 'zh-CN'}) {
       '<dc:title>$title</dc:title><dc:creator>$title</dc:creator>'
       '<dc:description>$body</dc:description>'
       '<dc:subject>$title</dc:subject><dc:publisher>$title</dc:publisher>'
-      '<meta name="calibre:series" content="$title"/>'
-      '<meta name="calibre:series_index" content="1"/>'
+      '$seriesMeta'
       '</metadata><manifest>'
       '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>'
       '<item id="nav" href="toc.xhtml" media-type="application/xhtml+xml" '
@@ -98,6 +106,7 @@ void main() {
   Future<(PostprocessResult, Archive, List<int>)> run(
     List<int> epub, {
     required bool toTraditional,
+    String? series,
   }) async {
     final input = File('${tmp.path}/in.epub')..writeAsBytesSync(epub);
     final out = '${tmp.path}/out.epub';
@@ -105,6 +114,7 @@ void main() {
       input.path,
       out,
       toTraditional: toTraditional,
+      series: series,
     );
     final bytes = File(out).readAsBytesSync();
     return (r, ZipDecoder().decodeBytes(bytes), bytes);
@@ -162,6 +172,28 @@ void main() {
       expect(ncx, contains('src="chapter000001.xhtml"'));
       expect(_text(a, 'OEBPS/toc.xhtml'), contains('龍與勇者'));
       expect(_text(a, 'META-INF/container.xml'), contains('OEBPS/content.opf'));
+    });
+
+    test('adds a converted series name when upstream left it out', () async {
+      final (_, a, _) = await run(
+        _buildEpub(_simplified, '龙与勇者 上册', series: false),
+        toTraditional: true,
+        series: '龙与勇者',
+      );
+      final opf = _text(a, 'OEBPS/content.opf');
+      expect(opf, contains('<meta name="calibre:series" content="龍與勇者"/>'));
+      expect(opf, isNot(contains('calibre:series_index')));
+    });
+
+    test('keeps the series upstream set', () async {
+      final (_, a, _) = await run(
+        _buildEpub(_simplified, '龙与勇者'),
+        toTraditional: true,
+        series: '别的名字',
+      );
+      final opf = _text(a, 'OEBPS/content.opf');
+      expect('calibre:series"'.allMatches(opf), hasLength(1));
+      expect(opf, contains('name="calibre:series" content="龍與勇者"'));
     });
 
     test('fixes image media types without renaming', () async {
