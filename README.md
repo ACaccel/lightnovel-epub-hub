@@ -22,6 +22,8 @@ sudo tailscale serve --bg --https=8445 http://127.0.0.1:8445
 
 The UI is at `https://<host>.<tailnet>.ts.net:8445`. The service binds to loopback only and has no login, so access control is the tailnet.
 
+LCM monitors it as the monitoring-only resource `bili-novel-server` (HTTP check on `/api/status`, entry in `~/.config/lcm/seed-inventory`); deploys and rollbacks stay with the scripts here.
+
 Data lives in `./data`:
 
 | Path | Contents |
@@ -82,6 +84,7 @@ UI without a backend: serve `web/` statically and open `index.html?mock`.
 
 ```bash
 sudo tailscale serve --https=8445 off
+lcm resource retire bili-novel-server --reason uninstall --confirm bili-novel-server  # then: lcm resource unmanage ...; drop the seed-inventory line
 docker compose down --rmi all
 docker image rm bili-novel-server-dev bili-novel-server:previous 2>/dev/null
 rm -rf ~/bili-novel-server   # also deletes downloaded EPUBs in data/
