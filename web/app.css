@@ -200,7 +200,9 @@ dialog form { display: block; }
 .seg button + button { border-left: 1px solid var(--line); }
 .seg button.on { background: var(--accent-soft); color: var(--accent); }
 .lib-sum { margin: -4px 0 10px; }
-.lib-actions { display: flex; gap: 6px; padding: 0 14px 10px; }
+details.lib summary .btn { font-weight: normal; flex: none; }
+/* Phones: keep the title readable next to the two buttons. */
+@media (max-width: 599px) { details.lib summary .lib-size { display: none; } }
 .file .f-pick { display: flex; gap: 10px; align-items: center; flex: 1 1 160px; min-width: 0; cursor: pointer; }
 .sel-bar { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: 0 -4px 16px rgb(0 0 0 / .15); }
 .sel-bar[hidden] { display: none; }

@@ -774,8 +774,7 @@ function libBook(b, autoOpen, rerender) {
   const details = h('details', { class: 'lib', open: autoOpen || state.libOpen.has(b.bookId) },
     h('summary', {}, bookCb,
       h('span', { class: 't' }, b.bookTitle),
-      h('span', { class: 'chip' }, `${b.files.length} 個檔案 · ${fmtSize(size)}`)),
-    h('div', { class: 'lib-actions' },
+      h('span', { class: 'chip lib-size' }, `${b.files.length} 個檔案 · ${fmtSize(size)}`),
       h('a', { class: 'btn small', href: `#/book/${encodeURIComponent(b.bookId)}` }, '開啟書籍'),
       h('button', { type: 'button', class: 'btn small danger', onclick: () => deleteFiles(ids, `刪除「${b.bookTitle}」的 ${ids.length} 個檔案？`) }, '刪除這本')),
     b.files.map((f) => {
