@@ -97,7 +97,7 @@
     if (p === '/api/settings' && method === 'PUT') { settings = { ...settings, ...body }; return json(settings); }
     if (p === '/api/search') {
       const q = (u.searchParams.get('q') || '').trim();
-      if (/^\d+$/.test(q) || /^https?:\/\//.test(q)) return json({ type: 'book', id: String(books.find((b) => String(b.id) === q)?.id ?? books[0].id) });
+      if (/^https?:\/\//.test(q)) return json({ type: 'book', id: String(books.find((b) => q.includes(`/novel/${b.id}`))?.id ?? books[0].id) });
       if (q === 'error') return err('搜尋失敗，請稍後再試', 500);
       const items = books.filter((b) => b.title.includes(q) || b.author.includes(q));
       return json({ type: 'results', items });

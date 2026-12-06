@@ -264,7 +264,7 @@ function renderSearch(error) {
   if (state.results == null) {
     return clear(view, h('div', { class: 'empty' },
       h('p', {}, '輸入書名或作者即可搜尋。'),
-      h('p', { class: 'small' }, '也可以直接貼上書籍網址或書號。')));
+      h('p', { class: 'small' }, '也可以直接貼上書籍網址。')));
   }
   if (!state.results.length) return clear(view, h('div', { class: 'empty' }, '找不到符合的書'));
   clear(view, h('ul', { class: 'results' }, state.results.map((b) => h('li', {},

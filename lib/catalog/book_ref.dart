@@ -7,13 +7,11 @@ final _paths = [
   RegExp(r'^/download/(\d+)\.html$'),
 ];
 
-/// Extracts a book id from a bare number or a known site URL; null otherwise.
+/// Extracts a book id from a known site URL; null otherwise.
+///
+/// Bare numbers are not accepted because titles can be numeric too.
 int? parseBookRef(String input) {
   final text = input.trim();
-  if (RegExp(r'^\d+$').hasMatch(text)) {
-    final id = int.tryParse(text);
-    return (id != null && id > 0) ? id : null;
-  }
   final uri = Uri.tryParse(text.contains('://') ? text : 'https://$text');
   if (uri == null || !uri.hasAuthority) return null;
   final host = uri.host.toLowerCase();

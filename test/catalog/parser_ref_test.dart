@@ -42,8 +42,6 @@ void main() {
 
   group('parseBookRef', () {
     test('accepts', () {
-      expect(parseBookRef('5600'), 5600);
-      expect(parseBookRef(' 12 '), 12);
       for (final u in [
         'https://www.bilinovel.com/novel/5600.html',
         'https://www.bilinovel.net/novel/5600/catalog',
@@ -59,6 +57,8 @@ void main() {
     test('rejects', () {
       for (final u in [
         '',
+        '5600',
+        ' 12 ',
         '0',
         '-5',
         'abc',
