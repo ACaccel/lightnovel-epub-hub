@@ -35,6 +35,11 @@
     name: `第${i + 1}卷`, chapterCount: 8 + ((i * 5 + b.id) % 14),
     downloaded: { original: i < 2, tw: i === 0 },
     updated: i === 1 && b.id % 2 === 0,
+    hasIllustrations: i < 3,
+    quality: i === 0 ? { editions: ['tw'], sources: ['輕之國度'], images: 14, missingImages: 0 }
+      : i === 1 ? { editions: ['fan'], sources: ['百度貼吧'], images: 6, missingImages: 2 }
+      : i === 2 ? { editions: [], sources: [], images: 0, missingImages: 0 }
+      : null,
   }));
 
   const follows = new Map([[books[0].id, { bookId: books[0].id, bookTitle: books[0].title, autoDownload: false, traditional: true, hasUpdate: true, updateSummary: '新增 第5卷', lastCheckedAt: iso(now() - 3600e3) }]]);
@@ -42,14 +47,14 @@
   const t0 = now();
   const index = { state: 'building', pagesDone: 0, pagesTotal: 40, bookCount: 0 };
   const jobs = [
-    { id: 1, bookId: books[1].id, bookTitle: books[1].title, volumes: ['第1卷'], merge: false, traditional: true, origin: 'manual', status: 'done', progressDone: 10, progressTotal: 10, currentLabel: '', message: '', createdAt: iso(t0 - 7200e3), startedAt: iso(t0 - 7190e3), finishedAt: iso(t0 - 7100e3) },
+    { id: 1, bookId: books[1].id, bookTitle: books[1].title, volumes: ['第1卷'], merge: false, traditional: true, origin: 'manual', status: 'done', progressDone: 10, progressTotal: 10, currentLabel: '', message: '', missingImages: 2, createdAt: iso(t0 - 7200e3), startedAt: iso(t0 - 7190e3), finishedAt: iso(t0 - 7100e3) },
     { id: 2, bookId: books[2].id, bookTitle: books[2].title, volumes: ['第1卷', '第2卷'], merge: true, traditional: false, origin: 'follow', status: 'failed', progressDone: 3, progressTotal: 20, currentLabel: '', message: '站台回應逾時（請稍後再試）', createdAt: iso(t0 - 3600e3), startedAt: iso(t0 - 3590e3), finishedAt: iso(t0 - 3500e3) },
   ];
   let nextJob = 3;
   const files = [
-    { id: 11, bookId: books[1].id, bookTitle: books[1].title, volumes: ['第1卷'], variant: 'tw', merged: false, size: 3400000, createdAt: iso(t0 - 7100e3), url: '/files/11' },
+    { id: 11, bookId: books[1].id, bookTitle: books[1].title, volumes: ['第1卷'], variant: 'tw', merged: false, size: 3400000, createdAt: iso(t0 - 7100e3), url: '/files/11', quality: { editions: ['fan'], sources: ['百度貼吧'], images: 6, missingImages: 2 } },
     { id: 12, bookId: books[1].id, bookTitle: books[1].title, volumes: ['第1卷'], variant: 'original', merged: false, size: 3100000, createdAt: iso(t0 - 7100e3), url: '/files/12' },
-    { id: 13, bookId: books[0].id, bookTitle: books[0].title, volumes: ['第1卷'], variant: 'tw', merged: false, size: 5200000, createdAt: iso(t0 - 86400e3), url: '/files/13' },
+    { id: 13, bookId: books[0].id, bookTitle: books[0].title, volumes: ['第1卷'], variant: 'tw', merged: false, size: 5200000, createdAt: iso(t0 - 86400e3), url: '/files/13', quality: { editions: ['tw'], sources: ['輕之國度'], images: 14, missingImages: 0 } },
   ];
   let nextFile = 20;
 
@@ -164,7 +169,7 @@
       for (const f of files) {
         const b = books.find((x) => x.id === f.bookId);
         if (!by.has(f.bookId)) by.set(f.bookId, { bookId: f.bookId, bookTitle: f.bookTitle, author: b?.author ?? null, cover: b?.cover, files: [] });
-        by.get(f.bookId).files.push({ id: f.id, volumes: f.volumes, variant: f.variant, merged: f.merged, size: f.size, createdAt: f.createdAt, url: f.url });
+        by.get(f.bookId).files.push({ id: f.id, volumes: f.volumes, variant: f.variant, merged: f.merged, size: f.size, createdAt: f.createdAt, url: f.url, quality: f.quality ?? null });
       }
       return json({ books: [...by.values()] });
     }

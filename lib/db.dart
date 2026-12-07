@@ -19,7 +19,7 @@ Database openMemoryDatabase() {
   return db;
 }
 
-const _schemaVersion = 2;
+const _schemaVersion = 3;
 
 void migrate(Database db) {
   final current = db.select('PRAGMA user_version').first.columnAt(0) as int;
@@ -31,6 +31,21 @@ void migrate(Database db) {
       'ALTER TABLE jobs ADD COLUMN queue_pos INTEGER NOT NULL DEFAULT 0',
     );
     db.execute('UPDATE jobs SET queue_pos = id');
+  }
+  if (current < 3) {
+    // Quality signals read from each file (lib/epub/quality.dart). NULL
+    // images means not analysed yet; the server backfills those at start.
+    db.execute(
+      "ALTER TABLE downloads ADD COLUMN editions TEXT NOT NULL DEFAULT ''",
+    );
+    db.execute(
+      "ALTER TABLE downloads ADD COLUMN sources TEXT NOT NULL DEFAULT ''",
+    );
+    db.execute('ALTER TABLE downloads ADD COLUMN images INTEGER');
+    db.execute('ALTER TABLE downloads ADD COLUMN missing_images INTEGER');
+    db.execute(
+      'ALTER TABLE jobs ADD COLUMN missing_images INTEGER NOT NULL DEFAULT 0',
+    );
   }
   db.execute('PRAGMA user_version = $_schemaVersion');
 }

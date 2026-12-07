@@ -102,6 +102,46 @@ void main() {
     expect(retry.merge, isTrue);
   });
 
+  test('records file quality and counts missing images', () async {
+    const event =
+        '{"type":"file","path":"书/v1.epub","size":10,"variant":"tw",'
+        '"language":"zh-TW","merged":false,"quality":{"editions":"fan",'
+        '"sources":["輕之國度"],"images":4,"missingImages":2},'
+        '"volumes":[{"name":"v1","key":"k","chapterCount":3}]}';
+    runner = JobRunner(
+      db,
+      dataDir: dataDir.path,
+      command: const JobCommand('sh', [
+        '-c',
+        'echo "@@BNS-EVENT \$0"; echo \'@@BNS-EVENT {"type":"done"}\'',
+        event,
+      ]),
+    );
+    final id = runner.enqueue(
+      const NewJob(
+        bookId: 1,
+        bookTitle: '书',
+        volumes: ['v1'],
+        merge: false,
+        traditional: true,
+      ),
+    );
+    Row job() => db.select('SELECT * FROM jobs WHERE id = ?', [id]).first;
+    for (var i = 0; i < 100 && job()['status'] != 'done'; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    expect(job()['status'], 'done');
+    expect(job()['missing_images'], 2);
+    expect(job()['message'], contains('2 張插圖下載失敗'));
+    final d = db.select('SELECT * FROM downloads WHERE job_id = ?', [
+      id,
+    ]).single;
+    expect(d['editions'], 'fan');
+    expect(d['sources'], '輕之國度');
+    expect(d['images'], 4);
+    expect(d['missing_images'], 2);
+  });
+
   test('retryOf returns null for done jobs or nothing left', () {
     expect(runner.retryOf(addJob('done', ['v1'])), isNull);
     final id = addJob('failed', ['v1']);

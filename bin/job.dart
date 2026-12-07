@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:bili_novel_server/epub/postprocess.dart';
+import 'package:bili_novel_server/epub/quality.dart';
 import 'package:bili_novel_server/jobs/job_protocol.dart';
 import 'package:bili_novel_server/library/folder_names.dart';
 import 'package:bili_novel_server/upstream/adapter.dart';
@@ -108,6 +109,7 @@ Future<void> _publish(
     series: volumes.length > 1 ? null : info.title,
   );
   temp.renameSync(target.path);
+  final quality = analyzeEpub(await target.readAsBytes());
   _emit({
     'type': 'file',
     'path': relative,
@@ -115,6 +117,7 @@ Future<void> _publish(
     'variant': spec.traditional ? 'tw' : 'original',
     'language': result.language,
     'merged': volumes.length > 1,
+    'quality': quality.toJson(),
     'volumes': [
       for (final v in volumes)
         {'name': v.name, 'key': v.key, 'chapterCount': v.chapterCount},

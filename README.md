@@ -6,6 +6,7 @@ Self-hosted web service for searching 嗶哩輕小說 (bilinovel / linovelib) an
 - **Traditional by default**: OpenCC `s2tw` (Taiwan glyphs, no phrase rewriting); books already in Traditional are left as is. Untick per download for Simplified.
 - **Traditional UI**: titles, tags, intros and volume names are shown through `s2tw` (display only; requests keep the site's original names).
 - **Download state**: skips volumes already downloaded and flags volumes whose chapter list changed.
+- **Quality labels** (`lib/epub/quality.dart`): the volume list flags volumes whose catalog has no illustration chapter. Downloaded files show the edition named by the repost credit (台版, 網譯, web 版, or 版本不明 when there is none), the source group and the illustration count. Images the site no longer serves are counted as missing, and the job shows a warning. Files from before this feature are analysed once at server start.
 - **Follow books**: a daily check for new or changed volumes, with optional auto-download.
 - **EPUB fixes**: correct `dc:language` and image media types, replace obsolete `<center>`.
 - **Book layout** (`lib/epub/layout.dart`): indented paragraphs, real chapter headings, a cover page (using the full-size scan from the front matter when its pixels match the site's thumbnail), illustrations on their own pages with a volume's colour pages first, repost credits moved to a page at the end, drawn separator lines and half-width punctuation normalised. Translator notes stay inline. Applies to new downloads only.

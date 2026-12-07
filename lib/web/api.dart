@@ -13,6 +13,7 @@ import '../catalog/book_ref.dart';
 import '../catalog/indexer.dart';
 import '../catalog/normalize.dart';
 import '../catalog/search.dart';
+import '../epub/quality.dart';
 import '../follow/follow_checker.dart';
 import '../jobs/job_runner.dart';
 import '../library/zip_names.dart';
@@ -188,6 +189,7 @@ class Api {
       return _error(502, '無法取得書籍資料：${_short(e)}');
     }
     final states = volumeStates(db, bookId, info.volumes);
+    final quality = _volumeQuality(bookId);
     final follow = db.select('SELECT * FROM follows WHERE book_id = ?', [
       bookId,
     ]);
@@ -232,6 +234,8 @@ class Api {
               'tw': states[v.name]!.tw,
             },
             'updated': states[v.name]!.updated,
+            'hasIllustrations': v.hasIllustrations,
+            'quality': quality[v.name],
           },
       ],
       'follow': follow.isEmpty
@@ -362,6 +366,7 @@ class Api {
       'progressTotal': r['progress_total'],
       'currentLabel': _tw(tw, r['current_label']),
       'message': r['message'],
+      'missingImages': r['missing_images'],
       'createdAt': r['created_at'],
       'startedAt': r['started_at'],
       'finishedAt': r['finished_at'],
@@ -421,7 +426,9 @@ class Api {
   Future<Response> _library(Request _) async {
     final rows = db.select(
       'SELECT MIN(id) id, book_id, book_title, file_path, variant, merged, '
-      'file_size, MAX(created_at) created_at, '
+      'file_size, MAX(created_at) created_at, MAX(editions) editions, '
+      'MAX(sources) sources, MAX(images) images, '
+      'MAX(missing_images) missing_images, '
       "GROUP_CONCAT(volume_name, '\u0001') volumes "
       'FROM downloads GROUP BY file_path ORDER BY created_at DESC',
     );
@@ -461,10 +468,40 @@ class Api {
         'merged': r['merged'] == 1,
         'size': r['file_size'],
         'createdAt': r['created_at'],
+        'quality': _qualityJson(r),
         'url': '/files/${r['id']}',
       });
     }
     return _json({'books': books.values.toList()});
+  }
+
+  /// Quality of the newest analysed single-volume file of each volume; a
+  /// merged file's numbers cover the whole book, so they are left out.
+  Map<String, Map<String, Object?>> _volumeQuality(int bookId) {
+    final result = <String, Map<String, Object?>>{};
+    for (final r in db.select(
+      'SELECT volume_name, editions, sources, images, missing_images '
+      'FROM downloads WHERE book_id = ? AND merged = 0 '
+      'AND images IS NOT NULL '
+      'ORDER BY created_at DESC, id DESC',
+      [bookId],
+    )) {
+      result.putIfAbsent(r['volume_name'] as String, () => _qualityJson(r)!);
+    }
+    return result;
+  }
+
+  /// Null when the file has not been analysed yet.
+  static Map<String, Object?>? _qualityJson(Row r) {
+    if (r['images'] == null) return null;
+    return {
+      'editions': [
+        for (final e in parseEditions(r['editions'] as String)) e.code,
+      ],
+      'sources': decodeSources(r['sources'] as String?),
+      'images': r['images'],
+      'missingImages': r['missing_images'] ?? 0,
+    };
   }
 
   String? _downloadPath(int id) {

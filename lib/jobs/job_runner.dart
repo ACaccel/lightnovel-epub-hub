@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../db.dart';
+import '../epub/quality.dart';
 import 'job_protocol.dart';
 
 /// How to start the job process: the compiled `job` executable in production,
@@ -263,6 +264,7 @@ class JobRunner {
     _cancelRequested = false;
     String? error;
     var producedFiles = 0;
+    var missingImages = 0;
 
     try {
       final process = await Process.start(command.executable, [
@@ -299,7 +301,7 @@ class JobRunner {
                 ]);
               case 'file':
                 producedFiles++;
-                _recordDownload(id, spec, event);
+                missingImages += _recordDownload(id, spec, event);
               case 'error':
                 error = event['message'] as String?;
             }
@@ -326,13 +328,16 @@ class JobRunner {
         ? 'failed'
         : 'done';
     final message = switch (status) {
+      'done' when missingImages > 0 =>
+        '已完成，產生 $producedFiles 個檔案；$missingImages 張插圖下載失敗',
       'done' => '已完成，產生 $producedFiles 個檔案',
       'cancelled' => '已取消',
       _ => error ?? '',
     };
     db.execute(
-      'UPDATE jobs SET status = ?, message = ?, finished_at = ? WHERE id = ?',
-      [status, message, nowIso(), id],
+      'UPDATE jobs SET status = ?, message = ?, finished_at = ?, '
+      'missing_images = ? WHERE id = ?',
+      [status, message, nowIso(), missingImages, id],
     );
     final stage = Directory(p.join(dir.path, 'stage'));
     if (status == 'done' && stage.existsSync()) {
@@ -343,8 +348,13 @@ class JobRunner {
     }
   }
 
-  void _recordDownload(int jobId, JobSpec spec, Map<String, Object?> event) {
+  /// Records a produced file; returns its number of missing images.
+  int _recordDownload(int jobId, JobSpec spec, Map<String, Object?> event) {
     final path = event['path'] as String;
+    final qualityJson = event['quality'] as Map<String, Object?>?;
+    final quality = qualityJson == null
+        ? null
+        : VolumeQuality.fromJson(qualityJson);
     final variant = event['variant'] as String;
     final merged = event['merged'] == true;
     final volumes = (event['volumes'] as List).cast<Map<String, Object?>>();
@@ -355,8 +365,10 @@ class JobRunner {
       for (final v in volumes) {
         db.execute(
           'INSERT INTO downloads (book_id, book_title, volume_name, volume_key, '
-          'chapter_count, variant, merged, file_path, file_size, job_id, created_at) '
-          'VALUES (?, (SELECT book_title FROM jobs WHERE id = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          'chapter_count, variant, merged, file_path, file_size, job_id, created_at, '
+          'editions, sources, images, missing_images) '
+          'VALUES (?, (SELECT book_title FROM jobs WHERE id = ?), '
+          '?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
           [
             spec.bookId,
             jobId,
@@ -369,6 +381,10 @@ class JobRunner {
             event['size'],
             jobId,
             nowIso(),
+            quality?.editionCodes ?? '',
+            encodeSources(quality?.sources ?? const []),
+            quality?.images,
+            quality?.missingImages,
           ],
         );
       }
@@ -377,6 +393,7 @@ class JobRunner {
       db.execute('ROLLBACK');
       rethrow;
     }
+    return quality?.missingImages ?? 0;
   }
 
   void _cleanupOldJobDirs() {

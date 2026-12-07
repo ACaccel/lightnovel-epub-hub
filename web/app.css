@@ -130,9 +130,9 @@ main { max-width: 960px; margin: 0 auto; padding: 14px 16px 48px; }
 .sec-head h3 { font-size: 14px; color: var(--muted); margin-right: auto; }
 .vols { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .vols li + li { border-top: 1px solid var(--line); }
-.vols label { display: flex; gap: 10px; align-items: center; padding: 9px 12px; cursor: pointer; }
+.vols label { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 9px 12px; cursor: pointer; }
 .vols label:hover { background: var(--bg); }
-.vols .name { flex: 1; min-width: 0; }
+.vols .name { flex: 1 1 160px; min-width: 0; }
 .vols .count { font-size: 12px; color: var(--muted); }
 input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); flex: none; }
 .options { display: flex; flex-wrap: wrap; gap: 0 18px; margin: 0 0 8px; }
@@ -160,6 +160,7 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); f
 .progress.indet > i { width: 30% !important; animation: slide 1.2s linear infinite; }
 @keyframes slide { from { margin-left: -30%; } to { margin-left: 100%; } }
 .msg { font-size: 13px; color: var(--danger); margin-top: 4px; word-break: break-word; }
+.msg.warn { color: var(--warn); }
 
 /* library */
 details.lib { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }

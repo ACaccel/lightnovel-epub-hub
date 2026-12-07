@@ -404,7 +404,11 @@ function renderPanel() {
     return h('li', {}, h('label', {}, cb,
       h('span', { class: 'name' }, v.label || v.name, h('span', { class: 'count' }, `  ${v.chapterCount} 章`)),
       got ? h('span', { class: 'chip ok' }, got) : null,
-      v.updated ? h('span', { class: 'chip warn' }, '有更新') : null));
+      v.updated ? h('span', { class: 'chip warn' }, '有更新') : null,
+      qualityChips(v.quality),
+      v.hasIllustrations === false
+        ? h('span', { class: 'chip', title: '目錄裡沒有插圖章節，這卷多半沒有插圖（常見於網譯 web 版）' }, '無插圖章節')
+        : null));
   };
 
   const opt = (key, label) => {
@@ -724,7 +728,9 @@ function endedJob(j) {
   }
   const note = failed
     ? h('div', { class: 'msg' }, j.status === 'cancelled' ? '已取消' : `失敗：${j.message || '未知錯誤'}`)
-    : j.status === 'done' && !files.length ? h('div', { class: 'sub' }, '檔案已從書庫刪除') : null;
+    : j.status === 'done' && !files.length ? h('div', { class: 'sub' }, '檔案已從書庫刪除')
+    : j.status === 'done' && j.missingImages > 0 ? h('div', { class: 'msg warn' }, `${j.missingImages} 張插圖下載失敗（站方圖片已失效）`)
+    : null;
 
   return h('li', { class: 'ended-row' },
     h('div', { class: 'ended-main' },
@@ -928,13 +934,37 @@ function libBook(b, autoOpen, rerender, tile = false) {
         h('label', { class: 'f-pick' }, cb,
           h('div', { class: 'f-name' },
             f.merged ? '合併檔　' : '', f.volumes.join('、'),
-            h('div', { class: 'f-meta' }, `${fmtSize(f.size)} · ${fmtDate(f.createdAt)}`))),
+            h('div', { class: 'f-meta' }, [fmtSize(f.size), fmtDate(f.createdAt), f.quality ? `插圖 ${f.quality.images} 張` : ''].filter(Boolean).join(' · ')))),
+        qualityChips(f.quality),
         f.variant === 'tw' ? null : h('span', { class: 'chip' }, '簡'),
         h('a', { class: 'btn small primary', href: f.url, download: '' }, '下載'),
         h('button', { type: 'button', class: 'btn small danger', onclick: () => deleteFiles([f.id], `刪除「${f.volumes.join('、')}」的${f.variant === 'tw' ? '' : '簡體'}檔案？`) }, '刪除'));
     }));
   details.addEventListener('toggle', () => { details.open ? state.libOpen.add(b.bookId) : state.libOpen.delete(b.bookId); });
   return details;
+}
+
+// Edition labels from the repost credit (lib/epub/quality.dart codes).
+const EDITIONS = {
+  tw: { label: '台版', cls: 'accent', tip: '台灣代理出版社的正式譯本' },
+  fan: { label: '網譯', cls: 'warn', tip: '網友翻譯的文庫版' },
+  web: { label: 'web 版', cls: 'warn', tip: '網友翻譯的網路連載版，內容和文庫版不同，通常沒有插圖' },
+};
+
+function qualityChips(q) {
+  if (!q) return null;
+  const from = q.sources.length ? `轉自 ${q.sources.join('、')}；` : '';
+  const tip = `${from}插圖 ${q.images} 張`;
+  return [
+    ...q.editions.filter((e) => EDITIONS[e]).map((e) =>
+      h('span', { class: `chip ${EDITIONS[e].cls}`, title: `${EDITIONS[e].tip}。${tip}` }, EDITIONS[e].label)),
+    q.editions.some((e) => EDITIONS[e])
+      ? null
+      : h('span', { class: 'chip', title: `沒有找到轉載署名，無法判斷是台版、網譯或 web 版。${tip}` }, '版本不明'),
+    q.missingImages > 0
+      ? h('span', { class: 'chip danger', title: '站方圖片已失效，重新下載通常也補不回來' }, `缺 ${q.missingImages} 張圖`)
+      : null,
+  ];
 }
 
 // ---------- follows ----------

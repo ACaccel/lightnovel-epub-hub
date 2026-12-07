@@ -5,6 +5,7 @@ import 'package:bili_novel_server/catalog/indexer.dart';
 import 'package:bili_novel_server/db.dart';
 import 'package:bili_novel_server/follow/follow_checker.dart';
 import 'package:bili_novel_server/jobs/job_runner.dart';
+import 'package:bili_novel_server/library/quality_backfill.dart';
 import 'package:bili_novel_server/update/upstream_check.dart';
 import 'package:bili_novel_server/upstream/adapter.dart';
 import 'package:bili_novel_server/web/api.dart';
@@ -155,6 +156,11 @@ Future<void> main() async {
   }
 
   unawaited(tick());
+  unawaited(
+    backfillQuality(db, runner.libraryDir).then((n) {
+      if (n > 0) stdout.writeln('Analysed $n library files');
+    }, onError: (Object e) => stderr.writeln('quality backfill failed: $e')),
+  );
   Timer.periodic(const Duration(hours: 1), (_) => unawaited(tick()));
 
   for (final signal in [ProcessSignal.sigint, ProcessSignal.sigterm]) {

@@ -16,6 +16,8 @@ import 'package:bili_novel_packer/pack_option.dart' as up;
 import 'package:crypto/crypto.dart';
 import 'package:html/dom.dart';
 
+import '../epub/quality.dart';
+
 class NovelInfo {
   final int id;
   final String title;
@@ -48,7 +50,15 @@ class VolumeInfo {
   /// renamed or relinked, which is how "updated" volumes are detected.
   final String key;
 
-  const VolumeInfo(this.name, this.chapterCount, this.key);
+  /// Whether the catalog lists an illustration chapter for the volume.
+  final bool hasIllustrations;
+
+  const VolumeInfo(
+    this.name,
+    this.chapterCount,
+    this.key, {
+    this.hasIllustrations = false,
+  });
 }
 
 /// Progress callbacks fired while packing.
@@ -98,7 +108,14 @@ class UpstreamClient {
       coverUrl: novel.coverUrl,
       volumes: [
         for (final v in catalog.volumes)
-          VolumeInfo(_volumeName(v), v.chapters.length, _volumeKey(v)),
+          VolumeInfo(
+            _volumeName(v),
+            v.chapters.length,
+            _volumeKey(v),
+            hasIllustrations: v.chapters.any(
+              (c) => isIllustrationChapter(c.chapterName),
+            ),
+          ),
       ],
     );
   }
