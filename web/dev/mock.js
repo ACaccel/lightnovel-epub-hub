@@ -64,7 +64,11 @@
     return rows;
   };
 
-  const follows = new Map([[books[0].id, { source: 'bilinovel', sourceLabel: LABELS.bilinovel, bookId: books[0].id, bookTitle: books[0].title, autoDownload: false, traditional: true, hasUpdate: true, updateSummary: '新增 第5卷', lastCheckedAt: iso(now() - 3600e3) }]]);
+  const follows = new Map([
+    [books[0].id, { source: 'bilinovel', sourceLabel: LABELS.bilinovel, bookId: books[0].id, rawTitle: books[0].title, bookTitle: books[0].title, cover: books[0].cover, autoDownload: false, traditional: true, hasUpdate: true, newVolumes: ['第5卷', '第6卷', '短篇集'], changedVolumes: ['第2卷'], error: null, lastCheckedAt: iso(now() - 3600e3) }],
+    [books[2].id, { source: 'bilinovel', sourceLabel: LABELS.bilinovel, bookId: books[2].id, rawTitle: books[2].title, bookTitle: books[2].title, cover: books[2].cover, autoDownload: true, traditional: true, hasUpdate: false, newVolumes: [], changedVolumes: [], error: null, lastCheckedAt: iso(now() - 7200e3) }],
+    [books[3].id, { source: 'wenku8', sourceLabel: LABELS.wenku8, bookId: books[3].id + 5, rawTitle: books[3].title, bookTitle: books[3].title, cover: books[3].cover, autoDownload: false, traditional: true, hasUpdate: false, newVolumes: [], changedVolumes: [], error: 'HTTP 503', lastCheckedAt: iso(now() - 86400e3 * 2) }],
+  ]);
   let settings = { defaultMerge: false, sourcePreference: 'wenku8-when-illustrated' };
   const t0 = now();
   const index = { label: '嗶哩輕小說', state: 'building', pagesDone: 0, pagesTotal: 40, bookCount: 0 };
@@ -249,12 +253,12 @@
     }
     if (p === '/api/follows/check' && method === 'POST') { for (const f of follows.values()) f.lastCheckedAt = iso(now()); return json({}); }
     if (p === '/api/follows') return json({ follows: [...follows.values()] });
-    if ((m = p.match(/^\/api\/follows\/[a-z0-9]+\/(\d+)\/ack$/))) { const f = follows.get(Number(m[1])); if (f) { f.hasUpdate = false; f.updateSummary = ''; } return json(f || {}); }
+    if ((m = p.match(/^\/api\/follows\/[a-z0-9]+\/(\d+)\/ack$/))) { const f = follows.get(Number(m[1])); if (f) { f.hasUpdate = false; f.newVolumes = []; f.changedVolumes = []; } return json(f || {}); }
     if ((m = p.match(/^\/api\/follows\/[a-z0-9]+\/(\d+)$/))) {
       const id = Number(m[1]);
       if (method === 'PUT') {
         const b = books.find((x) => x.id === id);
-        const f = { ...(follows.get(id) || { hasUpdate: false, updateSummary: '', lastCheckedAt: iso(now()) }), source: 'bilinovel', sourceLabel: LABELS.bilinovel, bookId: id, bookTitle: b?.title || '', autoDownload: !!body.autoDownload, traditional: !!body.traditional };
+        const f = { ...(follows.get(id) || { hasUpdate: false, newVolumes: [], changedVolumes: [], error: null, lastCheckedAt: iso(now()) }), source: 'bilinovel', sourceLabel: LABELS.bilinovel, bookId: id, rawTitle: b?.title || '', bookTitle: b?.title || '', cover: b?.cover, autoDownload: !!body.autoDownload, traditional: !!body.traditional };
         follows.set(id, f);
         return json({ autoDownload: f.autoDownload, traditional: f.traditional });
       }

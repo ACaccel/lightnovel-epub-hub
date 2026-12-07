@@ -84,6 +84,9 @@ const ICONS = {
   retry: 'M1 4v6h6M3.5 15a9 9 0 1 0 2.1-9.4L1 10',
   close: 'M18 6 6 18M6 6l12 12',
   chapters: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
+  grid: 'M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z',
+  filter: 'M22 3H2l8 9.5V19l4 2v-8.5z',
+  sort: 'M3 6h13M3 12h9M3 18h5M19 8v12M16 17l3 3 3-3',
 };
 const SVG_NS = 'http://www.w3.org/2000/svg';
 function icon(name) {
@@ -152,12 +155,15 @@ const state = {
   follows: null,
   libFilter: '',
   libScript: lsGet('lang') === 'cn' ? 'original' : 'tw',
+  followOpen: new Set(),
   libSource: 'all',
   libEdition: 'all',
   libSel: new Set(),
   libOpen: new Set(),
   libSort: lsGet('libSort') || 'recent',
-  libView: lsGet('libView') === 'grid' ? 'grid' : 'list',
+  libView: lsGet('libView') === 'list' ? 'list' : 'grid',
+  // Covers per row in the grid; the default fits the screen.
+  libCols: Number(lsGet('libCols')) || Math.max(3, Math.min(8, Math.round(window.innerWidth / 190))),
   // Script of this browser: 'tw' (default) or 'cn'.
   lang: lsGet('lang') === 'cn' ? 'cn' : 'tw',
   searchSource: 'all',
@@ -1068,8 +1074,12 @@ async function showLog(job) {
 
 async function loadLibrary(silent) {
   try {
-    const res = await api('/api/library', { quiet: true });
+    const [res, fol] = await Promise.all([
+      api('/api/library', { quiet: true }),
+      state.follows ? null : api('/api/follows', { quiet: true }).catch(() => null),
+    ]);
     state.library = res.books || [];
+    if (fol) state.follows = fol.follows || [];
   } catch (e) {
     if (!silent && state.tab === 'library') clear($('#view-library'), h('div', { class: 'empty' }, e.message));
     return;
@@ -1138,7 +1148,7 @@ function renderLibrary() {
   }
 
   const grid = state.libView === 'grid';
-  const list = h('div', { class: grid ? 'lib-grid' : 'list' });
+  const list = h('div', { class: grid ? 'lib-grid' + (state.libCols >= 8 ? ' dense' : '') : 'list', style: grid ? `--cols:${state.libCols}` : null });
   const selBar = h('div', { class: 'sel-bar' });
   const selectAll = h('button', { type: 'button', class: 'btn small' });
   let visible = [];
@@ -1204,11 +1214,26 @@ function renderLibrary() {
       type: 'button', class: state.libView === key ? 'on' : '', 'aria-pressed': String(state.libView === key),
       onclick: () => { state.libView = key; lsSet('libView', key); renderLibrary(); },
     }, label)));
+  const colsInput = h('input', { type: 'range', min: 2, max: 10, step: 1, value: state.libCols, 'aria-label': '每列封面數' });
+  const colsOut = h('span', { class: 'cols-val' }, String(state.libCols));
+  colsInput.addEventListener('input', () => {
+    state.libCols = Number(colsInput.value);
+    colsOut.textContent = colsInput.value;
+    list.style.setProperty('--cols', colsInput.value);
+    list.classList.toggle('dense', state.libCols >= 8);
+    lsSet('libCols', colsInput.value);
+  });
+  const colsCtl = grid ? h('label', { class: 'cols-ctl', title: '每列封面數：少則封面大，多則封面小' }, icon('grid'), colsInput, colsOut) : null;
   const total = books.reduce((n, b) => n + b.files.length, 0);
   const totalSize = books.reduce((n, b) => n + b.files.reduce((m, f) => m + (f.size || 0), 0), 0);
 
+  // Scope and search, then filters, then order and display, then actions.
   clear(view,
-    h('div', { class: 'toolbar wrap' }, scriptSeg, filterInput, sourceSel, editionSel, sortSel, viewSeg, selectAll),
+    h('div', { class: 'lib-toolbar' },
+      h('div', { class: 'tb-group tb-scope' }, scriptSeg, filterInput),
+      h('div', { class: 'tb-group', role: 'group', 'aria-label': '篩選' }, icon('filter'), sourceSel, editionSel),
+      h('div', { class: 'tb-group', role: 'group', 'aria-label': '排序與顯示' }, icon('sort'), sortSel, viewSeg, colsCtl),
+      h('div', { class: 'tb-group tb-actions' }, selectAll)),
     h('p', { class: 'muted small lib-sum' }, `${books.length} 本書 · ${total} 個檔案 · ${fmtSize(totalSize)}`),
     list, othersBox, selBar);
   renderList();
@@ -1241,6 +1266,29 @@ async function deleteFiles(ids, question) {
   } catch { /* toasted */ }
 }
 
+// Volume count, sources, the edition most files are in, and missing images.
+function tileMeta(b) {
+  const volumes = new Set(b.files.flatMap((f) => f.volumes)).size;
+  const sources = [...new Set(b.files.map((f) => f.source))];
+  const counts = {};
+  for (const f of b.files) for (const e of f.quality?.editions || []) if (EDITIONS[e]) counts[e] = (counts[e] || 0) + 1;
+  const main = Object.entries(counts).sort((x, y) => y[1] - x[1])[0]?.[0];
+  const missing = b.files.reduce((n, f) => n + (f.quality?.missingImages || 0), 0);
+  return h('span', { class: 'tile-meta' },
+    h('span', { title: `${b.files.length} 個檔案` }, `${volumes} 卷`),
+    sources.map((x) => h('span', { class: 'sdot', 'data-src': x, title: sourceShort(x) })),
+    main ? h('span', { class: `chip ${EDITIONS[main].cls} tile-ed`, title: '多數檔案的譯本' }, EDITIONS[main].label) : null,
+    missing ? h('span', { class: 'chip danger', title: `共缺 ${missing} 張插圖` }, '缺圖') : null);
+}
+
+// New volumes of a followed work, as a badge on its cover.
+function newVolumesBadge(b) {
+  const refs = new Set(b.refs || []);
+  const n = (state.follows || []).filter((f) => refs.has(`${f.source}:${f.bookId}`))
+    .reduce((sum, f) => sum + (f.newVolumes?.length || 0), 0);
+  return n ? h('span', { class: 'tile-new', title: `追蹤中，有 ${n} 卷還沒下載` }, `+${n}`) : null;
+}
+
 function libBook(b, autoOpen, rerender, tile = false) {
   const ids = b.files.map((f) => f.id);
   const picked = ids.filter((id) => state.libSel.has(id)).length;
@@ -1259,10 +1307,11 @@ function libBook(b, autoOpen, rerender, tile = false) {
   ];
   const summary = tile
     ? h('summary', {},
-        h('div', { class: 'tile-cover' }, coverImg(b, ''), bookCb),
+        h('div', { class: 'tile-cover' }, coverImg(b, ''), bookCb, newVolumesBadge(b)),
         h('div', { class: 'tile-text' },
           h('span', { class: 't' }, b.bookTitle),
-          h('span', { class: 'tile-meta' }, `${b.files.length} 個檔案`, bookSources)))
+          b.author ? h('span', { class: 'tile-author' }, b.author) : null,
+          tileMeta(b)))
     : h('summary', {}, bookCb, h('span', { class: 't' }, b.bookTitle), bookSources, sizeChip, actions);
   const details = h('details', { class: tile ? 'lib tile' : 'lib', open: autoOpen || state.libOpen.has(b.key) },
     summary,
@@ -1327,6 +1376,78 @@ async function loadFollows(silent) {
   renderFollows();
 }
 
+function fmtAgo(iso) {
+  const t = new Date(iso).getTime();
+  if (isNaN(t)) return '';
+  const min = Math.round((Date.now() - t) / 60000);
+  if (min < 1) return '剛剛';
+  if (min < 60) return `${min} 分鐘前`;
+  if (min < 24 * 60) return `${Math.round(min / 60)} 小時前`;
+  return `${Math.round(min / 1440)} 天前`;
+}
+
+// Follows are stored per source; the page shows one entry per work.
+function followWorks() {
+  const works = new Map();
+  for (const f of state.follows) {
+    const w = works.get(f.rawTitle) || { title: f.bookTitle, raw: f.rawTitle, rows: [] };
+    w.rows.push(f);
+    works.set(f.rawTitle, w);
+  }
+  return [...works.values()].map((w) => ({
+    ...w,
+    first: w.rows[0],
+    newVolumes: [...new Set(w.rows.flatMap((f) => f.newVolumes || []))],
+    changedVolumes: [...new Set(w.rows.flatMap((f) => f.changedVolumes || []))],
+    hasUpdate: w.rows.some((f) => f.hasUpdate),
+    error: w.rows.map((f) => f.error).find(Boolean),
+    autoDownload: w.rows.every((f) => f.autoDownload),
+    checkedAt: w.rows.map((f) => f.lastCheckedAt).filter(Boolean).sort().pop(),
+  }));
+}
+
+const followUrl = (f, tail = '') => `/api/follows/${encodeURIComponent(f.source)}/${encodeURIComponent(f.bookId)}${tail}`;
+
+async function followAction(w, run) {
+  try { await Promise.all(w.rows.map(run)); } catch { /* toasted */ }
+  loadFollows(); loadStatus();
+}
+
+function followRow(w) {
+  const open = state.followOpen.has(w.raw);
+  const vols = [...w.newVolumes.map((v) => ['new', v]), ...w.changedVolumes.map((v) => ['changed', v])];
+  const auto = h('input', { type: 'checkbox', class: 'toggle', checked: w.autoDownload, 'aria-label': '自動下載新卷',
+    onchange: () => followAction(w, (f) => api(followUrl(f), { method: 'PUT', body: { autoDownload: auto.checked, traditional: f.traditional, bookTitle: f.rawTitle } })) });
+  const menu = h('details', { class: 'menu' },
+    h('summary', { class: 'btn small ghost icon-only', title: '更多', 'aria-label': '更多操作' }, '⋯'),
+    h('div', { class: 'menu-pop' },
+      w.hasUpdate ? h('button', { type: 'button', onclick: () => followAction(w, (f) => f.hasUpdate && api(followUrl(f, '/ack'), { method: 'POST' })) }, '標為已讀') : null,
+      h('button', { type: 'button', class: 'danger', onclick: () => {
+        if (confirm(`停止追蹤「${w.title}」？`)) followAction(w, (f) => api(followUrl(f), { method: 'DELETE' }));
+      } }, '停止追蹤')));
+  const toggle = () => { open ? state.followOpen.delete(w.raw) : state.followOpen.add(w.raw); renderFollows(); };
+  return [
+    h('div', { class: 'fw-row' + (open ? ' open' : '') },
+      h('div', { class: 'fw-work' },
+        vols.length ? h('button', { type: 'button', class: 'fw-exp', 'aria-expanded': String(open), 'aria-label': open ? '收起卷名' : '展開卷名', onclick: toggle }, open ? '▾' : '▸') : h('span', { class: 'fw-exp' }),
+        h('img', { class: 'fw-cover', src: w.first.cover, alt: '', loading: 'lazy' }),
+        h('a', { class: 'fw-title', href: bookHref(w.first.source, w.first.bookId) }, w.title)),
+      h('div', { class: 'fw-src' }, w.rows.map((f) => h('span', { class: 'sdot', 'data-src': f.source, title: f.sourceLabel }))),
+      h('div', { class: 'fw-new' },
+        w.newVolumes.length ? h('button', { type: 'button', class: 'chip new', onclick: toggle, title: '展開卷名' }, `+${w.newVolumes.length} 卷`) : null,
+        w.changedVolumes.length ? h('button', { type: 'button', class: 'chip warn', onclick: toggle, title: '內容有更新的卷' }, `改 ${w.changedVolumes.length}`) : null,
+        w.error ? h('span', { class: 'chip danger', title: w.error }, '檢查失敗') : null,
+        !vols.length && !w.error ? h('span', { class: 'muted' }, '—') : null),
+      h('div', { class: 'fw-checked muted', title: w.checkedAt ? fmtDate(w.checkedAt) : '' }, w.checkedAt ? fmtAgo(w.checkedAt) : '尚未檢查'),
+      h('label', { class: 'fw-auto', title: '有新卷時自動下載' }, auto),
+      h('div', { class: 'fw-act' },
+        w.hasUpdate ? h('a', { class: 'btn small primary', href: bookHref(w.first.source, w.first.bookId) }, '前往下載') : null,
+        menu)),
+    open && vols.length ? h('div', { class: 'fw-vols' }, vols.map(([kind, v]) =>
+      h('span', { class: 'chip' + (kind === 'changed' ? ' warn' : ''), title: kind === 'changed' ? '內容有更新' : '還沒下載' }, shortVolume(w.title, v)))) : null,
+  ];
+}
+
 function renderFollows() {
   if (state.tab !== 'follows') return;
   const view = $('#view-follows');
@@ -1334,27 +1455,22 @@ function renderFollows() {
     e.currentTarget.disabled = true;
     try { await api('/api/follows/check', { method: 'POST' }); toast('已開始檢查更新'); setTimeout(() => loadFollows(true), 3000); } catch { /* toasted */ }
     e.currentTarget.disabled = false;
-  } }, '立即檢查');
-  const bar = h('div', { class: 'toolbar' }, h('span', { class: 'muted small' }, '追蹤中的書會定期檢查是否有新卷。'), h('span', { class: 'spacer' }), check);
+  } }, icon('retry'), ' 立即檢查');
+  const bar = h('div', { class: 'toolbar' }, h('span', { class: 'muted small' }, '每天自動檢查一次所有來源。'), h('span', { class: 'spacer' }), check);
   if (!state.follows.length) {
-    return clear(view, bar, h('div', { class: 'empty' }, '還沒有追蹤任何書。在書籍面板打開「追蹤更新」即可加入。'));
+    return clear(view, bar, h('div', { class: 'empty' }, '還沒有追蹤任何作品。在書籍頁勾選「追蹤作品」即可加入。'));
   }
-  const sorted = [...state.follows].sort((a, b) => Number(b.hasUpdate) - Number(a.hasUpdate));
-  clear(view, bar, h('ul', { class: 'list' }, sorted.map((f) => h('li', { class: 'card row' },
-    h('div', { class: 'follow-row' },
-      h('div', { class: 'follow-main' },
-        h('div', { class: 'title' }, f.bookTitle, sourceChip(f.source, f.sourceLabel), f.hasUpdate ? h('span', { class: 'chip warn' }, '有更新') : null),
-        h('div', { class: 'sub' }, [f.autoDownload ? '自動下載' : '', f.traditional ? '' : '簡體', f.lastCheckedAt ? `上次檢查 ${fmtDate(f.lastCheckedAt)}` : '尚未檢查'].filter(Boolean).join(' · ')),
-        f.hasUpdate && f.updateSummary ? h('div', { class: 'sub', style: 'color:var(--warn);font-weight:500' }, f.updateSummary) : null),
-      h('div', { class: 'follow-actions' },
-      h('a', { class: 'btn small primary', href: bookHref(f.source, f.bookId) }, '開啟'),
-      f.hasUpdate ? h('button', { type: 'button', class: 'btn small', onclick: async () => {
-        try { await api(`/api/follows/${encodeURIComponent(f.source)}/${encodeURIComponent(f.bookId)}/ack`, { method: 'POST' }); loadFollows(); loadStatus(); } catch { /* toasted */ }
-      } }, '標為已讀') : null,
-      h('button', { type: 'button', class: 'btn small danger', onclick: async () => {
-        if (!confirm(`停止追蹤「${f.bookTitle}」？`)) return;
-        try { await api(`/api/follows/${encodeURIComponent(f.source)}/${encodeURIComponent(f.bookId)}`, { method: 'DELETE' }); loadFollows(); loadStatus(); } catch { /* toasted */ }
-      } }, '停止追蹤')))))));
+  const works = followWorks().sort((a, b) => zhCollator.compare(a.title, b.title));
+  const groups = [
+    ['有新卷', works.filter((w) => w.hasUpdate)],
+    ['檢查失敗', works.filter((w) => !w.hasUpdate && w.error)],
+    ['已是最新', works.filter((w) => !w.hasUpdate && !w.error)],
+  ].filter(([, list]) => list.length);
+  clear(view, bar, h('div', { class: 'fw-table' },
+    h('div', { class: 'fw-row fw-head' },
+      h('div', { class: 'fw-work' }, '作品'), h('div', { class: 'fw-src' }, '來源'), h('div', { class: 'fw-new' }, '新卷'),
+      h('div', { class: 'fw-checked' }, '上次檢查'), h('div', { class: 'fw-auto' }, '自動下載'), h('div', { class: 'fw-act' })),
+    groups.map(([label, list]) => [h('div', { class: 'fw-group' }, `${label} · ${list.length}`), list.map(followRow)])));
 }
 
 // ---------- settings ----------
