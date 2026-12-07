@@ -122,7 +122,7 @@ const state = {
 const settings = () => state.status?.settings || { defaultMerge: false, sourcePreference: 'wenku8-when-illustrated' };
 
 // Short source names for chips; full names come from /api/status.
-const SOURCE_SHORT = { bilinovel: '嗶哩', wenku8: '文庫' };
+const SOURCE_SHORT = { bilinovel: '嗶哩', wenku8: '輕庫' };
 const sourceShort = (s) => SOURCE_SHORT[s] || s;
 const bookHref = (source, id) => `#/book/${encodeURIComponent(source)}/${encodeURIComponent(id)}`;
 const sourceChip = (s, label) => h('span', { class: 'chip src', title: label || '' }, sourceShort(s));

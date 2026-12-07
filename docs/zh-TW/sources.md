@@ -17,11 +17,11 @@
 | 來源 | 引擎 | 理由 |
 |---|---|---|
 | 嗶哩 | montaro2017/bili_novel_packer（Dart，MIT） | 同樣 4 章的實測中，唯一產出完整且段落順序正確內文的工具。它從 `chapterlog.js` 解析段落打亂規則、救回 `javascript:cid()` 章節，並追蹤分頁章節。每月發版；issue 首次回應中位數不到一天。 |
-| 文庫 | mojimoon/wenku8（Python，MIT） | 在本主機唯一能通過 Cloudflare 的工具（curl_cffi 模擬 Chrome 連線特徵）。遇 429 會退避重試，能逐卷輸出 EPUB 並保留原圖。作者每天用它跑正式的自動化流程。 |
+| 輕庫 | mojimoon/wenku8（Python，MIT） | 在本主機唯一能通過 Cloudflare 的工具（curl_cffi 模擬 Chrome 連線特徵）。遇 429 會退避重試，能逐卷輸出 EPUB 並保留原圖。作者每天用它跑正式的自動化流程。 |
 
 同一卷在兩站的比較（文學少女 第 1 卷）：
 
-| | 文庫 | 嗶哩 |
+| | 輕庫 | 嗶哩 |
 |---|---|---|
 | 下載時間 | 40 秒 | 175 秒 |
 | 插圖 | 14 張＋封面 | 13 張＋封面 |
@@ -32,8 +32,8 @@
 
 | 工具 | 結果 |
 |---|---|
-| saudadez21/novel-downloader | linovelib 部分的改寫（2026-11-29，尚未發版）每章只抓到約 480 字，是被截斷的頁面，還會漏掉 `cid()` 章節。它的文庫支援搭配 curl_cffi 可以運作。2025-12 到 2026-10 幾乎沒有維護。 |
-| guohuiyuan/go-novel-dl（AGPL） | linovelib 內文第 20 段之後順序錯亂。文庫支援需要登入。只能整本輸出，圖片強制轉成 JPEG。有 REST API。 |
+| saudadez21/novel-downloader | linovelib 部分的改寫（2026-11-29，尚未發版）每章只抓到約 480 字，是被截斷的頁面，還會漏掉 `cid()` 章節。它的輕庫支援搭配 curl_cffi 可以運作。2025-12 到 2026-10 幾乎沒有維護。 |
+| guohuiyuan/go-novel-dl（AGPL） | linovelib 內文第 20 段之後順序錯亂。輕庫支援需要登入。只能整本輸出，圖片強制轉成 JPEG。有 REST API。 |
 | bestnite/bilinovel-downloader | 需要 Playwright，結束碼永遠是 0，有資料競爭問題，遇到 `cid()` 連結會失敗。 |
 | kotorimiku/epub_download | 命令列路徑會當掉；主要是 GUI 程式。 |
 | ShqWW/bilinovel-download | 只支援 Windows Edge，產生無效的 EPUB，沒有授權條款。 |
@@ -42,7 +42,7 @@
 | JeffersonQin/lightnovel_epub | 2022 年後未維護；需要互動輸入。 |
 | lncrawl/lightnovel-crawler | 不支援任何中文輕小說網站。 |
 
-## 文庫的事實
+## 輕庫的事實
 
 - 網站在 Cloudflare 挑戰之後。一般 HTTP 用戶端（curl、Dart dio、requests、aiohttp、httpx）會得到 403，無頭 Playwright 會被要求驗證，curl_cffi 搭配 Chrome 設定可以通過。
 - 書籍頁、目錄與章節不需要登入；書目列表（`articlelist.php`）、搜尋與論壇需要。
