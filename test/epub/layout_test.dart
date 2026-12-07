@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:lightnovel_epub_hub/epub/layout.dart';
 import 'package:lightnovel_epub_hub/epub/postprocess.dart';
+import 'package:lightnovel_epub_hub/text/script.dart';
 import 'package:test/test.dart';
 
 import 'pictures.dart';
@@ -125,7 +126,7 @@ void main() {
         ),
       );
     final output = '${dir.path}/out.epub';
-    await postprocessEpub(input.path, output, toTraditional: false);
+    await postprocessEpub(input.path, output, script: Script.traditional);
     final archive = ZipDecoder().decodeBytes(File(output).readAsBytesSync());
     out = {
       for (final f in archive.files)

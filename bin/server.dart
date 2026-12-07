@@ -9,6 +9,7 @@ import 'package:lightnovel_epub_hub/engines/engine.dart';
 import 'package:lightnovel_epub_hub/follow/follow_checker.dart';
 import 'package:lightnovel_epub_hub/jobs/job_runner.dart';
 import 'package:lightnovel_epub_hub/library/quality_backfill.dart';
+import 'package:lightnovel_epub_hub/library/script_layout.dart';
 import 'package:lightnovel_epub_hub/probe/probe_service.dart';
 import 'package:lightnovel_epub_hub/probe/probe_store.dart';
 import 'package:lightnovel_epub_hub/sources/sources.dart';
@@ -102,6 +103,12 @@ Future<void> main() async {
   Directory.current = p.join(config.dataDir, 'logs');
 
   final db = openAppDatabase(p.join(config.dataDir, 'app.db'));
+  // Before any job starts, so new files and old ones share one layout.
+  final moved = await migrateLibraryLayout(
+    db,
+    p.join(config.dataDir, 'library'),
+  );
+  if (moved > 0) stdout.writeln('Moved $moved library files into 繁體/ and 简体/');
   final engines = EngineRegistry.load(config.enginesDir);
   final httpClient = http.Client();
 

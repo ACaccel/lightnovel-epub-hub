@@ -1,38 +1,67 @@
 import 'package:lightnovel_epub_hub/library/folder_names.dart';
+import 'package:lightnovel_epub_hub/text/script.dart';
 import 'package:test/test.dart';
 
-const _table = {'来': '來', '书': '書', '册': '冊'};
+const _toTraditional = {'来': '來', '书': '書', '册': '冊'};
+final _toSimplified = {for (final e in _toTraditional.entries) e.value: e.key};
 
-Future<List<String>> _fake(List<String> inputs) async => [
-  for (final s in inputs) s.split('').map((c) => _table[c] ?? c).join(),
-];
+Future<List<String>> Function(List<String>) _fake(Map<String, String> table) =>
+    (inputs) async => [
+      for (final s in inputs) s.split('').map((c) => table[c] ?? c).join(),
+    ];
 
 void main() {
-  group('libraryFileName', () {
-    test('converts Traditional names and keeps Simplified ones', () async {
+  test(
+    'libraryFileName converts into the script and keeps the extension',
+    () async {
       expect(
-        await libraryFileName('来 上册.epub', traditional: true, convert: _fake),
+        await libraryFileName(
+          '来 上册.epub',
+          Script.traditional,
+          convert: _fake(_toTraditional),
+        ),
         '來 上冊.epub',
       );
       expect(
-        await libraryFileName('来 上册.epub', traditional: false, convert: _fake),
+        await libraryFileName(
+          '來 上冊.epub',
+          Script.simplified,
+          convert: _fake(_toSimplified),
+        ),
         '来 上册.epub',
       );
-    });
+    },
+  );
 
-    test('marks the Simplified file when both names would collide', () async {
-      expect(
-        await libraryFileName('ABC 1.epub', traditional: true, convert: _fake),
-        'ABC 1.epub',
-      );
-      expect(
-        await libraryFileName('ABC 1.epub', traditional: false, convert: _fake),
-        'ABC 1（簡）.epub',
-      );
-    });
+  test('libraryFolderName converts and makes the name safe', () async {
+    expect(
+      await libraryFolderName(
+        '来自/书',
+        Script.traditional,
+        convert: _fake(_toTraditional),
+      ),
+      '來自_書',
+    );
+  });
 
-    test('folder name is always Traditional', () async {
-      expect(await libraryFolderName('来自/书', convert: _fake), '來自_書');
-    });
+  test('libraryPath puts each script under its own root', () async {
+    expect(
+      await libraryPath(
+        '书',
+        '书 上册.epub',
+        Script.traditional,
+        convert: _fake(_toTraditional),
+      ),
+      '繁體/書/書 上冊.epub',
+    );
+    expect(
+      await libraryPath(
+        '書',
+        '書 上冊.epub',
+        Script.simplified,
+        convert: _fake(_toSimplified),
+      ),
+      '简体/书/书 上册.epub',
+    );
   });
 }

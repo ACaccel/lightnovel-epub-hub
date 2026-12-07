@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:lightnovel_epub_hub/epub/file_name.dart';
 import 'package:lightnovel_epub_hub/epub/postprocess.dart';
+import 'package:lightnovel_epub_hub/text/script.dart';
 import 'package:lightnovel_epub_hub/epub/script_detect.dart';
 import 'package:test/test.dart';
 import 'package:xml/xml.dart';
@@ -106,7 +107,7 @@ void main() {
 
   Future<(PostprocessResult, Archive, List<int>)> run(
     List<int> epub, {
-    required bool toTraditional,
+    required Script script,
     String? series,
   }) async {
     final input = File('${tmp.path}/in.epub')..writeAsBytesSync(epub);
@@ -114,7 +115,7 @@ void main() {
     final r = await postprocessEpub(
       input.path,
       out,
-      toTraditional: toTraditional,
+      script: script,
       series: series,
     );
     final bytes = File(out).readAsBytesSync();
@@ -138,7 +139,7 @@ void main() {
     test('converts simplified book to traditional', () async {
       final (r, a, bytes) = await run(
         _buildEpub(_simplified, '龙与勇者'),
-        toTraditional: true,
+        script: Script.traditional,
       );
       expect(r.converted, isTrue);
       expect(r.language, 'zh-TW');
@@ -182,7 +183,7 @@ void main() {
     test('adds a converted series name when upstream left it out', () async {
       final (_, a, _) = await run(
         _buildEpub(_simplified, '龙与勇者 上册', series: false),
-        toTraditional: true,
+        script: Script.traditional,
         series: '龙与勇者',
       );
       final opf = _text(a, 'OEBPS/content.opf');
@@ -193,7 +194,7 @@ void main() {
     test('keeps the series upstream set', () async {
       final (_, a, _) = await run(
         _buildEpub(_simplified, '龙与勇者'),
-        toTraditional: true,
+        script: Script.traditional,
         series: '别的名字',
       );
       final opf = _text(a, 'OEBPS/content.opf');
@@ -204,7 +205,7 @@ void main() {
     test('fixes image media types without renaming', () async {
       final (_, a, _) = await run(
         _buildEpub(_simplified, '龙与勇者'),
-        toTraditional: true,
+        script: Script.traditional,
       );
       final opf = _text(a, 'OEBPS/content.opf');
       expect(opf, contains('href="images/000001.jpg" media-type="image/png"'));
@@ -212,10 +213,10 @@ void main() {
       expect(a.findFile('OEBPS/images/000001.jpg')!.readBytes(), _png);
     });
 
-    test('keeps simplified text when conversion is off', () async {
+    test('keeps simplified text for a simplified target', () async {
       final (r, a, _) = await run(
         _buildEpub(_simplified, '龙与勇者'),
-        toTraditional: false,
+        script: Script.simplified,
       );
       expect(r.converted, isFalse);
       expect(r.language, 'zh-CN');
@@ -229,7 +230,7 @@ void main() {
           '<p>开头</p><center class="c"><center>龙</center>与勇者</center>',
           '龙与勇者',
         ),
-        toTraditional: false,
+        script: Script.simplified,
       );
       final ch = _text(a, 'OEBPS/chapter000001.xhtml');
       expect(ch, isNot(contains('<center')));
@@ -242,9 +243,35 @@ void main() {
       );
     });
 
+    test('converts traditional input for a simplified target', () async {
+      final (r, a, _) = await run(
+        _buildEpub(_traditional, '龍與勇者'),
+        script: Script.simplified,
+      );
+      expect(r.converted, isTrue);
+      expect(r.language, 'zh-CN');
+      expect(_text(a, 'OEBPS/content.opf'), contains('<dc:title>龙与勇者<'));
+    });
+
+    test('convertEpubScript converts a finished book only', () async {
+      final input = File('${tmp.path}/in.epub')
+        ..writeAsBytesSync(_buildEpub('<p>开头</p><center>龙</center>', '龙与勇者'));
+      final out = '${tmp.path}/out.epub';
+      final r = await convertEpubScript(
+        input.path,
+        out,
+        script: Script.traditional,
+      );
+      final a = ZipDecoder().decodeBytes(File(out).readAsBytesSync());
+      expect(r.language, 'zh-TW');
+      expect(_text(a, 'OEBPS/content.opf'), contains('<dc:title>龍與勇者<'));
+      // Layout steps such as replacing <center> are left out.
+      expect(_text(a, 'OEBPS/chapter000001.xhtml'), contains('<center>'));
+    });
+
     test('traditional input is not converted but tagged zh-TW', () async {
       final epub = _buildEpub(_traditional, '龍與勇者');
-      final (r, a, _) = await run(epub, toTraditional: true);
+      final (r, a, _) = await run(epub, script: Script.traditional);
       expect(r.converted, isFalse);
       expect(r.language, 'zh-TW');
       expect(r.traditionalRatio, greaterThanOrEqualTo(0.6));

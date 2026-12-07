@@ -2,34 +2,40 @@ import 'package:path/path.dart' as p;
 
 import '../epub/file_name.dart';
 import '../text/display_text.dart';
-import '../text/opencc.dart';
+import '../text/script.dart';
 
-Future<List<String>> _s2tw(List<String> inputs) =>
-    openccConvert(inputs, 's2tw');
-
-/// Library folder for a book. Always Traditional so both variants of a book
-/// share one folder; only file names follow the script of their content.
+/// Library folder for a book in [script].
 Future<String> libraryFolderName(
-  String title, {
-  TextConverter convert = _s2tw,
-}) async => safeFileName((await convert([title])).single);
+  String title,
+  Script script, {
+  TextConverter? convert,
+}) async => safeFileName((await (convert ?? script.convert)([title])).single);
 
-/// EPUB file name for one variant. Traditional files get the converted name;
-/// Simplified files keep the site's name, marked with （簡） when it would
-/// otherwise collide with the Traditional file.
+/// EPUB file name in [script]; the extension is kept as is.
 Future<String> libraryFileName(
-  String upstreamName, {
-  required bool traditional,
-  TextConverter convert = _s2tw,
+  String upstreamName,
+  Script script, {
+  TextConverter? convert,
 }) async {
-  final original = safeFileName(upstreamName);
-  final converted = safeFileName(
-    await traditionalFileName(original, convert: convert),
+  final name = safeFileName(upstreamName);
+  final ext = p.extension(name);
+  final base = p.basenameWithoutExtension(name);
+  return safeFileName(
+    '${(await (convert ?? script.convert)([base])).single}$ext',
   );
-  if (traditional) return converted;
-  if (converted != original) return original;
-  return '${p.basenameWithoutExtension(original)}（簡）${p.extension(original)}';
 }
+
+/// Library path (relative to the library directory) of a new file.
+Future<String> libraryPath(
+  String title,
+  String upstreamName,
+  Script script, {
+  TextConverter? convert,
+}) async => p.join(
+  script.root,
+  await libraryFolderName(title, script, convert: convert),
+  await libraryFileName(upstreamName, script, convert: convert),
+);
 
 /// EPUB name before script conversion, following upstream bili_novel_packer
 /// so names stay the same across engines: the volume name when it already

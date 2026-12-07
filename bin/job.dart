@@ -16,6 +16,7 @@ import 'package:lightnovel_epub_hub/epub/postprocess.dart';
 import 'package:lightnovel_epub_hub/epub/quality.dart';
 import 'package:lightnovel_epub_hub/jobs/job_protocol.dart';
 import 'package:lightnovel_epub_hub/library/folder_names.dart';
+import 'package:lightnovel_epub_hub/text/script.dart';
 import 'package:path/path.dart' as p;
 
 Process? _engine;
@@ -146,16 +147,17 @@ Future<void> _publish(
   List<VolumeInfo> volumes,
   File staged,
 ) async {
-  final folder = await libraryFolderName(folderTitle);
-  final name = await libraryFileName(
+  final script = Script.of(traditional: spec.traditional);
+  final path = await libraryPath(
+    folderTitle,
     epubFileName(info.title, [for (final v in volumes) v.name]),
-    traditional: spec.traditional,
+    script,
   );
   staged.parent.createSync(recursive: true);
   final result = await postprocessEpub(
     epub.path,
     staged.path,
-    toTraditional: spec.traditional,
+    script: script,
     // A merged file is the whole book rather than one volume of a series.
     series: volumes.length > 1 ? null : folderTitle,
   );
@@ -163,8 +165,8 @@ Future<void> _publish(
   _emit({
     'type': 'file',
     'staged': staged.absolute.path,
-    'path': p.join(folder, name),
-    'variant': spec.traditional ? 'tw' : 'original',
+    'path': path,
+    'variant': script.variant,
     'language': result.language,
     'merged': volumes.length > 1,
     'quality': quality.toJson(),

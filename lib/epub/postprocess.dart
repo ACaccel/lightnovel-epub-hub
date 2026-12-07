@@ -5,7 +5,7 @@ import 'package:archive/archive.dart';
 import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
-import '../text/opencc.dart';
+import '../text/script.dart';
 import 'layout.dart';
 import 'script_detect.dart';
 
@@ -13,7 +13,7 @@ class PostprocessResult {
   /// Value written to `dc:language`.
   final String language;
 
-  /// Whether the text was converted to Traditional Chinese.
+  /// Whether the text was converted into the target script.
   final bool converted;
 
   /// Traditional ratio measured on the input text.
@@ -26,19 +26,35 @@ class PostprocessResult {
   });
 }
 
-/// Fixes known upstream EPUB defects and optionally converts to Traditional.
+/// Fixes known upstream EPUB defects and converts into the target script.
 ///
 /// Corrects `dc:language` and xhtml language attributes, repairs image media
-/// types by sniffing bytes (hrefs are kept), and, when [toTraditional] is set
-/// and the text is not already Traditional, converts all human-readable text
-/// with OpenCC `s2tw`. Adds `calibre:series` from [series] when upstream
-/// left it out. Then applies the book layout ([applyLayout]).
-/// Entries that need no change are copied unchanged.
+/// types by sniffing bytes (hrefs are kept), and converts all human-readable
+/// text into [script] with OpenCC unless it is already in that script. Adds
+/// `calibre:series` from [series] when upstream left it out. Then applies
+/// the book layout ([applyLayout]). Entries that need no change are copied
+/// unchanged.
 Future<PostprocessResult> postprocessEpub(
   String inputPath,
   String outputPath, {
-  required bool toTraditional,
+  required Script script,
   String? series,
+}) => _process(inputPath, outputPath, script: script, series: series);
+
+/// Converts a finished library EPUB into [script]: text, metadata and
+/// language tags only, without the other post-processing steps.
+Future<PostprocessResult> convertEpubScript(
+  String inputPath,
+  String outputPath, {
+  required Script script,
+}) => _process(inputPath, outputPath, script: script, layout: false);
+
+Future<PostprocessResult> _process(
+  String inputPath,
+  String outputPath, {
+  required Script script,
+  String? series,
+  bool layout = true,
 }) async {
   final input = ZipDecoder().decodeBytes(await File(inputPath).readAsBytes());
   final entries = <String, ArchiveFile>{
@@ -68,10 +84,9 @@ Future<PostprocessResult> postprocessEpub(
     if (sample.length > 200000) break;
   }
   final ratio = await traditionalRatio(sample.toString());
-  final converted = toTraditional && ratio < traditionalThreshold;
-  final language = (converted || ratio >= traditionalThreshold)
-      ? 'zh-TW'
-      : 'zh-CN';
+  final isTraditional = ratio >= traditionalThreshold;
+  final converted = isTraditional != (script == Script.traditional);
+  final language = script == Script.traditional ? 'zh-TW' : 'zh-CN';
 
   final changed = <String>{};
 
@@ -96,9 +111,7 @@ Future<PostprocessResult> postprocessEpub(
         _collectNcx(e.key, e.value, targets);
       }
     }
-    final results = await openccConvert([
-      for (final t in targets) t.value,
-    ], 's2tw');
+    final results = await script.convert([for (final t in targets) t.value]);
     for (var i = 0; i < targets.length; i++) {
       if (targets[i].apply(results[i])) changed.add(targets[i].entry);
     }
@@ -106,19 +119,21 @@ Future<PostprocessResult> postprocessEpub(
 
   for (final e in xhtmlDocs.entries) {
     if (_setLang(e.value.rootElement, language)) changed.add(e.key);
-    if (_replaceCenter(e.value)) changed.add(e.key);
+    if (layout && _replaceCenter(e.value)) changed.add(e.key);
   }
   for (final e in xmlDocs.entries) {
     if (!e.key.toLowerCase().endsWith('.opf')) continue;
     if (_fixOpf(e.key, e.value, entries, language)) changed.add(e.key);
   }
-  final added = applyLayout(
-    xhtmlDocs: xhtmlDocs,
-    xmlDocs: xmlDocs,
-    changed: changed,
-    language: language,
-    readEntry: (path) => entries[path]?.readBytes(),
-  );
+  final added = layout
+      ? applyLayout(
+          xhtmlDocs: xhtmlDocs,
+          xmlDocs: xmlDocs,
+          changed: changed,
+          language: language,
+          readEntry: (path) => entries[path]?.readBytes(),
+        )
+      : const <String, List<int>>{};
 
   final output = Archive();
   final mimetype = entries['mimetype'];
