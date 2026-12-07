@@ -10,6 +10,7 @@ D='docker run --rm -u 1000:1000 -e HOME=/tmp -e PUB_CACHE=/app/.dart_tool/pub-ca
 $D format . && $D analyze && $D test
 docker build -t lightnovel-epub-hub:candidate . && docker run --rm lightnovel-epub-hub:candidate /app/bin/smoke
 docker run --rm -v "$PWD":/app -w /app node:22-alpine node --check web/app.js
+docker run --rm -v "$PWD":/repo zricethezav/gitleaks:v8.24.2 git /repo --gitleaks-ignore-path /repo/.gitleaksignore   # secrets in history
 ```
 
 ## Map
