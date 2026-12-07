@@ -348,6 +348,8 @@ class Api {
       final st = states[s]![name]!;
       return {
         'name': v.name,
+        // Position in the source's own volume list.
+        'index': all[s]!.volumes.indexOf(v),
         'label': tw(v.name),
         'chapterCount': v.chapterCount,
         'hasIllustrations': v.hasIllustrations,
@@ -384,6 +386,7 @@ class Api {
         for (final row in aligned)
           {
             'key': row.key,
+            'byPosition': row.byPosition,
             'cells': {
               for (final e in row.names.entries) e.key: cell(e.key, e.value),
             },
@@ -409,6 +412,20 @@ class Api {
               'autoDownload': follow.first['auto_download'] == 1,
               'traditional': follow.first['traditional'] == 1,
             },
+      // Follow state of every source of the work; the page follows works.
+      'follows': {
+        for (final e in all.entries)
+          for (final f in db.select(
+            'SELECT auto_download, traditional FROM follows '
+            'WHERE source = ? AND book_id = ?',
+            [e.key, e.value.id],
+          ))
+            e.key: {
+              'id': e.value.id,
+              'autoDownload': f['auto_download'] == 1,
+              'traditional': f['traditional'] == 1,
+            },
+      },
     });
   }
 

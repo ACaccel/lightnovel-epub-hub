@@ -52,6 +52,25 @@ void main() {
     },
   );
 
+  test('alignVolumes pairs by position when names never match', () async {
+    final rows = await alignVolumes(
+      primary: 'bilinovel',
+      volumes: {
+        'bilinovel': ['来自新世界 上册', '来自新世界 下册'],
+        'wenku8': ['第一卷 上', '第二卷 下'],
+      },
+      titles: {'bilinovel': '来自新世界', 'wenku8': '来自新世界'},
+    );
+    expect(
+      [for (final r in rows) r.names],
+      [
+        {'bilinovel': '来自新世界 上册', 'wenku8': '第一卷 上'},
+        {'bilinovel': '来自新世界 下册', 'wenku8': '第二卷 下'},
+      ],
+    );
+    expect(rows.every((r) => r.byPosition), isTrue);
+  });
+
   group('findMatches', () {
     late Database db;
     setUp(() => db = openMemoryDatabase());

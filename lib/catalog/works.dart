@@ -117,7 +117,10 @@ void setWorkLink(Database db, BookRef a, BookRef b, {required bool linked}) {
 class AlignedVolume {
   final String key;
   final Map<String, String> names;
-  const AlignedVolume(this.key, this.names);
+
+  /// Paired by position because the names gave no match.
+  final bool byPosition;
+  const AlignedVolume(this.key, this.names, {this.byPosition = false});
 }
 
 /// Pairs volumes of the same work across sources.
@@ -125,7 +128,9 @@ class AlignedVolume {
 /// [volumes] maps source to its volume names in site order; [titles] maps
 /// source to the book title there, which volume names often start with.
 /// Rows follow the order of [primary]; volumes only another source has are
-/// appended in that source's order.
+/// appended in that source's order. When the names pair nothing between
+/// two sources and both have the same number of volumes (上冊 / 第一卷 上),
+/// they are paired in order and marked [AlignedVolume.byPosition].
 Future<List<AlignedVolume>> alignVolumes({
   required String primary,
   required Map<String, List<String>> volumes,
@@ -155,7 +160,42 @@ Future<List<AlignedVolume>> alignVolumes({
       (open[key] ??= []).add(rows.length - 1);
     }
   }
-  return rows;
+  return _pairByPosition(rows, order);
+}
+
+List<AlignedVolume> _pairByPosition(
+  List<AlignedVolume> rows,
+  List<String> order,
+) {
+  var result = rows;
+  final primary = order.first;
+  for (final source in order.skip(1)) {
+    final waiting = [
+      for (final r in result)
+        if (r.names.containsKey(primary) && !r.names.containsKey(source)) r,
+    ];
+    final alone = [
+      for (final r in result)
+        if (r.names.length == 1 && r.names.containsKey(source)) r,
+    ];
+    final anyMatch = result.any(
+      (r) => r.names.containsKey(primary) && r.names.containsKey(source),
+    );
+    if (anyMatch || waiting.isEmpty || waiting.length != alone.length) {
+      continue;
+    }
+    final partner = {
+      for (var i = 0; i < waiting.length; i++) waiting[i]: alone[i],
+    };
+    result = [
+      for (final r in result)
+        if (partner[r] case final other?)
+          AlignedVolume(r.key, {...r.names, ...other.names}, byPosition: true)
+        else if (!alone.contains(r))
+          r,
+    ];
+  }
+  return result;
 }
 
 // Chinese numerals need 第 or a unit after them, so a name such as
