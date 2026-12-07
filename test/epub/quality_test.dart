@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import 'package:archive/archive.dart';
-import 'package:bili_novel_server/epub/quality.dart';
+import 'package:lightnovel_epub_hub/epub/quality.dart';
 import 'package:test/test.dart';
 
 List<int> _epub(Map<String, String> pages) {

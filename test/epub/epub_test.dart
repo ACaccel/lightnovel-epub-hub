@@ -2,9 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
-import 'package:bili_novel_server/epub/file_name.dart';
-import 'package:bili_novel_server/epub/postprocess.dart';
-import 'package:bili_novel_server/epub/script_detect.dart';
+import 'package:lightnovel_epub_hub/epub/file_name.dart';
+import 'package:lightnovel_epub_hub/epub/postprocess.dart';
+import 'package:lightnovel_epub_hub/epub/script_detect.dart';
 import 'package:test/test.dart';
 import 'package:xml/xml.dart';
 

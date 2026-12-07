@@ -1,6 +1,6 @@
-import 'package:bili_novel_server/catalog/work_key.dart';
-import 'package:bili_novel_server/catalog/works.dart';
-import 'package:bili_novel_server/db.dart';
+import 'package:lightnovel_epub_hub/catalog/work_key.dart';
+import 'package:lightnovel_epub_hub/catalog/works.dart';
+import 'package:lightnovel_epub_hub/db.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 

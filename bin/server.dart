@@ -1,17 +1,17 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:bili_novel_server/catalog/indexer.dart';
-import 'package:bili_novel_server/catalog/probe_indexer.dart';
-import 'package:bili_novel_server/catalog/work_key.dart';
-import 'package:bili_novel_server/db.dart';
-import 'package:bili_novel_server/engines/engine.dart';
-import 'package:bili_novel_server/follow/follow_checker.dart';
-import 'package:bili_novel_server/jobs/job_runner.dart';
-import 'package:bili_novel_server/library/quality_backfill.dart';
-import 'package:bili_novel_server/sources/sources.dart';
-import 'package:bili_novel_server/update/upstream_check.dart';
-import 'package:bili_novel_server/web/api.dart';
+import 'package:lightnovel_epub_hub/catalog/indexer.dart';
+import 'package:lightnovel_epub_hub/catalog/probe_indexer.dart';
+import 'package:lightnovel_epub_hub/catalog/work_key.dart';
+import 'package:lightnovel_epub_hub/db.dart';
+import 'package:lightnovel_epub_hub/engines/engine.dart';
+import 'package:lightnovel_epub_hub/follow/follow_checker.dart';
+import 'package:lightnovel_epub_hub/jobs/job_runner.dart';
+import 'package:lightnovel_epub_hub/library/quality_backfill.dart';
+import 'package:lightnovel_epub_hub/sources/sources.dart';
+import 'package:lightnovel_epub_hub/update/upstream_check.dart';
+import 'package:lightnovel_epub_hub/web/api.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart';

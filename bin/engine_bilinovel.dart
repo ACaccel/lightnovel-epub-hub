@@ -5,8 +5,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:bili_novel_server/engines/protocol.dart';
-import 'package:bili_novel_server/upstream/adapter.dart';
+import 'package:lightnovel_epub_hub/engines/protocol.dart';
+import 'package:lightnovel_epub_hub/upstream/adapter.dart';
 import 'package:path/path.dart' as p;
 
 Future<void> main(List<String> args) async {

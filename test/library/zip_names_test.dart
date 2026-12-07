@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:bili_novel_server/library/zip_names.dart';
+import 'package:lightnovel_epub_hub/library/zip_names.dart';
 import 'package:test/test.dart';
 
 int bytes(String s) => utf8.encode(s).length;

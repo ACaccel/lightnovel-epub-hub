@@ -1,5 +1,5 @@
-name: bili_novel_server
-description: Self-hosted web service that wraps bili_novel_packer to search, download and track light novels as EPUB.
+name: lightnovel_epub_hub
+description: Self-hosted service that searches several light novel sources, downloads volumes through pluggable engines and tracks them as EPUB.
 version: 0.1.0
 publish_to: none
 

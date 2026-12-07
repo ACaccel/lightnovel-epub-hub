@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:bili_novel_server/engines/engine.dart';
+import 'package:lightnovel_epub_hub/engines/engine.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 

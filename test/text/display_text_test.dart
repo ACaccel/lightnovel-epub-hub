@@ -1,4 +1,4 @@
-import 'package:bili_novel_server/text/display_text.dart';
+import 'package:lightnovel_epub_hub/text/display_text.dart';
 import 'package:test/test.dart';
 
 void main() {

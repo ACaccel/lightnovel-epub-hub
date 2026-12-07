@@ -1,4 +1,4 @@
-import 'package:bili_novel_server/sources/preference.dart';
+import 'package:lightnovel_epub_hub/sources/preference.dart';
 import 'package:test/test.dart';
 
 void main() {

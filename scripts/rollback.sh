@@ -5,11 +5,11 @@
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/.."
 
-if ! docker image inspect bili-novel-server:previous >/dev/null 2>&1; then
+if ! docker image inspect lightnovel-epub-hub:previous >/dev/null 2>&1; then
   echo "error: no previous image to roll back to" >&2
   exit 1
 fi
-docker tag bili-novel-server:current bili-novel-server:rolled-back
-docker tag bili-novel-server:previous bili-novel-server:current
+docker tag lightnovel-epub-hub:current lightnovel-epub-hub:rolled-back
+docker tag lightnovel-epub-hub:previous lightnovel-epub-hub:current
 docker compose up -d --no-build
-echo "rolled back; the replaced image is tagged bili-novel-server:rolled-back"
+echo "rolled back; the replaced image is tagged lightnovel-epub-hub:rolled-back"

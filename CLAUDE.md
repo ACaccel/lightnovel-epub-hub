@@ -5,10 +5,10 @@ Dart 3 service (shelf + sqlite3 + OpenCC CLI) that drives download engines (bili
 ## Commands (no host Dart; use the dev image)
 
 ```bash
-docker build -t bili-novel-server-dev -f docker/dev.Dockerfile docker
-D='docker run --rm -u 1000:1000 -e HOME=/tmp -e PUB_CACHE=/app/.dart_tool/pub-cache -v '"$PWD"':/app -w /app bili-novel-server-dev dart'
+docker build -t lightnovel-epub-hub-dev -f docker/dev.Dockerfile docker
+D='docker run --rm -u 1000:1000 -e HOME=/tmp -e PUB_CACHE=/app/.dart_tool/pub-cache -v '"$PWD"':/app -w /app lightnovel-epub-hub-dev dart'
 $D format . && $D analyze && $D test
-docker build -t bili-novel-server:candidate . && docker run --rm bili-novel-server:candidate /app/bin/smoke
+docker build -t lightnovel-epub-hub:candidate . && docker run --rm lightnovel-epub-hub:candidate /app/bin/smoke
 docker run --rm -v "$PWD":/app -w /app node:22-alpine node --check web/app.js
 ```
 

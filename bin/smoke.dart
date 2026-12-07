@@ -3,9 +3,9 @@
 // selftest and can fetch a known book from its site.
 import 'dart:io';
 
-import 'package:bili_novel_server/db.dart';
-import 'package:bili_novel_server/engines/engine.dart';
-import 'package:bili_novel_server/text/opencc.dart';
+import 'package:lightnovel_epub_hub/db.dart';
+import 'package:lightnovel_epub_hub/engines/engine.dart';
+import 'package:lightnovel_epub_hub/text/opencc.dart';
 
 /// A book every source is expected to keep listing.
 const _probeBooks = {'bilinovel': 1000, 'wenku8': 1};

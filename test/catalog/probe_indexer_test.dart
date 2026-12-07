@@ -1,7 +1,7 @@
-import 'package:bili_novel_server/catalog/probe_indexer.dart';
-import 'package:bili_novel_server/catalog/source_indexer.dart';
-import 'package:bili_novel_server/db.dart';
-import 'package:bili_novel_server/engines/protocol.dart';
+import 'package:lightnovel_epub_hub/catalog/probe_indexer.dart';
+import 'package:lightnovel_epub_hub/catalog/source_indexer.dart';
+import 'package:lightnovel_epub_hub/db.dart';
+import 'package:lightnovel_epub_hub/engines/protocol.dart';
 import 'package:test/test.dart';
 
 void main() {

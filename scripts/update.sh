@@ -53,17 +53,17 @@ PY
 fi
 
 echo "==> building candidate image (adapter compile errors stop here)"
-docker build -q -t bili-novel-server:candidate . >/dev/null
+docker build -q -t lightnovel-epub-hub:candidate . >/dev/null
 
 echo "==> smoke test"
-docker run --rm --read-only --tmpfs /tmp bili-novel-server:candidate /app/bin/smoke
+docker run --rm --read-only --tmpfs /tmp lightnovel-epub-hub:candidate /app/bin/smoke
 
 echo "==> switching service"
-if docker image inspect bili-novel-server:current >/dev/null 2>&1; then
-  docker tag bili-novel-server:current bili-novel-server:previous
+if docker image inspect lightnovel-epub-hub:current >/dev/null 2>&1; then
+  docker tag lightnovel-epub-hub:current lightnovel-epub-hub:previous
 fi
-docker tag bili-novel-server:candidate "bili-novel-server:$engine-${ref:0:12}"
-docker tag bili-novel-server:candidate bili-novel-server:current
+docker tag lightnovel-epub-hub:candidate "lightnovel-epub-hub:$engine-${ref:0:12}"
+docker tag lightnovel-epub-hub:candidate lightnovel-epub-hub:current
 docker compose up -d --no-build
 trap - ERR
 

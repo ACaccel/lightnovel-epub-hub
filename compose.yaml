@@ -1,8 +1,8 @@
 services:
   app:
     build: .
-    image: bili-novel-server:current
-    container_name: bili-novel-server
+    image: lightnovel-epub-hub:current
+    container_name: lightnovel-epub-hub
     restart: unless-stopped
     # Loopback only; tailnet access goes through `tailscale serve --https=8445`.
     ports:

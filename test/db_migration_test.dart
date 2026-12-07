@@ -1,4 +1,4 @@
-import 'package:bili_novel_server/db.dart';
+import 'package:lightnovel_epub_hub/db.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 

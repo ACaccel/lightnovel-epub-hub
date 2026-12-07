@@ -2,8 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
-import 'package:bili_novel_server/db.dart';
-import 'package:bili_novel_server/library/quality_backfill.dart';
+import 'package:lightnovel_epub_hub/db.dart';
+import 'package:lightnovel_epub_hub/library/quality_backfill.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 

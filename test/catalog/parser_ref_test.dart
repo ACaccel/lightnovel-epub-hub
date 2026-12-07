@@ -1,7 +1,7 @@
 import 'dart:io';
 
-import 'package:bili_novel_server/catalog/book_ref.dart';
-import 'package:bili_novel_server/catalog/listing_parser.dart';
+import 'package:lightnovel_epub_hub/catalog/book_ref.dart';
+import 'package:lightnovel_epub_hub/catalog/listing_parser.dart';
 import 'package:test/test.dart';
 
 void main() {

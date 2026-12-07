@@ -1,4 +1,4 @@
-import 'package:bili_novel_server/epub/cover_match.dart';
+import 'package:lightnovel_epub_hub/epub/cover_match.dart';
 import 'package:test/test.dart';
 
 import 'pictures.dart';

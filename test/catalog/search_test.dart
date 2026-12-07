@@ -1,6 +1,6 @@
-import 'package:bili_novel_server/catalog/normalize.dart';
-import 'package:bili_novel_server/catalog/search.dart';
-import 'package:bili_novel_server/db.dart';
+import 'package:lightnovel_epub_hub/catalog/normalize.dart';
+import 'package:lightnovel_epub_hub/catalog/search.dart';
+import 'package:lightnovel_epub_hub/db.dart';
 import 'package:test/test.dart';
 
 void main() {

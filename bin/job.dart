@@ -9,12 +9,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:bili_novel_server/engines/engine.dart';
-import 'package:bili_novel_server/engines/protocol.dart';
-import 'package:bili_novel_server/epub/postprocess.dart';
-import 'package:bili_novel_server/epub/quality.dart';
-import 'package:bili_novel_server/jobs/job_protocol.dart';
-import 'package:bili_novel_server/library/folder_names.dart';
+import 'package:lightnovel_epub_hub/engines/engine.dart';
+import 'package:lightnovel_epub_hub/engines/protocol.dart';
+import 'package:lightnovel_epub_hub/epub/postprocess.dart';
+import 'package:lightnovel_epub_hub/epub/quality.dart';
+import 'package:lightnovel_epub_hub/jobs/job_protocol.dart';
+import 'package:lightnovel_epub_hub/library/folder_names.dart';
 import 'package:path/path.dart' as p;
 
 Process? _engine;

@@ -1,4 +1,4 @@
-# bili-novel-server
+# lightnovel-epub-hub
 
 [English](README.md) | 繁體中文 | [简体中文](README.zh-CN.md)
 
@@ -42,7 +42,7 @@ sudo tailscale serve --bg --https=8445 http://127.0.0.1:8445
 
 介面網址是 `https://<host>.<tailnet>.ts.net:8445`。服務只綁定本機回環位址且沒有登入機制，存取控制交給 tailnet。
 
-LCM 以「僅監控」資源 `bili-novel-server` 監控本服務（對 `/api/status` 做 HTTP 檢查，設定在 `~/.config/lcm/seed-inventory`）；部署與回復仍使用本專案的腳本。
+LCM 以「僅監控」資源 `lightnovel-epub-hub` 監控本服務（對 `/api/status` 做 HTTP 檢查，設定在 `~/.config/lcm/seed-inventory`）；部署與回復仍使用本專案的腳本。
 
 資料存放在 `./data`：
 
@@ -99,8 +99,8 @@ scripts/rollback.sh                   # 必要時回到前一版映像檔
 主機不需要安裝 Dart，使用工具鏈映像檔：
 
 ```bash
-docker build -t bili-novel-server-dev -f docker/dev.Dockerfile docker
-alias d='docker run --rm -u 1000:1000 -e HOME=/tmp -e PUB_CACHE=/app/.dart_tool/pub-cache -v "$PWD":/app -w /app bili-novel-server-dev dart'
+docker build -t lightnovel-epub-hub-dev -f docker/dev.Dockerfile docker
+alias d='docker run --rm -u 1000:1000 -e HOME=/tmp -e PUB_CACHE=/app/.dart_tool/pub-cache -v "$PWD":/app -w /app lightnovel-epub-hub-dev dart'
 d pub get && d format . && d analyze && d test
 ```
 
@@ -110,8 +110,8 @@ d pub get && d format . && d analyze && d test
 
 ```bash
 sudo tailscale serve --https=8445 off
-lcm resource retire bili-novel-server --reason uninstall --confirm bili-novel-server  # 接著：lcm resource unmanage ...；刪掉 seed-inventory 的那一行
+lcm resource retire lightnovel-epub-hub --reason uninstall --confirm lightnovel-epub-hub  # 接著：lcm resource unmanage ...；刪掉 seed-inventory 的那一行
 docker compose down --rmi all
-docker image rm bili-novel-server-dev bili-novel-server:previous 2>/dev/null
-rm -rf ~/bili-novel-server   # 也會刪除 data/ 中已下載的 EPUB
+docker image rm lightnovel-epub-hub-dev lightnovel-epub-hub:previous 2>/dev/null
+rm -rf ~/lightnovel-epub-hub   # 也會刪除 data/ 中已下載的 EPUB
 ```

@@ -1,4 +1,4 @@
-import 'package:bili_novel_server/library/folder_names.dart';
+import 'package:lightnovel_epub_hub/library/folder_names.dart';
 import 'package:test/test.dart';
 
 const _table = {'来': '來', '书': '書', '册': '冊'};
