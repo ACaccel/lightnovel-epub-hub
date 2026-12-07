@@ -964,19 +964,16 @@ function renderLibrary() {
       type: 'button', class: state.libVariant === key ? 'on' : '', 'aria-pressed': String(state.libVariant === key),
       onclick: () => { state.libVariant = key; renderLibrary(); },
     }, label)));
-  const allFiles = books.flatMap((b) => b.files);
-  const sourceLabels = new Map(allFiles.map((f) => [f.source, f.sourceLabel || f.source]));
-  if (state.libSource !== 'all' && !sourceLabels.has(state.libSource)) state.libSource = 'all';
+  // Every source with an engine, plus any that only old files still name.
+  const sourceLabels = new Map(Object.entries(state.status?.sources || {}));
+  for (const f of books.flatMap((b) => b.files)) if (!sourceLabels.has(f.source)) sourceLabels.set(f.source, f.sourceLabel || f.source);
   const pick = (label, key, options) => {
     const sel = h('select', { class: 'sort-sel', 'aria-label': label },
       options.map(([value, text]) => h('option', { value, selected: state[key] === value }, text)));
     sel.addEventListener('change', () => { state[key] = sel.value; renderList(); });
     return sel;
   };
-  // Only worth a control once the library holds more than one source.
-  const sourceSel = sourceLabels.size > 1
-    ? pick('來源', 'libSource', [['all', '全部來源'], ...sourceLabels])
-    : null;
+  const sourceSel = pick('來源', 'libSource', [['all', '全部來源'], ...sourceLabels]);
   const editionSel = pick('譯本', 'libEdition', [['all', '全部譯本'], ...Object.entries(EDITIONS).map(([k, e]) => [k, e.label]), ['unknown', '版本不明']]);
   const sortSel = h('select', { class: 'sort-sel', 'aria-label': '排序方式' },
     LIB_SORTS.map(([key, label]) => h('option', { value: key, selected: state.libSort === key }, label)));
@@ -1017,6 +1014,7 @@ function libBook(b, autoOpen, rerender, tile = false) {
   });
   const size = b.files.reduce((n, f) => n + (f.size || 0), 0);
   const sizeChip = h('span', { class: 'chip lib-size' }, `${b.files.length} 個檔案 · ${fmtSize(size)}`);
+  const bookSources = [...new Map(b.files.map((f) => [f.source, f.sourceLabel])).entries()].map(([src, label]) => sourceChip(src, label));
   const actions = [
     h('a', { class: 'btn small', href: bookHref(b.source, b.bookId) }, '開啟書籍'),
     h('button', { type: 'button', class: 'btn small danger', onclick: () => deleteFiles(ids, `刪除「${b.bookTitle}」的 ${ids.length} 個檔案？`) }, '刪除這本'),
@@ -1026,8 +1024,8 @@ function libBook(b, autoOpen, rerender, tile = false) {
         h('div', { class: 'tile-cover' }, coverImg(b, ''), bookCb),
         h('div', { class: 'tile-text' },
           h('span', { class: 't' }, b.bookTitle),
-          h('span', { class: 'tile-meta' }, `${b.files.length} 個檔案`)))
-    : h('summary', {}, bookCb, h('span', { class: 't' }, b.bookTitle), sizeChip, actions);
+          h('span', { class: 'tile-meta' }, `${b.files.length} 個檔案`, bookSources)))
+    : h('summary', {}, bookCb, h('span', { class: 't' }, b.bookTitle), bookSources, sizeChip, actions);
   const details = h('details', { class: tile ? 'lib tile' : 'lib', open: autoOpen || state.libOpen.has(b.key) },
     summary,
     tile ? h('div', { class: 'tile-actions' }, sizeChip, actions) : null,

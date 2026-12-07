@@ -277,6 +277,7 @@ details.lib.tile .t {
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 .tile-meta { font-size: 12px; font-weight: normal; color: var(--muted); }
+.tile-meta .chip { margin-left: 4px; }
 /* An open tile spans the row and lays out like a list entry. */
 .lib-grid details.lib.tile[open] { grid-column: 1 / -1; }
 details.lib.tile[open] summary { flex-direction: row; align-items: center; gap: 12px; }
