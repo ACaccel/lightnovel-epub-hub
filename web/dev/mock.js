@@ -49,13 +49,13 @@
 
   const rowsOf = (b) => {
     const bili = volumesOf(b);
-    const rows = bili.map((v, i) => ({ key: `n${i + 1}`, cells: { bilinovel: v } }));
+    const rows = bili.map((v, i) => ({ key: `n${i + 1}`, cells: { bilinovel: { ...v, index: i } } }));
     if (inWenku(b)) {
       bili.forEach((v, i) => {
-        rows[i].cells.wenku8 = { ...v, name: `第${'一二三四五六七八九十'[i] || i + 1}卷`, chapterCount: v.chapterCount + 1, hasIllustrations: true,
+        rows[i].cells.wenku8 = { ...v, index: i, name: `第${'一二三四五六七八九十'[i] || i + 1}卷`, chapterCount: v.chapterCount + 1, hasIllustrations: true,
           downloaded: { original: false, tw: false }, updated: false, quality: null };
       });
-      rows.push({ key: 'n99', cells: { wenku8: { name: '短篇集', chapterCount: 6, hasIllustrations: false, downloaded: { original: false, tw: false }, updated: false, quality: null } } });
+      rows.push({ key: 'n99', cells: { wenku8: { index: bili.length, name: '短篇集', chapterCount: 6, hasIllustrations: false, downloaded: { original: false, tw: false }, updated: false, quality: null } } });
     }
     for (const r of rows) {
       const w = r.cells.wenku8;
@@ -81,6 +81,7 @@
     { id: 13, source: 'bilinovel', bookId: books[0].id, bookTitle: books[0].title, volumes: ['第1卷'], variant: 'tw', merged: false, size: 5200000, createdAt: iso(t0 - 86400e3), url: '/files/13', quality: { editions: ['tw'], sources: ['輕之國度'], images: 14, missingImages: 0 } },
   ];
   let nextFile = 20;
+  const probeStart = {};
 
   const queueOrder = (a, b) => (a.queuePos ?? a.id) - (b.queuePos ?? b.id) || a.id - b.id;
   const nextPos = () => Math.max(0, ...jobs.map((j) => j.queuePos ?? j.id)) + 1;
@@ -144,6 +145,32 @@
       return json({ ...b, source: m[1], id: Number(m[2]), rawTitle: b.title, publisher: 'Mock 文庫', badges: b.id === books[0].id ? ['已動畫化'] : [],
         sources: srcs, rows: rowsOf(b), preference: settings.sourcePreference, follow: f ? { autoDownload: f.autoDownload, traditional: f.traditional } : null });
     }
+    if ((m = p.match(/^\/api\/books\/([a-z0-9]+)\/(\d+)\/probe$/))) {
+      // Volumes finish one every 1.5 s after the first request.
+      const id = m[1] === 'wenku8' ? Number(m[2]) - 5 : Number(m[2]);
+      const b = books.find((x) => x.id === id);
+      if (!b) return err('找不到這本書', 404);
+      probeStart[b.id] ??= now();
+      const rows = rowsOf(b);
+      const all = rows.flatMap((r) => Object.entries(r.cells).map(([src, c]) => [r, src, c]));
+      const done = Math.min(all.length, Math.floor((now() - probeStart[b.id]) / 1500));
+      const cells = {};
+      all.forEach(([, src, c], i) => {
+        const fin = i < done;
+        const ed = src === 'wenku8' ? (i % 3 === 1 ? 'fan' : 'tw') : 'tw';
+        (cells[src] ??= {})[c.name] = {
+          editions: fin || i % 4 !== 0 ? [ed] : [], groups: fin ? ['輕之國度'] : [], illustrations: fin && c.hasIllustrations !== false ? 8 + i : null,
+          illustrationsPartial: src === 'bilinovel', imagesDead: fin && i === 3 ? 1 : 0, blocked: false, inferred: !fin, fromDownload: false,
+          short: false, error: null, pending: !fin,
+        };
+      });
+      const recommended = {};
+      for (const r of rows) {
+        const src = r.cells.wenku8 && r.cells.bilinovel ? 'wenku8' : Object.keys(r.cells)[0];
+        recommended[r.key] = { source: src, reason: src === 'wenku8' ? '台版、插圖 14 張；嗶哩只數到第一頁' : '只有嗶哩有這卷' };
+      }
+      return json({ running: done < all.length, done, total: all.length, etaSeconds: Math.round((all.length - done) * 1.5), cells, recommended });
+    }
     if (p === '/api/jobs' && method === 'POST') {
       const b = books.find((x) => x.id === Number(body.bookId) || x.id + 5 === Number(body.bookId));
       const job = { id: nextJob++, source: body.source, sourceLabel: LABELS[body.source], bookId: body.bookId, bookTitle: b?.title || '未知', volumes: body.volumes, merge: body.merge, traditional: body.traditional, origin: 'manual', status: 'queued', progressDone: 0, progressTotal: 12 * body.volumes.length, currentLabel: '', message: '', createdAt: iso(now()), queuePos: nextPos() };
@@ -197,10 +224,18 @@
       const by = new Map();
       for (const f of files) {
         const b = books.find((x) => x.id === f.bookId || x.id + 5 === f.bookId);
-        if (!by.has(f.bookTitle)) by.set(f.bookTitle, { key: f.bookTitle, source: 'bilinovel', bookId: b?.id, bookTitle: f.bookTitle, author: b?.author ?? null, cover: b?.cover, files: [] });
-        by.get(f.bookTitle).files.push({ id: f.id, source: f.source, sourceLabel: LABELS[f.source], volumes: f.volumes, variant: f.variant, merged: f.merged, size: f.size, createdAt: f.createdAt, url: f.url, quality: f.quality ?? null });
+        const key = `${f.variant}/${f.bookTitle}`;
+        if (!by.has(key)) by.set(key, { key, script: f.variant, refs: [], source: 'bilinovel', bookId: b?.id, bookTitle: f.bookTitle, author: b?.author ?? null, cover: b?.cover, files: [] });
+        const ref = `${f.source}:${f.bookId}`;
+        if (!by.get(key).refs.includes(ref)) by.get(key).refs.push(ref);
+        by.get(key).files.push({ id: f.id, source: f.source, sourceLabel: LABELS[f.source], volumes: f.volumes, variant: f.variant, merged: f.merged, size: f.size, createdAt: f.createdAt, url: f.url, quality: f.quality ?? null });
       }
       return json({ books: [...by.values()] });
+    }
+    if (p === '/api/library/convert' && method === 'POST') {
+      const picked = files.filter((x) => body.ids.includes(x.id) && x.variant !== body.variant);
+      for (const x of picked) files.push({ ...x, id: nextFile++, variant: body.variant, createdAt: iso(now()) });
+      return json({ created: picked.length });
     }
     if (p === '/api/library/delete' && method === 'POST') {
       const before = files.length;

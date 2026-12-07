@@ -4,6 +4,7 @@
   --ok: #1a7f4b; --ok-soft: #e2f4ea; --warn: #a15c00; --warn-soft: #fdf0d9;
   --danger: #c0352b; --danger-soft: #fbe6e4; --skel: #ececea;
   --radius: 10px; --top-h: 100px; --panel-w: 440px;
+  --src-bilinovel: #2f6fed; --src-wenku8: #0f9488;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -11,6 +12,7 @@
     --accent: #6c9cff; --accent-text: #0b1220; --accent-soft: #1f2a42;
     --ok: #5fd397; --ok-soft: #14301f; --warn: #f0b45a; --warn-soft: #3a2b10;
     --danger: #ff7b70; --danger-soft: #3a1a17; --skel: #2a2a2e;
+    --src-bilinovel: #6c9cff; --src-wenku8: #3ccfbd;
   }
 }
 * { box-sizing: border-box; }
@@ -299,3 +301,41 @@ details.lib.tile[open] .tile-cover { width: 60px; flex: none; }
 }
 .link-form input { flex: 1; }
 .field { display: grid; gap: 6px; margin-top: 12px; font-size: 14px; }
+
+/* Each source keeps one colour wherever it is named. */
+[data-src="bilinovel"] { --src: var(--src-bilinovel); }
+[data-src="wenku8"] { --src: var(--src-wenku8); }
+.chip.src[data-src]::before, .src-item[data-src]::before, .src-name[data-src]::before, .seg button[data-src]::before {
+  content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--src); margin-right: 4px; vertical-align: 1px;
+}
+.src-name { font-size: 12px; font-weight: 600; color: var(--src, var(--muted)); }
+.lang-btn { font-size: 15px; font-weight: 600; }
+.search-src { margin: 0 0 10px; }
+
+/* Book page: one row per aligned volume, one cell per source. */
+.probe-prog { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); margin: 0 0 8px; }
+.probe-prog:empty { display: none; }
+.probe-prog .prog-bar { flex: 1; height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.probe-prog .prog-bar i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+.cmp-table { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.cmp-head, .cmp-cells { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 6px; }
+.cmp-head { padding: 6px 12px; background: var(--bg); }
+.cmp-row { padding: 8px 12px; border-top: 1px solid var(--line); }
+.cmp-label { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; cursor: pointer; }
+.cmp-label .name { flex: 1; min-width: 0; }
+.cmp-cells .cell {
+  display: flex; flex-wrap: wrap; gap: 4px; align-items: center; text-align: left; font: inherit; font-size: 13px; color: var(--text);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; cursor: pointer; min-width: 0;
+}
+.cmp-cells .cell:hover { border-color: var(--accent); }
+.cmp-cells .cell.pick { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-soft); }
+.cmp-cells .cell.none { border-style: dashed; color: var(--muted); justify-content: center; cursor: default; background: transparent; }
+.cmp-cells .cell .muted { flex-basis: 100%; }
+.cell .cc { font-size: 12px; color: var(--muted); }
+.chip.star { background: var(--accent); color: var(--accent-text); border-color: transparent; cursor: help; }
+.chip.wait { color: var(--muted); border-style: dashed; }
+.chip.inferred { border: 1px dashed currentColor; background: transparent; }
+.lib-others { margin-top: 18px; }
+.lib-others h3 { font-size: 14px; color: var(--muted); margin-bottom: 6px; }
+.lib-other { display: flex; align-items: center; gap: 10px; }
+.lib-other .t { flex: 1; min-width: 0; }

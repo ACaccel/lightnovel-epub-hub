@@ -110,13 +110,16 @@ const state = {
   library: null,
   follows: null,
   libFilter: '',
-  libVariant: 'all',
+  libScript: lsGet('lang') === 'cn' ? 'original' : 'tw',
   libSource: 'all',
   libEdition: 'all',
   libSel: new Set(),
   libOpen: new Set(),
   libSort: lsGet('libSort') || 'recent',
   libView: lsGet('libView') === 'grid' ? 'grid' : 'list',
+  // Script of this browser: 'tw' (default) or 'cn'.
+  lang: lsGet('lang') === 'cn' ? 'cn' : 'tw',
+  searchSource: 'all',
 };
 
 const settings = () => state.status?.settings || { defaultMerge: false, sourcePreference: 'wenku8-when-illustrated' };
@@ -125,7 +128,7 @@ const settings = () => state.status?.settings || { defaultMerge: false, sourcePr
 const SOURCE_SHORT = { bilinovel: '嗶哩', wenku8: '輕庫' };
 const sourceShort = (s) => SOURCE_SHORT[s] || s;
 const bookHref = (source, id) => `#/book/${encodeURIComponent(source)}/${encodeURIComponent(id)}`;
-const sourceChip = (s, label) => h('span', { class: 'chip src', title: label || '' }, sourceShort(s));
+const sourceChip = (s, label) => h('span', { class: 'chip src', 'data-src': s, title: label || '' }, sourceShort(s));
 
 // ---------- routing ----------
 
@@ -272,11 +275,15 @@ function coverImg(book, cls = 'cover') {
   return img;
 }
 
-// A result opens in bilinovel when it has the work (richer metadata).
+// A result opens in the filtered source, else bilinovel when it has the
+// work (richer metadata); the book page shows every source either way.
 function resultHref(b) {
-  const src = b.sources?.find((x) => x.source === 'bilinovel') || b.sources?.[0] || b;
+  const pick = state.searchSource !== 'all' && b.sources?.find((x) => x.source === state.searchSource);
+  const src = pick || b.sources?.find((x) => x.source === 'bilinovel') || b.sources?.[0] || b;
   return bookHref(src.source, src.id);
 }
+
+const searchSources = () => Object.keys(state.status?.sources || SOURCE_SHORT);
 
 const resultKey = (b) => resultHref(b).replace('#/book/', '');
 
@@ -289,8 +296,15 @@ function renderSearch(error) {
       h('p', {}, '輸入書名或作者即可搜尋。'),
       h('p', { class: 'small' }, '也可以直接貼上書籍網址。')));
   }
-  if (!state.results.length) return clear(view, h('div', { class: 'empty' }, '找不到符合的書'));
-  clear(view, h('ul', { class: 'results' }, state.results.map((b) => h('li', {},
+  const only = state.searchSource;
+  const shown = only === 'all' ? state.results : state.results.filter((b) => b.sources?.some((x) => x.source === only));
+  const filter = h('div', { class: 'seg search-src', role: 'group', 'aria-label': '搜尋來源' },
+    [['all', '全部'], ...searchSources().map((x) => [x, sourceShort(x)])].map(([key, label]) => h('button', {
+      type: 'button', class: only === key ? 'on' : '', 'aria-pressed': String(only === key), 'data-src': key === 'all' ? null : key,
+      onclick: () => { state.searchSource = key; renderSearch(); },
+    }, label)));
+  if (!shown.length) return clear(view, state.results.length ? filter : null, h('div', { class: 'empty' }, '找不到符合的書'));
+  clear(view, filter, h('ul', { class: 'results' }, shown.map((b) => h('li', {},
     h('a', { class: 'card book-card' + (decodeURIComponent(resultKey(b)) === state.bookId ? ' active' : ''), href: resultHref(b) },
       coverImg(b),
       h('div', { class: 'info' },
@@ -298,7 +312,7 @@ function renderSearch(error) {
         h('div', { class: 'meta' }, [b.author, fmtWords(b.words)].filter(Boolean).join(' · ')),
         h('div', { class: 'chips' },
           statusBadges(b.status),
-          (b.sources || []).map((x) => h('span', { class: 'chip src' + (x.blocked ? ' blocked' : ''), title: x.blocked ? `${x.label}（已因版權下架）` : x.label }, sourceShort(x.source))),
+          (b.sources || []).map((x) => h('span', { class: 'chip src' + (x.blocked ? ' blocked' : ''), 'data-src': x.source, title: x.blocked ? `${x.label}（已因版權下架）` : x.label }, sourceShort(x.source))),
           (b.tags || []).slice(0, 3).map((t) => h('span', { class: 'chip' }, t)))))))));
 }
 
@@ -326,6 +340,7 @@ function syncPanel() {
       panel.hidden = true;
       document.body.classList.remove('has-panel');
       document.body.style.overflow = '';
+      if (bk) clearTimeout(bk.probeTimer);
       bk = null;
       if (lastFocus && document.contains(lastFocus)) lastFocus.focus();
       lastFocus = null;
@@ -335,7 +350,9 @@ function syncPanel() {
   }
   if (bk && bk.id === id) return;
   if (panel.hidden) lastFocus = document.activeElement;
-  bk = { id, data: null, selected: new Set(), choice: new Map(), touched: false, opts: null, error: null, introOpen: false, linkOpen: false };
+  if (bk) clearTimeout(bk.probeTimer);
+  bk = { id, data: null, selected: new Set(), choice: new Map(), userPicked: new Set(), touched: false, opts: null, error: null,
+    introOpen: false, linkOpen: false, view: 'all', probe: null, probeTimer: null, redraw: null };
   panel.hidden = false;
   document.body.classList.add('has-panel');
   document.body.style.overflow = window.matchMedia('(min-width: 900px)').matches ? '' : 'hidden';
@@ -358,9 +375,10 @@ async function loadBook() {
     if (bk !== session) return;
     session.data = data;
     const s = settings();
-    session.opts = { merge: s.defaultMerge, traditional: true };
-    session.choice = new Map(data.rows.map((r) => [r.key, r.preferred]));
+    session.opts = { merge: s.defaultMerge, traditional: state.lang !== 'cn' };
+    session.choice = new Map(data.rows.map((r) => [r.key, r.recommended?.source || r.preferred]));
     applyDefaultSelection();
+    pollProbe(session, true);
   } catch (e) {
     if (bk !== session) return;
     session.error = e.message;
@@ -410,70 +428,110 @@ function renderPanel() {
   }
 
   const d = bk.data;
-  const checks = new Map();
+  const srcs = d.sources.map((x) => x.source);
+  const sourceInfo = Object.fromEntries(d.sources.map((x) => [x.source, x]));
   const countEl = h('span', { class: 'muted small' });
   const dlBtn = h('button', { type: 'button', class: 'btn primary' });
   const mergeInput = h('input', { type: 'checkbox' });
   const mergeLabel = h('label', { class: 'switch' }, mergeInput, h('span', {}, '合併成單一檔案'));
-  const sourceInfo = Object.fromEntries(d.sources.map((x) => [x.source, x]));
+  const volsBox = h('div', { class: 'vols-box' });
+  const progEl = h('div', { class: 'probe-prog' });
 
   const refresh = () => {
     const n = bk.selected.size;
-    for (const [key, cb] of checks) cb.checked = bk.selected.has(key);
     countEl.textContent = `已選 ${n} / ${d.rows.length} 卷`;
     dlBtn.textContent = `下載 ${n} 卷`;
     dlBtn.disabled = n === 0;
     mergeInput.disabled = n < 2;
     mergeInput.checked = n >= 2 && bk.opts.merge;
   };
-  const select = (pred) => { bk.touched = true; bk.selected = new Set(d.rows.filter(pred).map((r) => r.key)); refresh(); };
-
-  const volRow = (row) => {
-    const cb = h('input', { type: 'checkbox', onchange: () => {
-      bk.touched = true;
-      if (cb.checked) bk.selected.add(row.key); else bk.selected.delete(row.key);
-      refresh();
-    } });
-    checks.set(row.key, cb);
-    const li = h('li', {});
-    const draw = () => {
-      const [src, v] = chosenCell(row);
-      const dl = v.downloaded || {};
-      const got = dl.tw ? '已下載' : dl.original ? '已下載簡體' : '';
-      const elsewhere = !got && rowDownloaded(row, targetVariant()) ? '已從其他來源下載' : '';
-      const srcs = Object.keys(row.cells);
-      // One button per source when several have this volume.
-      const picker = srcs.length > 1
-        ? h('span', { class: 'seg src-pick', role: 'group', 'aria-label': '下載來源' }, srcs.map((x) => h('button', {
-            type: 'button', class: x === src ? 'on' : '', 'aria-pressed': String(x === src),
-            title: `${sourceInfo[x]?.label || x}：${row.cells[x].chapterCount} 章${row.cells[x].hasIllustrations ? '' : '，無插圖章節'}${sourceInfo[x]?.blocked ? '，已因版權下架' : ''}`,
-            onclick: (e) => { e.preventDefault(); bk.choice.set(row.key, x); draw(); },
-          }, sourceShort(x))))
-        : sourceChip(src, sourceInfo[src]?.label);
-      clear(li, h('label', {}, cb,
-        h('span', { class: 'name' }, v.label || v.name, h('span', { class: 'count' }, `  ${v.chapterCount} 章`)),
-        picker,
-        got ? h('span', { class: 'chip ok' }, got) : elsewhere ? h('span', { class: 'chip ok' }, elsewhere) : null,
-        v.updated ? h('span', { class: 'chip warn' }, '有更新') : null,
-        qualityChips(v.quality),
-        sourceInfo[src]?.blocked ? h('span', { class: 'chip danger', title: '這個來源已因版權問題下架正文' }, '已下架') : null,
-        v.hasIllustrations === false
-          ? h('span', { class: 'chip', title: '目錄裡沒有插圖章節，這卷多半沒有插圖（常見於網譯 web 版）' }, '無插圖章節')
-          : null));
-      cb.checked = bk.selected.has(row.key);
-    };
-    draw();
-    return li;
+  const select = (pred) => { bk.touched = true; bk.selected = new Set(d.rows.filter(pred).map((r) => r.key)); drawVols(); refresh(); };
+  const toggleRow = (row, on) => {
+    bk.touched = true;
+    if (on) bk.selected.add(row.key); else bk.selected.delete(row.key);
+    refresh();
+  };
+  const pick = (row, src) => {
+    bk.choice.set(row.key, src);
+    bk.userPicked.add(row.key);
+    bk.selected.add(row.key);
+    drawVols();
+    refresh();
   };
 
-  const opt = (key, label) => {
-    const cb = h('input', { type: 'checkbox', checked: bk.opts[key], onchange: () => {
-      bk.opts[key] = cb.checked;
-      if (key === 'traditional' && !bk.touched) applyDefaultSelection();
-      refresh();
-    } });
-    return h('label', { class: 'switch' }, cb, h('span', {}, label));
+  // One source's copy of a volume: chapters, probe findings and state.
+  const cellChips = (src, c, row) => {
+    const p = c.probe;
+    const v = targetVariant();
+    // A recommendation only means something when there is a choice.
+    const rec = row.recommended?.source === src && Object.keys(row.cells).length > 1;
+    const dl = c.downloaded || {};
+    return [
+      rec ? h('span', { class: 'chip star', title: row.recommended.reason || '', onclick: (e) => {
+        if (row.recommended.reason) { e.stopPropagation(); toast(row.recommended.reason); }
+      } }, '建議') : null,
+      h('span', { class: 'cc' }, `${c.chapterCount} 章`),
+      probeChips(p, c),
+      dl[v] ? h('span', { class: 'chip ok' }, '已下載') : (dl.tw || dl.original) ? h('span', { class: 'chip ok' }, dl.tw ? '已下載繁體' : '已下載簡體') : null,
+      c.updated ? h('span', { class: 'chip warn' }, '有更新') : null,
+      sourceInfo[src]?.blocked ? h('span', { class: 'chip danger' }, '已下架') : null,
+    ];
   };
+
+  const allView = () => h('div', { class: 'cmp-table', style: `--cols:${srcs.length}` },
+    h('div', { class: 'cmp-head' }, srcs.map((x) => h('span', { class: 'src-name', 'data-src': x }, sourceShort(x)))),
+    d.rows.map((row) => {
+      const cb = h('input', { type: 'checkbox', checked: bk.selected.has(row.key), onchange: () => toggleRow(row, cb.checked) });
+      const chosen = bk.choice.get(row.key);
+      const first = row.cells[chosen] || Object.values(row.cells)[0];
+      return h('div', { class: 'cmp-row' },
+        h('label', { class: 'cmp-label' }, cb, h('span', { class: 'name' }, first.label || first.name),
+          row.byPosition ? h('span', { class: 'chip', title: '兩個來源的卷名對不上，依順序配對' }, '依順序對齊') : null),
+        h('div', { class: 'cmp-cells' }, srcs.map((x) => {
+          const c = row.cells[x];
+          if (!c) return h('div', { class: 'cell none' }, '沒有這卷');
+          return h('button', {
+            type: 'button', class: 'cell' + (x === chosen ? ' pick' : ''), 'aria-pressed': String(x === chosen),
+            'aria-label': `從${sourceShort(x)}下載「${c.label || c.name}」`, onclick: () => pick(row, x),
+          }, cellChips(x, c, row), c.label && c.label !== first.label ? h('div', { class: 'muted small' }, c.label) : null);
+        })));
+    }));
+
+  // A single source's own volume list, in the site's order.
+  const sourceView = (src) => {
+    const rows = d.rows.filter((r) => r.cells[src]).sort((a, b) => a.cells[src].index - b.cells[src].index);
+    return h('ul', { class: 'vols' }, rows.map((row) => {
+      const c = row.cells[src];
+      const on = bk.selected.has(row.key) && bk.choice.get(row.key) === src;
+      const cb = h('input', { type: 'checkbox', checked: on, onchange: () => {
+        if (cb.checked) { bk.choice.set(row.key, src); bk.userPicked.add(row.key); }
+        toggleRow(row, cb.checked);
+      } });
+      return h('li', {}, h('label', {}, cb, h('span', { class: 'name' }, c.label || c.name), cellChips(src, c, row)));
+    }));
+  };
+
+  const drawVols = () => clear(volsBox, bk.view === 'all' || !srcs.includes(bk.view) ? allView() : sourceView(bk.view));
+  const drawProgress = () => {
+    const p = bk.probe;
+    if (!p || !p.total) return clear(progEl);
+    const pct = Math.round((p.done / p.total) * 100);
+    clear(progEl, p.running
+      ? [h('span', {}, `品質探查 ${p.done} / ${p.total} 卷`), h('span', { class: 'prog-bar' }, h('i', { style: `width:${pct}%` })), h('span', {}, p.etaSeconds ? `約 ${fmtEta(p.etaSeconds)}` : '')]
+      : h('span', {}, `已探查 ${p.done} / ${p.total} 卷`));
+  };
+  bk.redraw = () => { drawVols(); drawProgress(); refresh(); };
+
+  const viewSeg = h('div', { class: 'seg', role: 'group', 'aria-label': '顯示來源' },
+    [['all', '全部'], ...srcs.map((x) => [x, `${sourceShort(x)} ${d.rows.filter((r) => r.cells[x]).length}`])].map(([key, label]) =>
+      h('button', { type: 'button', class: bk.view === key ? 'on' : '', 'aria-pressed': String(bk.view === key), 'data-src': key === 'all' ? null : key,
+        onclick: () => { bk.view = key; renderPanel(); } }, label)));
+
+  const scriptSeg = h('div', { class: 'seg', role: 'group', 'aria-label': '下載的字體' },
+    [[true, '繁體'], [false, '简体']].map(([tw, label]) => h('button', {
+      type: 'button', class: bk.opts.traditional === tw ? 'on' : '', 'aria-pressed': String(bk.opts.traditional === tw),
+      onclick: () => { bk.opts.traditional = tw; if (!bk.touched) applyDefaultSelection(); renderPanel(); },
+    }, label)));
   mergeInput.addEventListener('change', () => { bk.opts.merge = mergeInput.checked; });
 
   // One job per source: an engine downloads from one site only.
@@ -500,8 +558,7 @@ function renderPanel() {
     refresh();
   });
 
-  // Other sources of this work, with manual corrections of the match.
-  const otherSources = d.sources.slice(1);
+  // Every source of the work, with manual corrections of the match.
   const linkInput = h('input', { type: 'url', placeholder: '貼上另一個來源的書籍網址', 'aria-label': '另一個來源的書籍網址' });
   const linkBook = async (body) => {
     try {
@@ -510,45 +567,45 @@ function renderPanel() {
     } catch { /* toasted */ }
   };
   const sourcesBox = h('div', { class: 'sources-box' },
-    h('span', { class: 'muted small' }, '來源：'),
-    d.sources.map((x, i) => h('span', { class: 'src-item' },
+    d.sources.map((x, i) => h('span', { class: 'src-item', 'data-src': x.source },
       x.url ? h('a', { class: 'ext', href: x.url, target: '_blank', rel: 'noopener', title: x.title || '' }, x.label, ' ↗') : x.label,
       x.blocked ? h('span', { class: 'chip danger' }, '已下架') : null,
       x.error ? h('span', { class: 'chip warn', title: x.error }, '讀取失敗') : null,
       i > 0 ? h('button', { type: 'button', class: 'btn link small', title: '自動比對錯了：這不是同一本書',
         onclick: () => { if (confirm(`「${x.label}」的這本書不是同一本？`)) linkBook({ otherSource: x.source, otherId: x.id, linked: false }); } }, '不是這本') : null)),
     h('button', { type: 'button', class: 'btn link small', onclick: () => { bk.linkOpen = !bk.linkOpen; renderPanel(); } },
-      otherSources.length ? '改連結' : '手動連結其他來源'),
+      d.sources.length > 1 ? '改連結' : '手動連結其他來源'),
     bk.linkOpen ? h('form', { class: 'link-form', onsubmit: (e) => { e.preventDefault(); if (linkInput.value.trim()) linkBook({ url: linkInput.value.trim(), linked: true }); } },
       linkInput, h('button', { type: 'submit', class: 'btn small' }, '連結')) : null);
 
-  // Follow controls
-  const followCb = h('input', { type: 'checkbox', checked: !!d.follow });
-  const autoCb = h('input', { type: 'checkbox', checked: !!d.follow?.autoDownload });
+  // Following is per work: every source of it is followed together.
+  const follows = d.follows || {};
+  const followed = Object.keys(follows).length > 0;
+  const followCb = h('input', { type: 'checkbox', checked: followed });
+  const autoCb = h('input', { type: 'checkbox', checked: Object.values(follows).some((f) => f.autoDownload) });
   const saveFollow = async () => {
     try {
-      if (followCb.checked) {
-        d.follow = await api(`/api/follows/${encodeURIComponent(d.source)}/${encodeURIComponent(d.id)}`, { method: 'PUT',
-          body: { autoDownload: autoCb.checked, traditional: bk.opts.traditional, bookTitle: d.rawTitle } });
-      } else {
-        await api(`/api/follows/${encodeURIComponent(d.source)}/${encodeURIComponent(d.id)}`, { method: 'DELETE' });
-        d.follow = null;
+      const next = {};
+      for (const x of d.sources) {
+        if (!x.id) continue;
+        const url = `/api/follows/${encodeURIComponent(x.source)}/${encodeURIComponent(x.id)}`;
+        if (followCb.checked) {
+          next[x.source] = await api(url, { method: 'PUT',
+            body: { autoDownload: autoCb.checked, traditional: bk.opts.traditional, bookTitle: d.rawTitle } });
+        } else if (follows[x.source]) {
+          await api(url, { method: 'DELETE' });
+        }
       }
+      d.follows = next;
     } catch {
-      followCb.checked = !!d.follow;
-      autoCb.checked = !!d.follow?.autoDownload;
+      followCb.checked = followed;
+      autoCb.checked = Object.values(follows).some((f) => f.autoDownload);
     }
     loadStatus();
   };
   // Auto-download implies following; unfollowing also stops auto-download.
-  followCb.addEventListener('change', () => {
-    if (!followCb.checked) autoCb.checked = false;
-    saveFollow();
-  });
-  autoCb.addEventListener('change', () => {
-    if (autoCb.checked) followCb.checked = true;
-    saveFollow();
-  });
+  followCb.addEventListener('change', () => { if (!followCb.checked) autoCb.checked = false; saveFollow(); });
+  autoCb.addEventListener('change', () => { if (autoCb.checked) followCb.checked = true; saveFollow(); });
 
   const intro = h('p', { class: 'intro' + (bk.introOpen ? '' : ' clamp') }, d.intro || '');
   const introBtn = h('button', { type: 'button', class: 'btn link small', onclick: () => {
@@ -569,23 +626,84 @@ function renderPanel() {
     d.intro ? [intro, introBtn] : null,
     sourcesBox,
     h('div', { class: 'follow-box' },
-      h('label', { class: 'switch' }, followCb, h('span', {}, `追蹤更新（${sourceShort(d.source)}）`)),
+      h('label', { class: 'switch' }, followCb, h('span', {}, '追蹤作品')),
       h('label', { class: 'switch sub' }, autoCb, h('span', {}, '自動下載新卷'))),
     h('div', { class: 'sec-head' },
-      h('h3', {}, '分卷'), countEl,
+      srcs.length > 1 ? viewSeg : h('h3', {}, '分卷'), countEl,
       h('button', { type: 'button', class: 'btn link small', onclick: () => select(() => true) }, '全選'),
       h('button', { type: 'button', class: 'btn link small', onclick: () => {
         const v = targetVariant();
         select((r) => !rowDownloaded(r, v));
       } }, '只選未下載'),
       h('button', { type: 'button', class: 'btn link small', onclick: () => select(() => false) }, '清除')),
-    h('ul', { class: 'vols' }, d.rows.map(volRow)),
+    progEl,
+    volsBox,
     // Options live in the sticky bar so they stay visible next to the button
     // even when the volume list is long.
     h('div', { class: 'dl-bar' },
-      h('div', { class: 'options' }, opt('traditional', '轉成繁體'), mergeLabel),
+      h('div', { class: 'options' }, scriptSeg, mergeLabel),
       dlBtn)));
-  refresh();
+  bk.redraw();
+}
+
+const fmtEta = (sec) => sec >= 90 ? `${Math.round(sec / 60)} 分鐘` : `${Math.max(5, Math.round(sec / 5) * 5)} 秒`;
+
+// Probe findings for one source's copy of a volume (lib/probe).
+function probeChips(p, c) {
+  if (!p) {
+    return [
+      qualityChips(c.quality),
+      c.hasIllustrations === false ? h('span', { class: 'chip', title: '目錄裡沒有插圖章節，這卷多半沒有插圖（常見於網譯 web 版）' }, '無插圖') : null,
+    ];
+  }
+  if (p.pending && !p.editions?.length && p.illustrations == null) return h('span', { class: 'chip wait' }, '探查中…');
+  const editions = (p.editions || []).filter((e) => EDITIONS[e]);
+  const groups = p.groups?.length ? `轉自 ${p.groups.join('、')}` : '';
+  return [
+    editions.length
+      ? editions.map((e) => h('span', { class: `chip ${EDITIONS[e].cls}${p.inferred ? ' inferred' : ''}`,
+          title: [p.inferred ? '依同書其他卷推測' : '', EDITIONS[e].tip, groups].filter(Boolean).join('；') },
+          (p.inferred ? '推測' : '') + EDITIONS[e].label))
+      : p.error ? null : h('span', { class: 'chip', title: '沒有找到轉載署名' }, '版本不明'),
+    p.illustrations != null
+      ? h('span', { class: 'chip', title: p.illustrationsPartial ? '只數了插圖章節的第一頁' : '' }, `插圖 ${p.illustrations}${p.illustrationsPartial ? '+' : ''}`)
+      : c.hasIllustrations === false ? h('span', { class: 'chip' }, '無插圖') : null,
+    p.imagesDead > 0 ? h('span', { class: 'chip danger', title: '抽查的插圖連結已失效' }, `壞圖 ${p.imagesDead}`) : null,
+    p.short ? h('span', { class: 'chip', title: '抽查的第一個正文頁字數很少；可能只是短序章，也可能是缺章或佔位頁' }, '首章很短') : null,
+    p.blocked ? h('span', { class: 'chip danger' }, '已下架') : null,
+    p.error ? h('span', { class: 'chip warn', title: p.error }, '探查失敗') : null,
+    p.pending ? h('span', { class: 'chip wait' }, '確認中…') : null,
+  ];
+}
+
+// Starts probing the open book and polls until it settles; the server pauses
+// a book's probing when its page stops polling.
+async function pollProbe(session, start) {
+  if (bk !== session || !session.data) return;
+  const [source, id] = session.id.split('/');
+  const url = `/api/books/${encodeURIComponent(source)}/${encodeURIComponent(id)}/probe`;
+  let res;
+  try {
+    res = await api(url, { method: start ? 'POST' : 'GET', quiet: true });
+  } catch {
+    session.probeTimer = setTimeout(() => pollProbe(session, false), 10000);
+    return;
+  }
+  if (bk !== session) return;
+  session.probe = res;
+  for (const row of session.data.rows) {
+    for (const [src, cell] of Object.entries(row.cells)) {
+      const p = res.cells?.[src]?.[cell.name];
+      if (p) cell.probe = p;
+    }
+    const rec = res.recommended?.[row.key];
+    if (rec) {
+      row.recommended = rec;
+      if (!session.userPicked.has(row.key) && row.cells[rec.source]) session.choice.set(row.key, rec.source);
+    }
+  }
+  session.redraw?.();
+  if (res.running) session.probeTimer = setTimeout(() => pollProbe(session, false), 2500);
 }
 
 // ---------- jobs ----------
@@ -903,12 +1021,33 @@ function sortBooks(books, key) {
 function renderLibrary() {
   if (state.tab !== 'library') return;
   const view = $('#view-library');
-  const books = sortBooks((state.library || [])
+  const script = state.libScript;
+  const all = (state.library || [])
     .map((b) => ({ ...b, files: [...b.files].sort((a, c) => c.createdAt.localeCompare(a.createdAt)) }))
-    .filter((b) => b.files.length), state.libSort);
+    .filter((b) => b.files.length);
+  const books = sortBooks(all.filter((b) => b.script === script), state.libSort);
+  // Books that exist only in the other script can be converted on request.
+  const covered = new Set(books.flatMap((b) => b.refs || []));
+  const others = all.filter((b) => b.script !== script && !(b.refs || []).some((r) => covered.has(r)));
   const allIds = new Set(books.flatMap((b) => b.files.map((f) => f.id)));
   for (const id of state.libSel) if (!allIds.has(id)) state.libSel.delete(id);
-  if (!books.length) return clear(view, h('div', { class: 'empty' }, '書庫是空的。下載完成的檔案會出現在這裡。'));
+  const scriptSeg = h('div', { class: 'seg', role: 'group', 'aria-label': '書庫字體' },
+    LIB_SCRIPTS.map(([key, label]) => h('button', {
+      type: 'button', class: script === key ? 'on' : '', 'aria-pressed': String(script === key),
+      onclick: () => { state.libScript = key; renderLibrary(); },
+    }, label)));
+  const othersBox = others.length ? h('section', { class: 'lib-others' },
+    h('h3', {}, `只有${scriptName(otherScript(script))}版的書`),
+    h('ul', { class: 'list' }, others.map((b) => h('li', { class: 'card row lib-other' },
+      h('span', { class: 't' }, b.bookTitle),
+      h('span', { class: 'muted small' }, `${b.files.length} 個檔案`),
+      h('button', { type: 'button', class: 'btn small', onclick: (e) => convertBook(b, script, e.currentTarget) },
+        `產生${scriptName(script)}版`))))) : null;
+  if (!books.length) {
+    return clear(view, h('div', { class: 'toolbar wrap' }, scriptSeg),
+      h('div', { class: 'empty' }, all.length ? `${scriptName(script)}書庫是空的。` : '書庫是空的。下載完成的檔案會出現在這裡。'),
+      othersBox);
+  }
 
   const grid = state.libView === 'grid';
   const list = h('div', { class: grid ? 'lib-grid' : 'list' });
@@ -936,9 +1075,8 @@ function renderLibrary() {
 
   const renderList = () => {
     const q = state.libFilter.trim().toLowerCase();
-    const { libVariant: v, libSource: src, libEdition: ed } = state;
-    const keep = (f) => (v === 'all' || f.variant === v)
-      && (src === 'all' || f.source === src)
+    const { libSource: src, libEdition: ed } = state;
+    const keep = (f) => (src === 'all' || f.source === src)
       && (ed === 'all' || fileEditions(f).includes(ed));
     visible = books
       .filter((b) => !q || b.bookTitle.toLowerCase().includes(q))
@@ -959,11 +1097,6 @@ function renderLibrary() {
 
   const filterInput = h('input', { type: 'search', placeholder: '篩選書名', 'aria-label': '篩選書名', value: state.libFilter });
   filterInput.addEventListener('input', () => { state.libFilter = filterInput.value; renderList(); });
-  const seg = h('div', { class: 'seg', role: 'group', 'aria-label': '版本' },
-    [['all', '全部'], ['tw', '繁'], ['original', '簡']].map(([key, label]) => h('button', {
-      type: 'button', class: state.libVariant === key ? 'on' : '', 'aria-pressed': String(state.libVariant === key),
-      onclick: () => { state.libVariant = key; renderLibrary(); },
-    }, label)));
   // Every source with an engine, plus any that only old files still name.
   const sourceLabels = new Map(Object.entries(state.status?.sources || {}));
   for (const f of books.flatMap((b) => b.files)) if (!sourceLabels.has(f.source)) sourceLabels.set(f.source, f.sourceLabel || f.source);
@@ -987,10 +1120,27 @@ function renderLibrary() {
   const totalSize = books.reduce((n, b) => n + b.files.reduce((m, f) => m + (f.size || 0), 0), 0);
 
   clear(view,
-    h('div', { class: 'toolbar wrap' }, filterInput, seg, sourceSel, editionSel, sortSel, viewSeg, selectAll),
+    h('div', { class: 'toolbar wrap' }, scriptSeg, filterInput, sourceSel, editionSel, sortSel, viewSeg, selectAll),
     h('p', { class: 'muted small lib-sum' }, `${books.length} 本書 · ${total} 個檔案 · ${fmtSize(totalSize)}`),
-    list, selBar);
+    list, othersBox, selBar);
   renderList();
+}
+
+const LIB_SCRIPTS = [['tw', '繁體書庫'], ['original', '简体书库']];
+const scriptName = (v) => (v === 'tw' ? '繁體' : '簡體');
+const otherScript = (v) => (v === 'tw' ? 'original' : 'tw');
+
+async function convertBook(b, script, btn) {
+  btn.disabled = true;
+  btn.textContent = '轉換中…';
+  try {
+    const res = await api('/api/library/convert', { method: 'POST', body: { ids: b.files.map((f) => f.id), variant: script } });
+    toast(`已產生 ${res.created} 個${scriptName(script)}檔案`, 'ok');
+    loadLibrary();
+  } catch {
+    btn.disabled = false;
+    btn.textContent = `產生${scriptName(script)}版`;
+  }
 }
 
 async function deleteFiles(ids, question) {
@@ -1039,7 +1189,6 @@ function libBook(b, autoOpen, rerender, tile = false) {
             h('div', { class: 'f-meta' }, [fmtSize(f.size), fmtDate(f.createdAt), f.quality ? `插圖 ${f.quality.images} 張` : ''].filter(Boolean).join(' · ')))),
         sourceChip(f.source, f.sourceLabel),
         qualityChips(f.quality),
-        f.variant === 'tw' ? null : h('span', { class: 'chip' }, '簡'),
         h('a', { class: 'btn small primary', href: f.url, download: '' }, '下載'),
         h('button', { type: 'button', class: 'btn small danger', onclick: () => deleteFiles([f.id], `刪除「${f.volumes.join('、')}」的${f.variant === 'tw' ? '' : '簡體'}檔案？`) }, '刪除'));
     }));
@@ -1153,10 +1302,68 @@ function initSettings() {
   }
 }
 
+// ---------- language ----------
+
+// The UI is written in Traditional Chinese. In Simplified mode every text the
+// page shows is converted in the browser (OpenCC twp -> cn, with mainland wording), including server
+// data, while values sent back to the API stay untouched.
+const LANG_ATTRS = ['title', 'placeholder', 'aria-label'];
+const SKIP_TEXT = new Set(['SCRIPT', 'STYLE', 'TEXTAREA']);
+
+async function applyLang() {
+  document.documentElement.lang = state.lang === 'cn' ? 'zh-Hans-CN' : 'zh-Hant-TW';
+  if (state.lang !== 'cn') return;
+  let convert;
+  try {
+    const { Converter } = await import('./vendor/opencc-t2cn.js');
+    convert = Converter({ from: 'twp', to: 'cn' });
+  } catch { return; }
+  const text = (node) => {
+    if (SKIP_TEXT.has(node.parentNode?.nodeName)) return;
+    const out = convert(node.nodeValue);
+    if (out !== node.nodeValue) node.nodeValue = out;
+  };
+  const attrs = (el) => {
+    for (const a of LANG_ATTRS) {
+      const v = el.getAttribute(a);
+      if (v) { const out = convert(v); if (out !== v) el.setAttribute(a, out); }
+    }
+  };
+  const tree = (root) => {
+    if (root.nodeType === Node.TEXT_NODE) return text(root);
+    if (root.nodeType !== Node.ELEMENT_NODE || SKIP_TEXT.has(root.nodeName)) return;
+    attrs(root);
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (n.nodeType === Node.TEXT_NODE) text(n); else attrs(n);
+    }
+  };
+  document.title = convert(document.title);
+  tree(document.body);
+  new MutationObserver((records) => {
+    for (const r of records) {
+      if (r.type === 'characterData') text(r.target);
+      else if (r.type === 'attributes') attrs(r.target);
+      else r.addedNodes.forEach(tree);
+    }
+  }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: LANG_ATTRS });
+}
+
+function setLang(lang) {
+  lsSet('lang', lang);
+  // Converted text cannot be turned back, so the page starts over.
+  location.reload();
+}
+
 // ---------- init ----------
 
 async function init() {
   if (new URLSearchParams(location.search).has('mock')) await import('./dev/mock.js');
+  await applyLang();
+  const langBtn = $('#btn-lang');
+  langBtn.textContent = state.lang === 'cn' ? '繁' : '簡';
+  langBtn.title = state.lang === 'cn' ? '切換成繁體中文' : '切換成簡體中文';
+  langBtn.addEventListener('click', () => setLang(state.lang === 'cn' ? 'tw' : 'cn'));
 
   const input = $('#q');
   const typed = debounce(() => {
