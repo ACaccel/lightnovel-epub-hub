@@ -20,7 +20,11 @@ String _xhtml(String title, String body) =>
 /// Mirrors upstream's output: a front-matter chapter with credits, intro
 /// and colour pages, then a story chapter. [colourPage] is the first colour
 /// page and [cover] the cover thumbnail.
-List<int> _upstreamEpub({List<int> colourPage = _jpg, List<int> cover = _jpg}) {
+List<int> _upstreamEpub({
+  List<int> colourPage = _jpg,
+  List<int> cover = _jpg,
+  bool coverPage = false,
+}) {
   final files = <String, List<int>>{
     'mimetype': utf8.encode('application/epub+zip'),
     'META-INF/container.xml': utf8.encode(
@@ -41,6 +45,7 @@ List<int> _upstreamEpub({List<int> colourPage = _jpg, List<int> cover = _jpg}) {
       '<item id="nav" href="toc.xhtml" media-type="application/xhtml+xml" '
       'properties="nav"/>'
       '<item id="style_css" href="styles/style.css" media-type="text/css"/>'
+      '${coverPage ? '<item id="c0" href="cover.xhtml" media-type="application/xhtml+xml"/>' : ''}'
       '<item id="c1" href="chapter000001.xhtml" '
       'media-type="application/xhtml+xml"/>'
       '<item id="c2" href="chapter000002.xhtml" '
@@ -48,7 +53,8 @@ List<int> _upstreamEpub({List<int> colourPage = _jpg, List<int> cover = _jpg}) {
       '<item id="img1" href="images/000001.jpg" media-type="image/jpeg"/>'
       '<item id="img2" href="images/000002.jpg" media-type="image/jpeg" '
       'properties="cover-image"/>'
-      '</manifest><spine toc="ncx"><itemref idref="c1"/><itemref idref="c2"/>'
+      '</manifest><spine toc="ncx">${coverPage ? '<itemref idref="c0"/>' : ''}'
+      '<itemref idref="c1"/><itemref idref="c2"/>'
       '</spine></package>',
     ),
     'OEBPS/toc.ncx': utf8.encode(
@@ -86,6 +92,13 @@ List<int> _upstreamEpub({List<int> colourPage = _jpg, List<int> cover = _jpg}) {
             '<img src="images/000001.jpg" alt=""/>',
       ),
     ),
+    if (coverPage)
+      'OEBPS/cover.xhtml': utf8.encode(
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>封面</title>'
+        '</head><body><div><img src="images/000002.jpg" alt=""/></div>'
+        '</body></html>',
+      ),
     'OEBPS/images/000001.jpg': colourPage,
     'OEBPS/images/000002.jpg': cover,
   };
@@ -98,10 +111,18 @@ void main() {
   late Directory dir;
   late Map<String, String> out;
 
-  Future<void> run({List<int>? colourPage, List<int>? cover}) async {
+  Future<void> run({
+    List<int>? colourPage,
+    List<int>? cover,
+    bool coverPage = false,
+  }) async {
     final input = File('${dir.path}/in.epub')
       ..writeAsBytesSync(
-        _upstreamEpub(colourPage: colourPage ?? _jpg, cover: cover ?? _jpg),
+        _upstreamEpub(
+          colourPage: colourPage ?? _jpg,
+          cover: cover ?? _jpg,
+          coverPage: coverPage,
+        ),
       );
     final output = '${dir.path}/out.epub';
     await postprocessEpub(input.path, output, toTraditional: false);
@@ -162,6 +183,12 @@ void main() {
       out['OEBPS/content.opf'],
       contains('<meta name="cover" content="img2"/>'),
     );
+  });
+
+  test('keeps an engine cover page instead of adding another', () async {
+    await run(coverPage: true);
+    expect(out.containsKey('OEBPS/bili-cover.xhtml'), isFalse);
+    expect(out['OEBPS/content.opf'], isNot(contains('bili-cover')));
   });
 
   test('uses the full-size scan of the cover from the front matter', () async {

@@ -1,0 +1,8 @@
+#!/bin/sh
+# Runs the compiled engine bundled next to this script in the image, or the
+# Dart source during development.
+here=$(cd "$(dirname "$0")" && pwd)
+if [ -x "$here/bin/engine_bilinovel" ]; then
+  exec "$here/bin/engine_bilinovel" "$@"
+fi
+exec dart run "$here/../../bin/engine_bilinovel.dart" "$@"

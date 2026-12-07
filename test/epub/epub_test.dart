@@ -28,6 +28,7 @@ List<int> _buildEpub(
   final seriesMeta = series
       ? '<meta name="calibre:series" content="$title"/>'
             '<meta name="calibre:series_index" content="1"/>'
+            '<meta property="belongs-to-collection" id="s1">$title</meta>'
       : '';
   final files = <String, List<int>>{
     'mimetype': utf8.encode('application/epub+zip'),
@@ -153,6 +154,10 @@ void main() {
       expect(opf, contains('<dc:title>龍與勇者</dc:title>'));
       expect(opf, contains('<dc:language>zh-TW</dc:language>'));
       expect(opf, contains('name="calibre:series" content="龍與勇者"'));
+      expect(
+        opf,
+        contains('<meta property="belongs-to-collection" id="s1">龍與勇者</meta>'),
+      );
       expect(opf, contains('<dc:identifier id="bookId">uuid-1'));
       expect(opf, contains('id="chapter000001.xhtml" href="chapter000001'));
       expect(opf, contains('<dc:publisher>龍與勇者</dc:publisher>'));

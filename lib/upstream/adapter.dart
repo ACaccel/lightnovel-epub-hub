@@ -16,50 +16,8 @@ import 'package:bili_novel_packer/pack_option.dart' as up;
 import 'package:crypto/crypto.dart';
 import 'package:html/dom.dart';
 
+import '../engines/protocol.dart';
 import '../epub/quality.dart';
-
-class NovelInfo {
-  final int id;
-  final String title;
-  final String author;
-  final String status;
-  final List<String> tags;
-  final String? publisher;
-  final String? description;
-  final String? coverUrl;
-  final List<VolumeInfo> volumes;
-
-  const NovelInfo({
-    required this.id,
-    required this.title,
-    required this.author,
-    required this.status,
-    required this.tags,
-    required this.publisher,
-    required this.description,
-    required this.coverUrl,
-    required this.volumes,
-  });
-}
-
-class VolumeInfo {
-  final String name;
-  final int chapterCount;
-
-  /// Fingerprint of the chapter list; changes when chapters are added,
-  /// renamed or relinked, which is how "updated" volumes are detected.
-  final String key;
-
-  /// Whether the catalog lists an illustration chapter for the volume.
-  final bool hasIllustrations;
-
-  const VolumeInfo(
-    this.name,
-    this.chapterCount,
-    this.key, {
-    this.hasIllustrations = false,
-  });
-}
 
 /// Progress callbacks fired while packing.
 class PackProgress {

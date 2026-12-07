@@ -2,7 +2,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import '../db.dart';
 import '../jobs/job_runner.dart';
-import '../upstream/adapter.dart';
+import '../engines/protocol.dart';
 
 /// Download state of one volume, derived from the downloads table.
 class VolumeState {
@@ -17,12 +17,14 @@ class VolumeState {
 
 Map<String, VolumeState> volumeStates(
   Database db,
+  String source,
   int bookId,
   List<VolumeInfo> volumes,
 ) {
   final rows = db.select(
-    'SELECT volume_name, volume_key, variant FROM downloads WHERE book_id = ?',
-    [bookId],
+    'SELECT volume_name, volume_key, variant FROM downloads '
+    'WHERE source = ? AND book_id = ?',
+    [source, bookId],
   );
   return {
     for (final v in volumes)
@@ -41,7 +43,7 @@ Map<String, VolumeState> volumeStates(
 /// Daily check of followed books for new or changed volumes.
 class FollowChecker {
   final Database db;
-  final Future<NovelInfo> Function(int bookId) fetchNovel;
+  final Future<NovelInfo> Function(String source, int bookId) fetchNovel;
   final JobRunner runner;
   final Duration spacing;
   bool _running = false;
@@ -71,7 +73,9 @@ class FollowChecker {
     if (_running) return;
     _running = true;
     try {
-      final follows = db.select('SELECT * FROM follows ORDER BY book_id');
+      final follows = db.select(
+        'SELECT * FROM follows ORDER BY source, book_id',
+      );
       for (var i = 0; i < follows.length; i++) {
         if (i > 0) await Future<void>.delayed(spacing);
         await _checkOne(follows[i]);
@@ -86,19 +90,21 @@ class FollowChecker {
   }
 
   Future<void> _checkOne(Row follow) async {
+    final source = follow['source'] as String;
     final bookId = follow['book_id'] as int;
     final traditional = follow['traditional'] == 1;
     NovelInfo info;
     try {
-      info = await fetchNovel(bookId);
+      info = await fetchNovel(source, bookId);
     } catch (e) {
       db.execute(
-        'UPDATE follows SET update_summary = ?, last_checked_at = ? WHERE book_id = ?',
-        ['檢查失敗：$e', nowIso(), bookId],
+        'UPDATE follows SET update_summary = ?, last_checked_at = ? '
+        'WHERE source = ? AND book_id = ?',
+        ['檢查失敗：$e', nowIso(), source, bookId],
       );
       return;
     }
-    final states = volumeStates(db, bookId, info.volumes);
+    final states = volumeStates(db, source, bookId, info.volumes);
     final variantKey = traditional ? 'tw' : 'original';
     final added = <String>[];
     final changed = <String>[];
@@ -117,17 +123,19 @@ class FollowChecker {
       if (changed.isNotEmpty) '內容有更新：${changed.join('、')}',
     ].join('；');
     db.execute(
-      'UPDATE follows SET book_title = ?, has_update = ?, update_summary = ?, '
-      'last_checked_at = ? WHERE book_id = ?',
-      [info.title, hasUpdate ? 1 : 0, summary, nowIso(), bookId],
+      'UPDATE follows SET has_update = ?, update_summary = ?, '
+      'last_checked_at = ? WHERE source = ? AND book_id = ?',
+      [hasUpdate ? 1 : 0, summary, nowIso(), source, bookId],
     );
     if (hasUpdate &&
         follow['auto_download'] == 1 &&
-        !runner.hasPendingForBook(bookId)) {
+        !runner.hasPendingForBook(source, bookId)) {
       runner.enqueue(
         NewJob(
+          source: source,
           bookId: bookId,
-          bookTitle: info.title,
+          // Keeps the library folder chosen when the book was followed.
+          bookTitle: follow['book_title'] as String,
           volumes: [...added, ...changed],
           merge: false,
           traditional: traditional,

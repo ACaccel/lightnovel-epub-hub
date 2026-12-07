@@ -19,20 +19,22 @@ Database openMemoryDatabase() {
   return db;
 }
 
-const _schemaVersion = 3;
+const _schemaVersion = 4;
 
-void migrate(Database db) {
+/// Applies schema steps up to [target]; tests pass a lower target to build
+/// an older schema and then migrate it.
+void migrate(Database db, {int target = _schemaVersion}) {
   final current = db.select('PRAGMA user_version').first.columnAt(0) as int;
-  if (current >= _schemaVersion) return;
+  if (current >= target) return;
   if (current < 1) _createV1(db);
-  if (current < 2) {
+  if (current < 2 && target >= 2) {
     // Queue order, changeable by the user; ties fall back to id.
     db.execute(
       'ALTER TABLE jobs ADD COLUMN queue_pos INTEGER NOT NULL DEFAULT 0',
     );
     db.execute('UPDATE jobs SET queue_pos = id');
   }
-  if (current < 3) {
+  if (current < 3 && target >= 3) {
     // Quality signals read from each file (lib/epub/quality.dart). NULL
     // images means not analysed yet; the server backfills those at start.
     db.execute(
@@ -47,7 +49,8 @@ void migrate(Database db) {
       'ALTER TABLE jobs ADD COLUMN missing_images INTEGER NOT NULL DEFAULT 0',
     );
   }
-  db.execute('PRAGMA user_version = $_schemaVersion');
+  if (current < 4 && target >= 4) _migrateV4(db);
+  db.execute('PRAGMA user_version = $target');
 }
 
 void _createV1(Database db) {
@@ -121,6 +124,82 @@ void _createV1(Database db) {
       last_checked_at TEXT
     );
   ''');
+}
+
+/// Multiple sources: every book-keyed table gains a `source`, and tables
+/// keyed by book id alone are rebuilt with (source, id) keys. Existing rows
+/// all came from bilinovel.
+void _migrateV4(Database db) {
+  db.execute('''
+    CREATE TABLE books_v4 (
+      source      TEXT NOT NULL,
+      id          INTEGER NOT NULL,
+      title       TEXT NOT NULL,
+      title_norm  TEXT NOT NULL,
+      author      TEXT NOT NULL DEFAULT '',
+      author_norm TEXT NOT NULL DEFAULT '',
+      tags        TEXT NOT NULL DEFAULT '',
+      tags_norm   TEXT NOT NULL DEFAULT '',
+      status      TEXT NOT NULL DEFAULT '',
+      words       TEXT NOT NULL DEFAULT '',
+      rating      TEXT NOT NULL DEFAULT '',
+      intro       TEXT NOT NULL DEFAULT '',
+      cover_url   TEXT NOT NULL DEFAULT '',
+      update_rank INTEGER NOT NULL DEFAULT 0,
+      blocked     INTEGER NOT NULL DEFAULT 0,
+      work_key    TEXT NOT NULL DEFAULT '',
+      indexed_at  TEXT NOT NULL,
+      PRIMARY KEY (source, id)
+    );
+    INSERT INTO books_v4 (source, id, title, title_norm, author, author_norm,
+      tags, tags_norm, status, words, rating, intro, cover_url, update_rank,
+      indexed_at)
+    SELECT 'bilinovel', id, title, title_norm, author, author_norm, tags,
+      tags_norm, status, words, rating, intro, cover_url, update_rank,
+      indexed_at FROM books;
+    DROP TABLE books;
+    ALTER TABLE books_v4 RENAME TO books;
+    CREATE INDEX books_update_rank ON books(source, update_rank);
+    CREATE INDEX books_work_key ON books(work_key);
+
+    ALTER TABLE jobs ADD COLUMN source TEXT NOT NULL DEFAULT 'bilinovel';
+    ALTER TABLE downloads ADD COLUMN source TEXT NOT NULL DEFAULT 'bilinovel';
+    DROP INDEX IF EXISTS downloads_book;
+    CREATE INDEX downloads_book ON downloads(source, book_id);
+
+    CREATE TABLE follows_v4 (
+      source          TEXT NOT NULL,
+      book_id         INTEGER NOT NULL,
+      book_title      TEXT NOT NULL,
+      auto_download   INTEGER NOT NULL DEFAULT 0,
+      traditional     INTEGER NOT NULL DEFAULT 0,
+      has_update      INTEGER NOT NULL DEFAULT 0,
+      update_summary  TEXT NOT NULL DEFAULT '',
+      last_checked_at TEXT,
+      PRIMARY KEY (source, book_id)
+    );
+    INSERT INTO follows_v4 SELECT 'bilinovel', book_id, book_title,
+      auto_download, traditional, has_update, update_summary, last_checked_at
+      FROM follows;
+    DROP TABLE follows;
+    ALTER TABLE follows_v4 RENAME TO follows;
+
+    -- Manual corrections of the automatic cross-source match; linked = 0
+    -- says two books are different works.
+    CREATE TABLE work_links (
+      source       TEXT NOT NULL,
+      book_id      INTEGER NOT NULL,
+      other_source TEXT NOT NULL,
+      other_id     INTEGER NOT NULL,
+      linked       INTEGER NOT NULL,
+      PRIMARY KEY (source, book_id, other_source)
+    );
+  ''');
+  // Catalog keys now name the source; the bilinovel crawl keeps its state.
+  db.execute(
+    "UPDATE kv SET key = 'catalog.bilinovel.' || substr(key, 9) "
+    "WHERE key LIKE 'catalog.%' AND key NOT LIKE 'catalog.bilinovel.%'",
+  );
 }
 
 String nowIso() => DateTime.now().toUtc().toIso8601String();

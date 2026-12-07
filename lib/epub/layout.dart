@@ -321,6 +321,19 @@ class _Book {
     }
   }
 
+  /// Whether the first page in reading order shows one image and no text.
+  bool _startsWithImagePage() {
+    final first = _spinePaths().firstOrNull;
+    final body = first == null
+        ? null
+        : _first(xhtmlDocs[first]!.rootElement, 'body');
+    if (body == null) return false;
+    final images = body.descendantElements.where(
+      (e) => e.name.local == 'img' || e.name.local == 'image',
+    );
+    return images.length == 1 && body.innerText.trim().isEmpty;
+  }
+
   Set<String> _props(XmlElement item) => {
     for (final v in (item.getAttribute('properties') ?? '').split(' '))
       if (v.isNotEmpty) v,
@@ -339,6 +352,8 @@ class _Book {
     final href = cover?.getAttribute('href');
     final id = cover?.getAttribute('id');
     if (cover == null || href == null || id == null) return;
+    // Engines other than bili_novel_packer may already open with a cover.
+    if (_startsWithImagePage()) return;
     final path = _inOpfDir(_coverName);
     final image = _rel(_resolve(href), path);
     added[path] = utf8.encode(

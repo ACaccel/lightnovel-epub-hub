@@ -283,3 +283,18 @@ details.lib.tile[open] summary { flex-direction: row; align-items: center; gap: 
 details.lib.tile[open] .tile-cover { width: 60px; flex: none; }
 .tile-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 0 14px 10px; }
 @media (max-width: 599px) { .lib-grid { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); } }
+
+/* sources */
+.chip.src { background: transparent; color: var(--muted); }
+.chip.src.blocked { text-decoration: line-through; }
+.seg.src-pick button { padding: 2px 8px; font-size: 12px; }
+.sources-box { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 10px; font-size: 13px; }
+.sources-box .src-item { display: inline-flex; align-items: center; gap: 4px; }
+.sources-box .src-item a.ext { margin-left: 0; }
+.link-form { display: flex; gap: 6px; flex-basis: 100%; }
+.link-form input, .field select {
+  min-width: 0; height: 34px; padding: 0 10px; font: inherit; color: var(--text); background: var(--surface);
+  border: 1px solid var(--line); border-radius: 8px;
+}
+.link-form input { flex: 1; }
+.field { display: grid; gap: 6px; margin-top: 12px; font-size: 14px; }

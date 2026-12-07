@@ -35,6 +35,7 @@ void main() {
       db,
       dataDir: dataDir.path,
       command: const JobCommand('false'),
+      engineDir: (_) => dataDir.path,
     );
   });
 
@@ -116,9 +117,11 @@ void main() {
         'echo "@@BNS-EVENT \$0"; echo \'@@BNS-EVENT {"type":"done"}\'',
         event,
       ]),
+      engineDir: (_) => dataDir.path,
     );
     final id = runner.enqueue(
       const NewJob(
+        source: 'bilinovel',
         bookId: 1,
         bookTitle: '书',
         volumes: ['v1'],

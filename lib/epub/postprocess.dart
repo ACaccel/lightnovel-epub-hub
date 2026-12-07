@@ -229,6 +229,10 @@ void _collectOpf(String entry, XmlDocument doc, List<_Target> out) {
       if (attr != null && _hasCjk(attr.value)) {
         out.add(_Target(entry, attr.value, (s) => attr.value = s));
       }
+    } else if (name == 'meta' &&
+        el.getAttribute('property') == 'belongs-to-collection') {
+      // EPUB 3 series name, written by engines other than bili_novel_packer.
+      _collectTextUnder(entry, el, out);
     }
   }
 }

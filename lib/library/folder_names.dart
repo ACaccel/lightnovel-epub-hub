@@ -30,3 +30,15 @@ Future<String> libraryFileName(
   if (converted != original) return original;
   return '${p.basenameWithoutExtension(original)}（簡）${p.extension(original)}';
 }
+
+/// EPUB name before script conversion, following upstream bili_novel_packer
+/// so names stay the same across engines: the volume name when it already
+/// starts with the title, otherwise "title volume"; a merged file is named
+/// after the title alone.
+String epubFileName(String title, List<String> volumeNames) {
+  final t = safeFileName(title);
+  if (volumeNames.length != 1) return '$t.epub';
+  final v = safeFileName(volumeNames.single);
+  if (v.isEmpty || v == t) return '$t.epub';
+  return v.startsWith(t) ? '$v.epub' : '$t $v.epub';
+}

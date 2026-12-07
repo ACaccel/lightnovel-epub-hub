@@ -1,0 +1,13 @@
+{
+  "id": "bilinovel",
+  "name": "montaro2017/bili_novel_packer",
+  "sources": ["bilinovel"],
+  "upstream": {
+    "repo": "https://github.com/Montaro2017/bili_novel_packer",
+    "ref": "pinned in pubspec.yaml",
+    "license": "MIT"
+  },
+  "runtime": "dart",
+  "command": ["{dir}/engine"],
+  "capabilities": ["info", "download", "selftest"]
+}

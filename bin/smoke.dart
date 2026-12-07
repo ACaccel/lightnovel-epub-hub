@@ -1,28 +1,45 @@
 // Post-build check run by scripts/update.sh inside a candidate image: proves
-// that the pinned upstream still compiles against the adapter, can reach the
-// site and parse a known book, and that OpenCC and SQLite load.
+// that OpenCC and SQLite load and that every engine passes its offline
+// selftest and can fetch a known book from its site.
 import 'dart:io';
 
 import 'package:bili_novel_server/db.dart';
+import 'package:bili_novel_server/engines/engine.dart';
 import 'package:bili_novel_server/text/opencc.dart';
-import 'package:bili_novel_server/upstream/adapter.dart';
 
-const _probeBookId = 1000;
+/// A book every source is expected to keep listing.
+const _probeBooks = {'bilinovel': 1000, 'wenku8': 1};
 
 Future<void> main() async {
+  final engines = EngineRegistry.load(
+    Platform.environment['ENGINES_DIR'] ?? 'engines',
+  );
+  // Engines may write logs to their cwd (upstream bili_novel_packer does).
+  Directory.current = Directory.systemTemp.createTempSync('smoke');
   final checks = <String, Future<void> Function()>{
     'sqlite': () async => openMemoryDatabase().close(),
     'opencc': () async {
       final out = await openccConvert(['头发'], 's2tw');
       if (out.single != '頭髮') throw StateError('unexpected: $out');
     },
-    'upstream': () async {
-      Directory.current = Directory.systemTemp.createTempSync('smoke');
-      final info = await UpstreamClient().fetchNovel(_probeBookId);
-      if (info.title.isEmpty || info.volumes.isEmpty) {
-        throw StateError('book $_probeBookId parsed without title or volumes');
-      }
-      stdout.writeln('  ${info.title}: ${info.volumes.length} volume(s)');
+    for (final engine in engines.engines) ...{
+      if (engine.supports('selftest'))
+        'engine ${engine.manifest.id} selftest': () async {
+          final argv = engine.command('selftest');
+          final r = await Process.run(argv.first, argv.skip(1).toList());
+          if (r.exitCode != 0) {
+            throw StateError('exit ${r.exitCode}: ${r.stdout}${r.stderr}');
+          }
+        },
+      for (final source in engine.manifest.sources)
+        if (_probeBooks[source] case final id?)
+          'engine ${engine.manifest.id} info $source/$id': () async {
+            final info = await engine.info(id);
+            if (info.title.isEmpty || info.volumes.isEmpty) {
+              throw StateError('book $id parsed without title or volumes');
+            }
+            stdout.writeln('  ${info.title}: ${info.volumes.length} volume(s)');
+          },
     },
   };
   var failed = false;

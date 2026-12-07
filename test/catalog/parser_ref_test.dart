@@ -50,7 +50,15 @@ void main() {
         'https://www.linovelib.com/download/5600.html',
         'http://linovelib.com/novel/5600.html?x=1',
       ]) {
-        expect(parseBookRef(u), 5600, reason: u);
+        expect(parseBookRef(u), (source: 'bilinovel', id: 5600), reason: u);
+      }
+      for (final u in [
+        'https://www.wenku8.net/book/1973.htm',
+        'https://www.wenku8.net/novel/1/1973/index.htm',
+        'https://www.wenku8.net/novel/1/1973/69588.htm',
+        'https://www.wenku8.net/modules/article/articleinfo.php?id=1973',
+      ]) {
+        expect(parseBookRef(u), (source: 'wenku8', id: 1973), reason: u);
       }
     });
 

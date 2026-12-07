@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>嗶哩輕小說下載</title>
+<title>輕小說下載</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <header class="top" id="top">
   <div class="bar">
-    <h1 class="brand">嗶哩輕小說下載</h1>
+    <h1 class="brand">輕小說下載</h1>
     <form id="search-form" role="search" autocomplete="off">
       <label class="sr" for="q">搜尋</label>
       <input id="q" type="search" autofocus placeholder="書名、作者或網址" enterkeyhint="search" spellcheck="false">
@@ -50,6 +50,13 @@
     <h2>預設選項</h2>
     <p class="muted small">開啟書籍時會套用這些預設值。</p>
     <label class="switch"><input type="checkbox" id="set-merge"><span>合併成單一檔案</span></label>
+    <label class="field" for="set-preference">兩個來源都有同一卷時，預設從
+      <select id="set-preference">
+        <option value="wenku8-when-illustrated">輕小說文庫（該卷有插圖時）</option>
+        <option value="bilinovel">嗶哩輕小說</option>
+      </select>
+    </label>
+    <p class="muted small">輕小說文庫的插圖解析度通常較高。每一卷仍可在書籍面板手動切換來源。</p>
     <div class="dlg-actions"><button class="btn">關閉</button></div>
   </form>
 </dialog>

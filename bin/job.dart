@@ -1,17 +1,23 @@
-// One download job, run as a child process by the server so that upstream's
-// cwd-relative output, global logger and stdout printing stay isolated.
+// One download job, run as a child process by the server. It drives the
+// source's engine (docs/engines.md), post-processes every EPUB the engine
+// produces and moves it into the library.
 //
 // Protocol: lines on stdout starting with [eventPrefix] are JSON events for
-// the server; every other line is upstream console output kept as job log.
+// the server; every other line (including the engine's own log lines) is
+// kept as job log.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:bili_novel_server/engines/engine.dart';
+import 'package:bili_novel_server/engines/protocol.dart';
 import 'package:bili_novel_server/epub/postprocess.dart';
 import 'package:bili_novel_server/epub/quality.dart';
 import 'package:bili_novel_server/jobs/job_protocol.dart';
 import 'package:bili_novel_server/library/folder_names.dart';
-import 'package:bili_novel_server/upstream/adapter.dart';
 import 'package:path/path.dart' as p;
+
+Process? _engine;
 
 Future<void> main(List<String> args) async {
   final JobSpec spec;
@@ -24,6 +30,11 @@ Future<void> main(List<String> args) async {
     stderr.writeln('usage: job <spec.json> ($e)');
     exit(64);
   }
+  // Cancelling kills this process; take the engine down with it.
+  ProcessSignal.sigterm.watch().listen((_) {
+    _engine?.kill();
+    exit(143);
+  });
   try {
     await _run(spec);
     _emit({'type': 'done'});
@@ -42,59 +53,100 @@ Future<void> _run(JobSpec spec) async {
   final stage = Directory(p.join(spec.workDir, 'stage'));
   if (stage.existsSync()) stage.deleteSync(recursive: true);
   stage.createSync(recursive: true);
-  // Upstream writes EPUBs and its log file relative to the cwd.
-  Directory.current = stage;
 
-  final client = UpstreamClient();
-  final info = await client.fetchNovel(spec.bookId);
-  final volumes = {for (final v in info.volumes) v.name: v};
-  final total = spec.volumes.fold<int>(
-    0,
-    (sum, name) => sum + (volumes[name]?.chapterCount ?? 0),
-  );
-  _emit({'type': 'total', 'chapters': total, 'bookTitle': info.title});
-
-  var done = 0;
-  final seen = <String>{};
-  final pending = <Future<void>>[];
-
-  await client.pack(
-    bookId: spec.bookId,
-    volumeNames: spec.volumes,
-    merge: spec.merge,
-    onVolumeStart: (name) => _emit({'type': 'label', 'label': name}),
-    progress: PackProgress(
-      onChapter: (_) => _emit({'type': 'progress', 'done': ++done}),
+  final engine = EngineClient(
+    EngineManifest.fromJson(
+      jsonDecode(File(p.join(spec.engineDir, 'engine.json')).readAsStringSync())
+          as Map<String, Object?>,
     ),
-    onOutputDone: (names) {
-      final produced = stage
-          .listSync(recursive: true)
-          .whereType<File>()
-          .where((f) => f.path.endsWith('.epub') && seen.add(f.path))
-          .toList();
-      for (final file in produced) {
-        pending.add(
-          _publish(spec, info, file, [
-            for (final n in names)
-              if (volumes[n] != null) volumes[n]!,
-          ]),
-        );
-      }
-    },
+    spec.engineDir,
   );
-  await Future.wait(pending);
-  if (seen.isEmpty) throw StateError('上游沒有產生任何 EPUB 檔案');
+  final info = await engine.info(spec.bookId);
+  final volumes = {for (final v in info.volumes) v.name: v};
+  final missing = spec.volumes.where((n) => !volumes.containsKey(n)).toList();
+  if (missing.isNotEmpty) throw StateError('找不到分卷：${missing.join('、')}');
+  final folderTitle = spec.bookTitle ?? info.title;
+
+  final engineSpec = File(p.join(spec.workDir, 'engine-spec.json'))
+    ..writeAsStringSync(
+      jsonEncode({
+        'bookId': '${spec.bookId}',
+        'volumes': spec.volumes,
+        'merge': spec.merge,
+        'outDir': stage.absolute.path,
+      }),
+    );
+  final argv = engine.command('download', [engineSpec.absolute.path]);
+  final process = await Process.start(
+    argv.first,
+    argv.skip(1).toList(),
+    workingDirectory: stage.path,
+  );
+  _engine = process;
+
+  String? engineError;
+  var outputs = 0;
+  final publishing = <Future<void>>[];
+  final stdoutDone = process.stdout
+      .transform(utf8.decoder)
+      .transform(const LineSplitter())
+      .forEach((line) {
+        if (!line.startsWith(engineEventPrefix)) {
+          stdout.writeln(line);
+          return;
+        }
+        final event =
+            jsonDecode(line.substring(engineEventPrefix.length))
+                as Map<String, Object?>;
+        switch (event['type']) {
+          case 'total':
+            _emit({
+              'type': 'total',
+              'chapters': event['chapters'],
+              'bookTitle': folderTitle,
+            });
+          case 'label' || 'progress':
+            _emit(event);
+          case 'warning':
+            stdout.writeln('warning: ${event['message'] ?? ''}');
+            if (event['missingImages'] case final int n when n > 0) {
+              _emit({'type': 'missingImages', 'count': n});
+            }
+          case 'output':
+            outputs++;
+            final names = (event['volumes'] as List).cast<String>();
+            publishing.add(
+              _publish(spec, info, folderTitle, File(event['path'] as String), [
+                for (final n in names)
+                  if (volumes[n] != null) volumes[n]!,
+              ]),
+            );
+          case 'error':
+            engineError = event['message'] as String?;
+        }
+      });
+  final stderrDone = process.stderr
+      .transform(utf8.decoder)
+      .forEach(stderr.write);
+  final code = await process.exitCode;
+  await Future.wait([stdoutDone, stderrDone]);
+  await Future.wait(publishing);
+  if (code != 0) {
+    throw StateError(engineError ?? '下載引擎異常結束（exit $code）');
+  }
+  if (outputs == 0) throw StateError('下載引擎沒有產生任何 EPUB 檔案');
 }
 
 Future<void> _publish(
   JobSpec spec,
   NovelInfo info,
+  String folderTitle,
   File epub,
   List<VolumeInfo> volumes,
 ) async {
-  final folder = await libraryFolderName(info.title);
+  final folder = await libraryFolderName(folderTitle);
   final name = await libraryFileName(
-    p.basename(epub.path),
+    epubFileName(info.title, [for (final v in volumes) v.name]),
     traditional: spec.traditional,
   );
   final relative = p.join(folder, name);
@@ -106,7 +158,7 @@ Future<void> _publish(
     temp.path,
     toTraditional: spec.traditional,
     // A merged file is the whole book rather than one volume of a series.
-    series: volumes.length > 1 ? null : info.title,
+    series: volumes.length > 1 ? null : folderTitle,
   );
   temp.renameSync(target.path);
   final quality = analyzeEpub(await target.readAsBytes());

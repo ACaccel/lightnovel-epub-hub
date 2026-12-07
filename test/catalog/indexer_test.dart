@@ -56,11 +56,13 @@ void main() {
     expect(ix.status.pagesTotal, _total);
     expect(ix.status.lastUpdated, isNotNull);
     expect(
-      db.select("SELECT * FROM kv WHERE key='catalog.full.next_page'"),
+      db.select(
+        "SELECT * FROM kv WHERE key='catalog.bilinovel.full.next_page'",
+      ),
       isEmpty,
     );
     expect(
-      db.select("SELECT * FROM kv WHERE key='catalog.full.done_at'"),
+      db.select("SELECT * FROM kv WHERE key='catalog.bilinovel.full.done_at'"),
       hasLength(1),
     );
     final rank = db
@@ -73,7 +75,9 @@ void main() {
 
   test('buildFull resumes from persisted page', () async {
     final db = openMemoryDatabase();
-    db.execute("INSERT INTO kv VALUES ('catalog.full.next_page', '3')");
+    db.execute(
+      "INSERT INTO kv VALUES ('catalog.bilinovel.full.next_page', '3')",
+    );
     final calls = <int>[];
     final ix = _indexer(db, calls);
     await ix.buildFull();
@@ -91,7 +95,9 @@ void main() {
     expect(calls, [1, 2, 2, 2]);
     expect(
       db
-          .select("SELECT value FROM kv WHERE key='catalog.full.next_page'")
+          .select(
+            "SELECT value FROM kv WHERE key='catalog.bilinovel.full.next_page'",
+          )
           .first
           .columnAt(0),
       '2',
@@ -106,7 +112,9 @@ void main() {
     await ix.updateIncremental();
     expect(calls, [1]);
     expect(
-      db.select("SELECT * FROM kv WHERE key='catalog.incremental.done_at'"),
+      db.select(
+        "SELECT * FROM kv WHERE key='catalog.bilinovel.incremental.done_at'",
+      ),
       hasLength(1),
     );
 

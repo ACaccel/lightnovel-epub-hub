@@ -3,45 +3,25 @@ import 'dart:async';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../db.dart';
+import '../sources/sources.dart';
 import 'listing_parser.dart';
 import 'normalize.dart';
+import 'source_indexer.dart';
+import 'work_key.dart';
 
-enum IndexState { idle, building, updating, error }
+export 'source_indexer.dart';
 
-class IndexStatus {
-  final IndexState state;
-  final int pagesDone;
-  final int pagesTotal;
-  final int bookCount;
-  final DateTime? lastUpdated;
-  final String? error;
-
-  const IndexStatus({
-    required this.state,
-    required this.pagesDone,
-    required this.pagesTotal,
-    required this.bookCount,
-    this.lastUpdated,
-    this.error,
-  });
-
-  Map<String, Object?> toJson() => {
-    'state': state.name,
-    'pagesDone': pagesDone,
-    'pagesTotal': pagesTotal,
-    'bookCount': bookCount,
-    'lastUpdated': lastUpdated?.toUtc().toIso8601String(),
-    if (error != null) 'error': error,
-  };
-}
-
-const _kvNextPage = 'catalog.full.next_page';
-const _kvFullDone = 'catalog.full.done_at';
-const _kvIncDone = 'catalog.incremental.done_at';
+const _source = bilinovel;
+const _kvNextPage = 'catalog.bilinovel.full.next_page';
+const _kvFullDone = 'catalog.bilinovel.full.done_at';
+const _kvIncDone = 'catalog.bilinovel.incremental.done_at';
 const _fetchAttempts = 3;
 
-/// Crawls the site's "recently updated" listing into the `books` table.
-class CatalogIndexer {
+/// Crawls bilinovel's "recently updated" listing into the `books` table.
+class CatalogIndexer implements SourceIndexer {
+  @override
+  String get source => _source;
+
   final Database db;
   final Future<String> Function(int page) fetchPage;
   final Duration pageDelay;
@@ -64,11 +44,12 @@ class CatalogIndexer {
     this.staleAfter = const Duration(hours: 24),
   });
 
+  @override
   IndexStatus get status => IndexStatus(
     state: _state,
     pagesDone: _pagesDone,
     pagesTotal: _pagesTotal,
-    bookCount: db.select('SELECT COUNT(*) FROM books').first.columnAt(0) as int,
+    bookCount: countBooks(db, _source),
     lastUpdated: _lastDone(),
     error: _error,
   );
@@ -113,6 +94,7 @@ class CatalogIndexer {
     _kvSet(_kvIncDone, nowIso());
   });
 
+  @override
   Future<void> ensureFresh() async {
     if (_running) return;
     if (_kvGet(_kvFullDone) == null) {
@@ -167,27 +149,29 @@ class CatalogIndexer {
     final authors = [for (final e in entries) e.author];
     final tags = [for (final e in entries) e.tags.join(' ')];
     final norm = await normalizeAll([...titles, ...authors, ...tags]);
+    final keys = await workKeys(titles);
     final n = entries.length;
     final now = nowIso();
     var changed = false;
     db.execute('BEGIN');
     try {
       final select = db.prepare(
-        'SELECT title, status, words, tags FROM books WHERE id = ?',
+        'SELECT title, status, words, tags FROM books '
+        "WHERE source = '$_source' AND id = ?",
       );
       final upsert = db.prepare('''
-        INSERT INTO books (id, title, title_norm, author, author_norm, tags,
-          tags_norm, status, words, rating, intro, cover_url, update_rank,
-          indexed_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
+        INSERT INTO books (source, id, title, title_norm, author, author_norm,
+          tags, tags_norm, status, words, rating, intro, cover_url,
+          update_rank, work_key, indexed_at)
+        VALUES ('$_source', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(source, id) DO UPDATE SET
           title = excluded.title, title_norm = excluded.title_norm,
           author = excluded.author, author_norm = excluded.author_norm,
           tags = excluded.tags, tags_norm = excluded.tags_norm,
           status = excluded.status, words = excluded.words,
           rating = excluded.rating, intro = excluded.intro,
           cover_url = excluded.cover_url, update_rank = excluded.update_rank,
-          indexed_at = excluded.indexed_at
+          work_key = excluded.work_key, indexed_at = excluded.indexed_at
       ''');
       try {
         for (var i = 0; i < n; i++) {
@@ -214,6 +198,7 @@ class CatalogIndexer {
             e.intro,
             e.coverUrl,
             (page - 1) * 1000 + i,
+            keys[i],
             now,
           ]);
         }

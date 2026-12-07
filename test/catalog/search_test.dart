@@ -29,8 +29,8 @@ void main() {
     for (var i = 0; i < rows.length; i++) {
       final r = rows[i];
       db.execute(
-        'INSERT INTO books (id,title,title_norm,author,author_norm,tags,'
-        'tags_norm,update_rank,indexed_at) VALUES (?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO books (source,id,title,title_norm,author,author_norm,'
+        "tags,tags_norm,update_rank,indexed_at) VALUES ('bilinovel',?,?,?,?,?,?,?,?,?)",
         [
           r.$1,
           r.$2,

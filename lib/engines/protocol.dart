@@ -1,0 +1,152 @@
+/// Data exchanged with download engines (see docs/engines.md). Ids are
+/// strings on the wire and ints here, since every source uses numeric ids.
+class NovelInfo {
+  final int id;
+  final String title;
+  final String author;
+  final String status;
+  final List<String> tags;
+  final String? publisher;
+  final String? description;
+  final String? coverUrl;
+
+  /// The source withdrew the text (e.g. for copyright reasons).
+  final bool blocked;
+  final List<VolumeInfo> volumes;
+
+  const NovelInfo({
+    required this.id,
+    required this.title,
+    required this.author,
+    required this.status,
+    required this.tags,
+    required this.publisher,
+    required this.description,
+    required this.coverUrl,
+    required this.volumes,
+    this.blocked = false,
+  });
+
+  factory NovelInfo.fromJson(Map<String, Object?> json) => NovelInfo(
+    id: int.parse('${json['id']}'),
+    title: json['title'] as String? ?? '',
+    author: json['author'] as String? ?? '',
+    status: json['status'] as String? ?? '',
+    tags: [
+      for (final t in json['tags'] as List? ?? const [])
+        if (t is String && t.isNotEmpty) t,
+    ],
+    publisher: _nonEmpty(json['publisher']),
+    description: _nonEmpty(json['description']),
+    coverUrl: _nonEmpty(json['coverUrl']),
+    blocked: json['blocked'] == true,
+    volumes: [
+      for (final v in json['volumes'] as List? ?? const [])
+        VolumeInfo.fromJson(v as Map<String, Object?>),
+    ],
+  );
+
+  Map<String, Object?> toJson() => {
+    'id': '$id',
+    'title': title,
+    'author': author,
+    'status': status,
+    'tags': tags,
+    'publisher': publisher,
+    'description': description,
+    'coverUrl': coverUrl,
+    'blocked': blocked,
+    'volumes': [for (final v in volumes) v.toJson()],
+  };
+}
+
+class VolumeInfo {
+  final String name;
+  final int chapterCount;
+
+  /// Fingerprint of the chapter list; changes when chapters are added,
+  /// renamed or relinked, which is how "updated" volumes are detected.
+  final String key;
+
+  /// Whether the catalog lists an illustration chapter for the volume.
+  final bool hasIllustrations;
+
+  const VolumeInfo(
+    this.name,
+    this.chapterCount,
+    this.key, {
+    this.hasIllustrations = false,
+  });
+
+  factory VolumeInfo.fromJson(Map<String, Object?> json) => VolumeInfo(
+    json['name'] as String,
+    (json['chapterCount'] as num?)?.toInt() ?? 0,
+    json['key'] as String? ?? '',
+    hasIllustrations: json['hasIllustrations'] == true,
+  );
+
+  Map<String, Object?> toJson() => {
+    'name': name,
+    'chapterCount': chapterCount,
+    'key': key,
+    'hasIllustrations': hasIllustrations,
+  };
+}
+
+/// One book page as reported by an engine's `probe` command; null fields
+/// were absent on the page.
+class ProbeEntry {
+  final int id;
+  final bool missing;
+  final String? error;
+  final String title;
+  final String author;
+  final String status;
+  final List<String> tags;
+  final String publisher;
+  final String description;
+  final String updated;
+  final String words;
+  final bool blocked;
+  final String coverUrl;
+
+  const ProbeEntry({
+    required this.id,
+    this.missing = false,
+    this.error,
+    this.title = '',
+    this.author = '',
+    this.status = '',
+    this.tags = const [],
+    this.publisher = '',
+    this.description = '',
+    this.updated = '',
+    this.words = '',
+    this.blocked = false,
+    this.coverUrl = '',
+  });
+
+  factory ProbeEntry.fromJson(Map<String, Object?> json) => ProbeEntry(
+    id: int.parse('${json['id']}'),
+    missing: json['missing'] == true,
+    error: json['error'] as String?,
+    title: json['title'] as String? ?? '',
+    author: json['author'] as String? ?? '',
+    status: json['status'] as String? ?? '',
+    tags: [
+      for (final t in json['tags'] as List? ?? const [])
+        if (t is String && t.isNotEmpty) t,
+    ],
+    publisher: json['publisher'] as String? ?? '',
+    description: json['description'] as String? ?? '',
+    updated: json['updated'] as String? ?? '',
+    words: '${json['words'] ?? ''}',
+    blocked: json['blocked'] == true,
+    coverUrl: json['coverUrl'] as String? ?? '',
+  );
+}
+
+/// Marks stdout lines of an engine's `download` command that carry events.
+const engineEventPrefix = '@@ENGINE ';
+
+String? _nonEmpty(Object? v) => v is String && v.isNotEmpty ? v : null;

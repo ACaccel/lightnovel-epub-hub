@@ -1,0 +1,16 @@
+# Direct dependencies of the upstream code paths the adapter uses.
+# Pillow is omitted: upstream imports it only when compressing images,
+# which the adapter disables.
+beautifulsoup4==4.15.0
+curl_cffi==0.17.0
+requests==2.34.2
+
+# Transitive, pinned for reproducible builds.
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+idna==3.21
+pycparser==3.12
+soupsieve==4.1.4
+typing_extensions==4.16.0
+urllib3==2.8.0

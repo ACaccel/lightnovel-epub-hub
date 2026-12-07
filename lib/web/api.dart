@@ -10,52 +10,73 @@ import 'package:shelf_router/shelf_router.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../catalog/book_ref.dart';
-import '../catalog/indexer.dart';
 import '../catalog/normalize.dart';
 import '../catalog/search.dart';
+import '../catalog/source_indexer.dart';
+import '../catalog/works.dart';
+import '../engines/engine.dart';
+import '../engines/protocol.dart';
 import '../epub/quality.dart';
 import '../follow/follow_checker.dart';
 import '../jobs/job_runner.dart';
 import '../library/zip_names.dart';
+import '../sources/preference.dart';
+import '../sources/sources.dart';
 import '../text/display_text.dart';
 import '../update/upstream_check.dart';
-import '../upstream/adapter.dart';
 
-const _settingsDefaults = {'defaultMerge': false};
+/// Source preference values: prefer wenku8 for a volume it has with an
+/// illustration chapter (its scans are larger), or always prefer bilinovel.
+const sourcePreferences = ['wenku8-when-illustrated', 'bilinovel'];
 
-/// JSON API consumed by web/app.js; see .plan task 00 for the contract.
+const _boolSettings = {'defaultMerge': false};
+const _defaultPreference = 'wenku8-when-illustrated';
+
+/// JSON API consumed by web/app.js.
 class Api {
   final Database db;
   final String dataDir;
-  final CatalogIndexer indexer;
+  final Map<String, SourceIndexer> indexers;
+  final EngineRegistry engines;
   final JobRunner runner;
   final FollowChecker follows;
   final UpstreamCheck upstream;
-  final Future<NovelInfo> Function(int bookId) fetchNovel;
   final DisplayText display;
   final http.Client _http = http.Client();
 
-  final Map<int, (DateTime, NovelInfo)> _novelCache = {};
-  final Map<int, Future<NovelInfo>> _inflight = {};
+  final Map<String, (DateTime, NovelInfo)> _novelCache = {};
+  final Map<String, Future<NovelInfo>> _inflight = {};
 
   Api({
     required this.db,
     required this.dataDir,
-    required this.indexer,
+    required this.indexers,
+    required this.engines,
     required this.runner,
     required this.follows,
     required this.upstream,
-    required this.fetchNovel,
     DisplayText? display,
   }) : display = display ?? DisplayText();
+
+  static const _src = '<source|[a-z0-9]+>';
+  static const _id = '<id|\\d+>';
 
   Router get router {
     final r = Router()
       ..get('/api/status', _status)
       ..put('/api/settings', _putSettings)
       ..get('/api/search', _search)
-      ..get('/api/covers/<id|\\d+>', _cover)
-      ..get('/api/books/<id|\\d+>', _book)
+      ..get(
+        '/api/covers/$_id',
+        (Request q, String id) => _cover(q, bilinovel, id),
+      )
+      ..get('/api/covers/$_src/$_id', _cover)
+      ..get(
+        '/api/books/$_id',
+        (Request q, String id) => _book(q, bilinovel, id),
+      )
+      ..get('/api/books/$_src/$_id', _book)
+      ..post('/api/books/$_src/$_id/link', _linkBook)
       ..post('/api/jobs', _createJob)
       ..get('/api/jobs', _listJobs)
       ..post('/api/jobs/clear', _clearJobs)
@@ -72,30 +93,32 @@ class Api {
       ..get('/files/<id|\\d+>', _file)
       ..get('/api/follows', _listFollows)
       ..post('/api/follows/check', _checkFollows)
-      ..put('/api/follows/<id|\\d+>', _putFollow)
-      ..delete('/api/follows/<id|\\d+>', _deleteFollow)
-      ..post('/api/follows/<id|\\d+>/ack', _ackFollow)
+      ..put('/api/follows/$_src/$_id', _putFollow)
+      ..delete('/api/follows/$_src/$_id', _deleteFollow)
+      ..post('/api/follows/$_src/$_id/ack', _ackFollow)
       ..all('/api/<ignored|.*>', (Request _) => _error(404, '找不到這個 API'));
     return r;
   }
 
-  /// Cached book metadata; concurrent requests share one fetch.
-  Future<NovelInfo> novel(int id, {bool fresh = false}) {
-    final cached = _novelCache[id];
+  /// Book metadata through the source's engine, cached for an hour;
+  /// concurrent requests share one fetch.
+  Future<NovelInfo> novel(String source, int id, {bool fresh = false}) {
+    final key = '$source:$id';
+    final cached = _novelCache[key];
     if (!fresh &&
         cached != null &&
         DateTime.now().difference(cached.$1) < const Duration(hours: 1)) {
       return Future.value(cached.$2);
     }
-    return _inflight[id] ??= fetchNovel(id)
+    return _inflight[key] ??= Future(() => engines.require(source).info(id))
         .then((info) {
-          _novelCache[id] = (DateTime.now(), info);
+          _novelCache[key] = (DateTime.now(), info);
           return info;
         })
         // Block body on purpose: returning the removed future (this very
         // chain) from whenComplete would make it wait on itself forever.
         .whenComplete(() {
-          _inflight.remove(id);
+          _inflight.remove(key);
         });
   }
 
@@ -111,37 +134,61 @@ class Api {
         .select('SELECT COUNT(*) c FROM follows WHERE has_update = 1')
         .first['c'];
     return _json({
-      'index': indexer.status.toJson(),
+      'indexes': {
+        for (final e in indexers.entries)
+          e.key: {
+            'label': sources[e.key]?.label ?? e.key,
+            ...e.value.status.toJson(),
+          },
+      },
+      'sources': {
+        for (final s in engines.sources)
+          if (sources[s] != null) s: sources[s]!.label,
+      },
+      'engines': [
+        for (final e in engines.engines)
+          {
+            'id': e.manifest.id,
+            'name': e.manifest.name,
+            'sources': e.manifest.sources,
+            'ref': e.manifest.upstreamRef,
+          },
+      ],
       'upstream': upstream.status(),
       'settings': settings(),
       'counts': {'activeJobs': activeJobs, 'followUpdates': followUpdates},
     });
   }
 
-  Map<String, bool> settings() {
-    final rows = db.select(
-      "SELECT key, value FROM kv WHERE key LIKE 'settings.%'",
-    );
+  Map<String, Object> settings() {
     final stored = {
-      for (final r in rows)
-        (r['key'] as String).substring(9): r['value'] == 'true',
+      for (final r in db.select(
+        "SELECT key, value FROM kv WHERE key LIKE 'settings.%'",
+      ))
+        (r['key'] as String).substring(9): r['value'] as String,
     };
+    final preference = stored['sourcePreference'];
     return {
-      for (final e in _settingsDefaults.entries)
-        e.key: stored[e.key] ?? e.value,
+      for (final e in _boolSettings.entries)
+        e.key: stored[e.key] == null ? e.value : stored[e.key] == 'true',
+      'sourcePreference': sourcePreferences.contains(preference)
+          ? preference!
+          : _defaultPreference,
     };
   }
 
   Future<Response> _putSettings(Request req) async {
     final body = await _body(req);
-    for (final key in _settingsDefaults.keys) {
-      final value = body[key];
-      if (value is bool) {
-        db.execute('INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)', [
-          'settings.$key',
-          '$value',
-        ]);
-      }
+    void store(String key, String value) => db.execute(
+      'INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)',
+      ['settings.$key', value],
+    );
+    for (final key in _boolSettings.keys) {
+      if (body[key] case final bool value) store(key, '$value');
+    }
+    if (body['sourcePreference'] case final String value
+        when sourcePreferences.contains(value)) {
+      store('sourcePreference', value);
     }
     return _json(settings());
   }
@@ -151,53 +198,122 @@ class Api {
   Future<Response> _search(Request req) async {
     final q = (req.url.queryParameters['q'] ?? '').trim();
     final ref = parseBookRef(q);
-    if (ref != null) return _json({'type': 'book', 'id': ref});
+    if (ref != null) {
+      return _json({'type': 'book', 'source': ref.source, 'id': ref.id});
+    }
     if (q.isEmpty) return _json({'type': 'results', 'items': []});
     final normalized = (await normalizeAll([q])).single;
-    final books = searchBooks(db, normalized);
+    final rows = searchBooks(db, normalized, limit: 100);
+    // One result per work, listing every source that has it; the first row
+    // of a work (best tier) supplies the shown metadata, preferring the
+    // source with richer listings.
+    final works = <String, List<Map<String, Object?>>>{};
+    for (final b in rows) {
+      final key = (b['workKey'] as String?)?.isNotEmpty == true
+          ? 'w:${b['workKey']}'
+          : 'b:${b['source']}:${b['id']}';
+      (works[key] ??= []).add(b);
+    }
+    final groups = works.values.take(50).toList();
+    Map<String, Object?> lead(List<Map<String, Object?>> g) =>
+        g.firstWhere((b) => b['source'] == bilinovel, orElse: () => g.first);
     final tw = await display.lookup([
-      for (final b in books) ...[
-        b['title'] as String?,
-        b['author'] as String?,
-        b['status'] as String?,
-        ...(b['tags'] as List).cast<String>(),
+      for (final g in groups) ...[
+        lead(g)['title'] as String?,
+        lead(g)['author'] as String?,
+        lead(g)['status'] as String?,
+        ...(lead(g)['tags'] as List).cast<String>(),
       ],
     ]);
     final items = [
-      for (final b in books)
-        {
-          ...b,
-          'title': _tw(tw, b['title']),
-          'author': _tw(tw, b['author']),
-          'status': _tw(tw, b['status']),
-          'tags': [for (final t in (b['tags'] as List).cast<String>()) tw(t)],
-          'cover': '/api/covers/${b['id']}',
-        },
+      for (final g in groups)
+        () {
+          final b = lead(g);
+          return {
+            ...b,
+            'title': _tw(tw, b['title']),
+            'author': _tw(tw, b['author']),
+            'status': _tw(tw, b['status']),
+            'tags': [for (final t in (b['tags'] as List).cast<String>()) tw(t)],
+            'cover': '/api/covers/${b['source']}/${b['id']}',
+            'sources': [
+              for (final x in g)
+                {
+                  'source': x['source'],
+                  'id': x['id'],
+                  'label': sources[x['source']]?.label ?? x['source'],
+                  'blocked': x['blocked'],
+                },
+            ],
+          };
+        }(),
     ];
     return _json({'type': 'results', 'items': items});
   }
 
-  Future<Response> _book(Request req, String id) async {
+  Future<Response> _book(Request req, String source, String id) async {
+    if (engines.forSource(source) == null) {
+      return _error(404, '不支援的來源：$source');
+    }
     final bookId = int.parse(id);
+    final fresh = req.url.queryParameters['fresh'] == '1';
     final NovelInfo info;
     try {
-      info = await novel(
-        bookId,
-        fresh: req.url.queryParameters['fresh'] == '1',
-      );
+      info = await novel(source, bookId, fresh: fresh);
     } catch (e) {
       return _error(502, '無法取得書籍資料：${_short(e)}');
     }
-    final states = volumeStates(db, bookId, info.volumes);
-    final quality = _volumeQuality(bookId);
-    final follow = db.select('SELECT * FROM follows WHERE book_id = ?', [
-      bookId,
+
+    // The same work in other sources; one failing source only hides itself.
+    final matches = {
+      for (final e in findMatches(db, source, bookId).entries)
+        if (engines.forSource(e.key) != null) e.key: e.value,
+    };
+    final others = <String, NovelInfo>{};
+    final otherErrors = <String, String>{};
+    await Future.wait([
+      for (final m in matches.values)
+        novel(m.book.source, m.book.id, fresh: fresh).then<void>(
+          (i) {
+            others[m.book.source] = i;
+          },
+          onError: (Object e) {
+            otherErrors[m.book.source] = _short(e);
+          },
+        ),
     ]);
-    // Upstream reads the last item of "字数|完结|已动画化", so prefer the
-    // index's 完结/连载 and keep upstream's value as a badge when it differs.
-    final indexed = db.select('SELECT status FROM books WHERE id = ?', [
-      bookId,
-    ]);
+    final all = {source: info, ...others};
+    final aligned = await alignVolumes(
+      primary: source,
+      volumes: {
+        for (final e in all.entries)
+          e.key: [for (final v in e.value.volumes) v.name],
+      },
+      titles: {for (final e in all.entries) e.key: e.value.title},
+    );
+    final states = {
+      for (final e in all.entries)
+        e.key: volumeStates(db, e.key, e.value.id, e.value.volumes),
+    };
+    final quality = {
+      for (final e in all.entries) e.key: _volumeQuality(e.key, e.value.id),
+    };
+    final byName = {
+      for (final e in all.entries)
+        e.key: {for (final v in e.value.volumes) v.name: v},
+    };
+    final preference = settings()['sourcePreference'] as String;
+
+    final follow = db.select(
+      'SELECT * FROM follows WHERE source = ? AND book_id = ?',
+      [source, bookId],
+    );
+    // bilinovel's page reads the last item of "字数|完结|已动画化", so prefer
+    // the index's 完结/连载 and keep the page's value as a badge.
+    final indexed = db.select(
+      'SELECT status FROM books WHERE source = ? AND id = ?',
+      [source, bookId],
+    );
     final serial = indexed.isEmpty ? '' : indexed.first['status'] as String;
     final status = serial.isEmpty ? info.status : serial;
     final badges = [
@@ -211,31 +327,62 @@ class Api {
       info.publisher,
       ...badges,
       ...info.tags,
-      for (final v in info.volumes) v.name,
+      for (final i in all.values) ...[
+        i.title,
+        for (final v in i.volumes) v.name,
+      ],
     ]);
+
+    Map<String, Object?> cell(String s, String name) {
+      final v = byName[s]![name]!;
+      final st = states[s]![name]!;
+      return {
+        'name': v.name,
+        'label': tw(v.name),
+        'chapterCount': v.chapterCount,
+        'hasIllustrations': v.hasIllustrations,
+        'downloaded': {'original': st.original, 'tw': st.tw},
+        'updated': st.updated,
+        'quality': quality[s]![name],
+      };
+    }
+
     return _json({
+      'source': source,
       'id': bookId,
       'title': tw(info.title),
+      'rawTitle': info.title,
       'author': tw(info.author),
       'status': tw(status),
       'badges': [for (final b in badges) tw(b)],
       'tags': [for (final t in info.tags) tw(t)],
       'intro': tw(info.description ?? ''),
       'publisher': info.publisher == null ? null : tw(info.publisher!),
-      'cover': '/api/covers/$bookId',
-      'volumes': [
-        for (final v in info.volumes)
+      'cover': '/api/covers/$source/$bookId',
+      'preference': preference,
+      'sources': [
+        _sourceJson(source, info, tw, null),
+        for (final m in matches.values)
           {
-            'name': v.name,
-            'label': tw(v.name),
-            'chapterCount': v.chapterCount,
-            'downloaded': {
-              'original': states[v.name]!.original,
-              'tw': states[v.name]!.tw,
+            ..._sourceJson(m.book.source, others[m.book.source], tw, m),
+            'error': ?otherErrors[m.book.source],
+            if (others[m.book.source] == null) 'id': m.book.id,
+          },
+      ],
+      'rows': [
+        for (final row in aligned)
+          {
+            'key': row.key,
+            'cells': {
+              for (final e in row.names.entries) e.key: cell(e.key, e.value),
             },
-            'updated': states[v.name]!.updated,
-            'hasIllustrations': v.hasIllustrations,
-            'quality': quality[v.name],
+            'preferred': preferredSource(preference, {
+              for (final e in row.names.entries)
+                e.key: (
+                  hasIllustrations: byName[e.key]![e.value]!.hasIllustrations,
+                  blocked: all[e.key]!.blocked,
+                ),
+            }, primary: source),
           },
       ],
       'follow': follow.isEmpty
@@ -247,13 +394,47 @@ class Api {
     });
   }
 
-  Future<Response> _cover(Request req, String id) async {
+  Map<String, Object?> _sourceJson(
+    String source,
+    NovelInfo? info,
+    String Function(String) tw,
+    WorkMatch? match,
+  ) => {
+    'source': source,
+    'label': sources[source]?.label ?? source,
+    'id': info?.id,
+    'title': info == null ? null : tw(info.title),
+    'blocked': info?.blocked ?? false,
+    'url': info == null ? null : sources[source]?.bookUrl(info.id),
+    'match': match?.kind.name,
+  };
+
+  Future<Response> _linkBook(Request req, String source, String id) async {
+    final body = await _body(req);
+    final other = parseBookRef('${body['url'] ?? ''}');
+    final otherSource = other?.source ?? body['otherSource'] as String?;
+    final otherId = other?.id ?? _intOf(body['otherId']);
+    if (otherSource == null || otherId == null || otherSource == source) {
+      return _error(400, '請提供另一個來源的書籍網址');
+    }
+    setWorkLink(
+      db,
+      (source: source, id: int.parse(id)),
+      (source: otherSource, id: otherId),
+      linked: body['linked'] != false,
+    );
+    return _json({'ok': true});
+  }
+
+  Future<Response> _cover(Request req, String source, String id) async {
     final bookId = int.parse(id);
-    final file = File(p.join(dataDir, 'cache', 'covers', '$bookId.img'));
+    final file = File(
+      p.join(dataDir, 'cache', 'covers', '$source-$bookId.img'),
+    );
     if (!file.existsSync()) {
-      var url = _bookCoverUrl(bookId);
+      var url = _bookCoverUrl(source, bookId);
       if (url == null || url.isEmpty) {
-        url = _novelCache[bookId]?.$2.coverUrl;
+        url = _novelCache['$source:$bookId']?.$2.coverUrl;
       }
       if (url == null || url.isEmpty) return Response.notFound(null);
       try {
@@ -261,7 +442,7 @@ class Api {
             .get(
               Uri.parse(url),
               headers: {
-                'Referer': 'https://www.bilinovel.com/',
+                'Referer': sources[source]?.referer ?? '',
                 'User-Agent':
                     'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 '
                     '(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36',
@@ -287,8 +468,11 @@ class Api {
     );
   }
 
-  String? _bookCoverUrl(int id) {
-    final rows = db.select('SELECT cover_url FROM books WHERE id = ?', [id]);
+  String? _bookCoverUrl(String source, int id) {
+    final rows = db.select(
+      'SELECT cover_url FROM books WHERE source = ? AND id = ?',
+      [source, id],
+    );
     return rows.isEmpty ? null : rows.first['cover_url'] as String;
   }
 
@@ -296,21 +480,26 @@ class Api {
 
   Future<Response> _createJob(Request req) async {
     final body = await _body(req);
-    final bookId = body['bookId'] is int
-        ? body['bookId'] as int
-        : int.tryParse('${body['bookId']}');
+    final source = body['source'] as String? ?? bilinovel;
+    final bookId = _intOf(body['bookId']);
     final volumes = (body['volumes'] as List?)?.whereType<String>().toList();
+    if (engines.forSource(source) == null) {
+      return _error(400, '不支援的來源：$source');
+    }
     if (bookId == null || volumes == null || volumes.isEmpty) {
       return _error(400, '請選擇至少一卷');
     }
-    String title;
-    try {
-      title = (await novel(bookId)).title;
-    } catch (_) {
-      title = '書號 $bookId';
+    var title = body['bookTitle'] as String?;
+    if (title == null || title.isEmpty) {
+      try {
+        title = (await novel(source, bookId)).title;
+      } catch (_) {
+        title = '書號 $bookId';
+      }
     }
     final id = runner.enqueue(
       NewJob(
+        source: source,
         bookId: bookId,
         bookTitle: title,
         volumes: volumes,
@@ -352,6 +541,8 @@ class Api {
     );
     return {
       'id': r['id'],
+      'source': r['source'],
+      'sourceLabel': sources[r['source']]?.label ?? r['source'],
       'bookId': r['book_id'],
       'bookTitle': _tw(tw, r['book_title']),
       'volumes': [
@@ -425,8 +616,8 @@ class Api {
 
   Future<Response> _library(Request _) async {
     final rows = db.select(
-      'SELECT MIN(id) id, book_id, book_title, file_path, variant, merged, '
-      'file_size, MAX(created_at) created_at, MAX(editions) editions, '
+      'SELECT MIN(id) id, source, book_id, book_title, file_path, variant, '
+      'merged, file_size, MAX(created_at) created_at, MAX(editions) editions, '
       'MAX(sources) sources, MAX(images) images, '
       'MAX(missing_images) missing_images, '
       "GROUP_CONCAT(volume_name, '\u0001') volumes "
@@ -435,10 +626,10 @@ class Api {
     // Books removed from the site index have no author; they still list.
     final authors = {
       for (final r in db.select(
-        'SELECT id, author FROM books WHERE id IN '
-        '(SELECT DISTINCT book_id FROM downloads)',
+        'SELECT source, id, author FROM books WHERE (source, id) IN '
+        '(SELECT DISTINCT source, book_id FROM downloads)',
       ))
-        r['id'] as int: r['author'] as String,
+        '${r['source']}:${r['id']}': r['author'] as String,
     };
     final tw = await display.lookup([
       ...authors.values,
@@ -447,20 +638,28 @@ class Api {
         ...(r['volumes'] as String).split('\u0001'),
       ],
     ]);
-    final books = <int, Map<String, Object?>>{};
+    // One entry per library folder: volumes of one work downloaded from
+    // different sources share it.
+    final books = <String, Map<String, Object?>>{};
     for (final r in rows) {
+      final folder = p.split(r['file_path'] as String).first;
+      final ref = '${r['source']}:${r['book_id']}';
       final book = books.putIfAbsent(
-        r['book_id'] as int,
+        folder,
         () => {
+          'key': folder,
+          'source': r['source'],
           'bookId': r['book_id'],
-          'bookTitle': _tw(tw, r['book_title']),
-          'author': _tw(tw, authors[r['book_id']]),
-          'cover': '/api/covers/${r['book_id']}',
+          'bookTitle': folder,
+          'author': _tw(tw, authors[ref]),
+          'cover': '/api/covers/${r['source']}/${r['book_id']}',
           'files': [],
         },
       );
       (book['files'] as List).add({
         'id': r['id'],
+        'source': r['source'],
+        'sourceLabel': sources[r['source']]?.label ?? r['source'],
         'volumes': [
           for (final v in (r['volumes'] as String).split('\u0001')) tw(v),
         ],
@@ -477,14 +676,14 @@ class Api {
 
   /// Quality of the newest analysed single-volume file of each volume; a
   /// merged file's numbers cover the whole book, so they are left out.
-  Map<String, Map<String, Object?>> _volumeQuality(int bookId) {
+  Map<String, Map<String, Object?>> _volumeQuality(String source, int bookId) {
     final result = <String, Map<String, Object?>>{};
     for (final r in db.select(
       'SELECT volume_name, editions, sources, images, missing_images '
-      'FROM downloads WHERE book_id = ? AND merged = 0 '
+      'FROM downloads WHERE source = ? AND book_id = ? AND merged = 0 '
       'AND images IS NOT NULL '
       'ORDER BY created_at DESC, id DESC',
-      [bookId],
+      [source, bookId],
     )) {
       result.putIfAbsent(r['volume_name'] as String, () => _qualityJson(r)!);
     }
@@ -611,7 +810,7 @@ class Api {
 
   Future<Response> _listFollows(Request _) async {
     final rows = db.select(
-      'SELECT * FROM follows ORDER BY has_update DESC, book_title',
+      'SELECT * FROM follows ORDER BY has_update DESC, book_title, source',
     );
     final tw = await display.lookup([
       for (final r in rows) ...[
@@ -624,6 +823,8 @@ class Api {
       'follows': [
         for (final r in rows)
           {
+            'source': r['source'],
+            'sourceLabel': sources[r['source']]?.label ?? r['source'],
             'bookId': r['book_id'],
             'bookTitle': _tw(tw, r['book_title']),
             'autoDownload': r['auto_download'] == 1,
@@ -641,21 +842,27 @@ class Api {
     return _json({'ok': true});
   }
 
-  Future<Response> _putFollow(Request req, String id) async {
+  Future<Response> _putFollow(Request req, String source, String id) async {
+    if (engines.forSource(source) == null) {
+      return _error(404, '不支援的來源：$source');
+    }
     final bookId = int.parse(id);
     final body = await _body(req);
-    String title;
-    try {
-      title = (await novel(bookId)).title;
-    } catch (_) {
-      title = '書號 $bookId';
+    var title = body['bookTitle'] as String?;
+    if (title == null || title.isEmpty) {
+      try {
+        title = (await novel(source, bookId)).title;
+      } catch (_) {
+        title = '書號 $bookId';
+      }
     }
     db.execute(
-      'INSERT INTO follows (book_id, book_title, auto_download, traditional) '
-      'VALUES (?, ?, ?, ?) ON CONFLICT(book_id) DO UPDATE SET '
-      'auto_download = excluded.auto_download, traditional = excluded.traditional, '
-      'book_title = excluded.book_title',
+      'INSERT INTO follows (source, book_id, book_title, auto_download, '
+      'traditional) VALUES (?, ?, ?, ?, ?) ON CONFLICT(source, book_id) DO '
+      'UPDATE SET auto_download = excluded.auto_download, '
+      'traditional = excluded.traditional, book_title = excluded.book_title',
       [
+        source,
         bookId,
         title,
         body['autoDownload'] == true ? 1 : 0,
@@ -668,19 +875,25 @@ class Api {
     });
   }
 
-  Response _deleteFollow(Request _, String id) {
-    db.execute('DELETE FROM follows WHERE book_id = ?', [int.parse(id)]);
+  Response _deleteFollow(Request _, String source, String id) {
+    db.execute('DELETE FROM follows WHERE source = ? AND book_id = ?', [
+      source,
+      int.parse(id),
+    ]);
     return _json({'ok': true});
   }
 
-  Response _ackFollow(Request _, String id) {
+  Response _ackFollow(Request _, String source, String id) {
     db.execute(
-      "UPDATE follows SET has_update = 0, update_summary = '' WHERE book_id = ?",
-      [int.parse(id)],
+      "UPDATE follows SET has_update = 0, update_summary = '' "
+      'WHERE source = ? AND book_id = ?',
+      [source, int.parse(id)],
     );
     return _json({'ok': true});
   }
 }
+
+int? _intOf(Object? v) => v is int ? v : int.tryParse('${v ?? ''}');
 
 List<int> _ids(Object? raw) => [
   if (raw is List)

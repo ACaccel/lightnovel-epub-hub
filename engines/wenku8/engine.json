@@ -1,0 +1,13 @@
+{
+  "id": "wenku8",
+  "name": "mojimoon/wenku8",
+  "sources": ["wenku8"],
+  "upstream": {
+    "repo": "https://github.com/mojimoon/wenku8",
+    "ref": "abf6dff386c84e8d0cf84fb30cc857014146a82c",
+    "license": "MIT"
+  },
+  "runtime": "python",
+  "command": ["{dir}/venv/bin/python", "{dir}/adapter.py"],
+  "capabilities": ["info", "download", "probe", "selftest"]
+}

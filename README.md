@@ -1,8 +1,9 @@
 # bili-novel-server
 
-Self-hosted web service for searching 嗶哩輕小說 (bilinovel / linovelib) and downloading light novels as EPUB. It wraps the unmodified [bili_novel_packer](https://github.com/Montaro2017/bili_novel_packer) library and adds:
+Self-hosted web service for searching light novels on 嗶哩輕小說 (bilinovel / linovelib) and 輕小說文庫 (wenku8) and downloading them as EPUB. Downloading is delegated to unmodified open-source tools wrapped as **engines** ([docs/engines.md](docs/engines.md)): [bili_novel_packer](https://github.com/Montaro2017/bili_novel_packer) for bilinovel and [mojimoon/wenku8](https://github.com/mojimoon/wenku8) for wenku8. Why these tools: [docs/sources.md](docs/sources.md). The server adds:
 
-- **Local search**: an index of the site's book list (~5,500 books). The site's own search requires a captcha.
+- **Local search across sources**: an index of each site's books (bilinovel ~5,500, wenku8 ~4,000). Results are merged per work and show which sources have it. The sites' own search needs a captcha or a login.
+- **One book page for both sites**: the same work is matched across sources (title, author, aliases; correctable by hand), and volumes are aligned by number. Each volume can be downloaded from either source. By default wenku8 is chosen when it has the volume with an illustration chapter, since its scans are larger (setting `sourcePreference`). Copyright-withdrawn wenku8 books are flagged and never preferred.
 - **Traditional by default**: OpenCC `s2tw` (Taiwan glyphs, no phrase rewriting); books already in Traditional are left as is. Untick per download for Simplified.
 - **Traditional UI**: titles, tags, intros and volume names are shown through `s2tw` (display only; requests keep the site's original names).
 - **Download state**: skips volumes already downloaded and flags volumes whose chapter list changed.
@@ -13,13 +14,14 @@ Self-hosted web service for searching 嗶哩輕小說 (bilinovel / linovelib) an
 - **Series**: volumes upstream leaves out of the series (上冊, 短篇集, 後日談 and similar names) get `calibre:series` set to the book title, without an index. Merged files get none.
 - **Management**: retry failed jobs (unfinished volumes only), bulk-clear job records, and multi-select library files to delete or download as one ZIP.
 - **Queue and library views**: drag queued jobs (or use the arrow keys on the handle) to change the download order; sort the library by download time, title, author, file count or size, and switch between the list and a cover grid. Both library choices are remembered per browser.
-- **Upstream release notice** in the UI.
+- **Parallel sources**: one download runs per source at a time, so a wenku8 job does not wait behind a bilinovel one.
+- **Upstream release notice** in the UI (bili_novel_packer).
 - **Chapter headings** are always added: the site's chapter bodies have none.
 
 ## Run
 
 ```bash
-docker compose build            # or scripts/update.sh for upstream bumps
+docker compose build            # or scripts/update.sh for engine bumps
 docker compose up -d
 sudo tailscale serve --bg --https=8445 http://127.0.0.1:8445
 ```
@@ -32,8 +34,8 @@ Data lives in `./data`:
 
 | Path | Contents |
 |---|---|
-| `app.db` | SQLite: index, jobs, downloads, follows, settings |
-| `library/<book>/` | EPUBs; folder name always Traditional, file name follows content (Simplified gets `（簡）` on a clash) |
+| `app.db` | SQLite: per-source index, cross-source links, jobs, downloads, follows, settings |
+| `library/<book>/` | EPUBs; one folder per work whatever the source; folder name always Traditional, file name follows content (Simplified gets `（簡）` on a clash) |
 | `jobs/<id>/` | Per-job log, kept 7 days |
 | `cache/covers/` | Cover cache |
 | `logs/` | Upstream log |
@@ -46,31 +48,37 @@ Data lives in `./data`:
 | `DATA_DIR` | `data` | Data root |
 | `WEB_DIR` | `web` | Static UI |
 | `JOB_BIN` | `dart run bin/job.dart` | Job executable |
+| `ENGINES_DIR` | `engines` (image: `/app/engines`) | Engine manifests and runtimes |
+| `WENKU8_COOKIE` | unset | Optional wenku8 cookie; not needed for book pages and downloads |
 | `UPSTREAM_VERSION` / `UPSTREAM_VERSION_FILE` | from image | Pinned upstream tag shown in the UI |
 | `UPSTREAM_CHECK` | on | `0` disables the daily GitHub tag lookup |
 | `OPENCC_BIN` | `opencc` | OpenCC CLI |
 
-## Updating upstream
+## Updating engines
 
-The upstream tag is pinned in `pubspec.yaml`, and the resolved commit is recorded in `pubspec.lock`.
+Each engine pins its upstream: bilinovel in `pubspec.yaml` (resolved commit in `pubspec.lock`), wenku8 in `engines/wenku8/engine.json`.
 
 ```bash
-scripts/update.sh v0.2.53   # bump, build, smoke-test, swap, commit
+scripts/update.sh bilinovel v0.2.53   # bump, build, smoke-test, swap, commit
+scripts/update.sh wenku8 <commit>
 git push
-scripts/rollback.sh         # back to the previous image if needed
+scripts/rollback.sh                   # back to the previous image if needed
 ```
 
 `update.sh` stops before touching the running service if any of these fail:
 
-- the adapter no longer compiles against the new upstream;
-- the smoke test fails (it fetches book 1000's metadata and checks OpenCC and SQLite).
+- the bilinovel adapter no longer compiles against the new upstream;
+- the smoke test fails. It runs every engine's offline `selftest`, looks up one known book per source, and checks OpenCC and SQLite.
+
+If an upstream changed its API, fix only that engine's adapter (`lib/upstream/adapter.dart` or `engines/<id>/adapter.py`).
 
 ## Design
 
-- `lib/upstream/adapter.dart` is the only file that imports upstream. It uses only the public `BiliNovelSource`, `NovelPacker`, `PackOption` and model classes.
-- Each download runs as a separate process (`bin/job.dart`) in its own work directory. Upstream writes to the cwd and stdout and uses a global logger, so a separate process keeps that away from the server. Progress is reported through prefixed JSON lines on stdout.
-- Jobs run one at a time. Upstream already rate-limits, at 15 text requests and 10 image requests per minute.
-- The catalog index crawls `/wenku/lastupdate_*` pages at one page per 6 s. After that it refreshes incrementally every day.
+- **Engines** ([docs/engines.md](docs/engines.md)): every download tool runs as its own process behind one command-line protocol (`info`, `download`, optional `probe`). Each engine has its own runtime and pinned version, so adding or updating one touches only its directory. `lib/upstream/adapter.dart` is the only file that imports bili_novel_packer; `engines/wenku8/adapter.py` is the only code that touches mojimoon/wenku8.
+- **Jobs**: each download runs `bin/job.dart` in its own work directory. It drives the engine, then post-processes every EPUB with `lib/epub/` (Traditional conversion, layout, quality labels), whatever the source. Progress reaches the server as prefixed JSON lines on stdout.
+- **Concurrency**: at most one job per source. bili_novel_packer rate-limits itself to 15 text and 10 image requests per minute; mojimoon/wenku8 paces requests and backs off on HTTP 429.
+- **Catalogs**: bilinovel's listing pages are crawled at one page per 6 s, then refreshed daily. wenku8 lists books only to logged-in users, so its index probes book pages one id at a time through the engine (about 2 s each). The first pass takes a few hours; new ids are checked daily and everything again weekly.
+- **Matching**: books share a work key (normalized title without a trailing alias). Failing that, the same author and one title containing the other count as a match. Manual links and unlinks are kept in `work_links`.
 
 ## Development
 

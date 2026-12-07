@@ -1,0 +1,36 @@
+{
+  "id": "1",
+  "title": "文学少女",
+  "author": "野村美月",
+  "status": "已完结",
+  "tags": [
+    "校园",
+    "悬疑",
+    "青春",
+    "恋爱"
+  ],
+  "publisher": "Fami通文库",
+  "description": "一所高中的文艺社只有两位成员──擅长写作的男主角社员井上心叶和爱吃书纸的怪物文学少女社长天野远子。他们有一天收到学妹竹田千爱的恋爱咨询，由此被牵进十年前「人间失格」的神秘死亡事件。心叶帮忙解决竹田的恋爱问题期间，发现越来越多的疑问和关于人间失格事件的资料。天野远子凭著对作品的理解以纯文学的想象推理解明十年前的事件。可是到此为止事件尚未完结，第二位人间失格和这次事件的肇事者终于浮现……",
+  "coverUrl": "http://img.wenku8.com/image/0/1/1s.jpg",
+  "blocked": false,
+  "volumes": [
+    {
+      "name": "第一卷 渴望死亡的小丑",
+      "chapterCount": 10,
+      "key": "7853d0768da362f756878581ae421ef27f58e086",
+      "hasIllustrations": true
+    },
+    {
+      "name": "第二卷 渴求真爱的幽灵",
+      "chapterCount": 12,
+      "key": "b579b486c4f9538cf9460ec8d64da69d12f80f2a",
+      "hasIllustrations": true
+    },
+    {
+      "name": "短篇",
+      "chapterCount": 15,
+      "key": "26269eb3e8e42abab5ab176fa896c8bbf2f51f15",
+      "hasIllustrations": false
+    }
+  ]
+}

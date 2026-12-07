@@ -117,7 +117,13 @@ const state = {
   libView: lsGet('libView') === 'grid' ? 'grid' : 'list',
 };
 
-const settings = () => state.status?.settings || { defaultMerge: false };
+const settings = () => state.status?.settings || { defaultMerge: false, sourcePreference: 'wenku8-when-illustrated' };
+
+// Short source names for chips; full names come from /api/status.
+const SOURCE_SHORT = { bilinovel: '嗶哩', wenku8: '文庫' };
+const sourceShort = (s) => SOURCE_SHORT[s] || s;
+const bookHref = (source, id) => `#/book/${encodeURIComponent(source)}/${encodeURIComponent(id)}`;
+const sourceChip = (s, label) => h('span', { class: 'chip src', title: label || '' }, sourceShort(s));
 
 // ---------- routing ----------
 
@@ -129,7 +135,11 @@ function parseHash() {
   const [path, query = ''] = raw.split('?');
   const parts = path.split('/');
   const params = new URLSearchParams(query);
-  if (parts[0] === 'book' && parts[1]) return { book: decodeURIComponent(parts[1]) };
+  if (parts[0] === 'book' && parts[1]) {
+    // Links from before multiple sources were bilinovel ids only.
+    const [source, id] = parts[2] ? [parts[1], parts[2]] : ['bilinovel', parts[1]];
+    return { book: `${decodeURIComponent(source)}/${decodeURIComponent(id)}` };
+  }
   return { tab: TABS.includes(parts[0]) ? parts[0] : 'search', q: params.get('q') || '' };
 }
 
@@ -184,26 +194,29 @@ function renderStatus() {
   badge('#badge-jobs', s.counts?.activeJobs);
   badge('#badge-follows', s.counts?.followUpdates);
 
-  const ix = s.index || {};
+  // One line per source whose index is being built or failed.
   const line = $('#index-line');
-  line.classList.remove('warn');
-  if (ix.state === 'building' || ix.state === 'updating') {
-    line.hidden = false;
-    line.textContent = `書目索引建立中 ${ix.pagesDone}/${ix.pagesTotal} 頁，已可搜尋 ${ix.bookCount} 本`;
-  } else if (ix.state === 'error') {
-    line.hidden = false;
-    line.classList.add('warn');
-    line.textContent = `書目索引更新失敗${ix.error ? '：' + ix.error : ''}，目前可搜尋 ${ix.bookCount || 0} 本`;
-  } else {
-    line.hidden = true;
+  const notes = [];
+  let warn = false;
+  for (const ix of Object.values(s.indexes || {})) {
+    if (ix.state === 'building' || ix.state === 'updating') {
+      const unit = ix.pagesTotal > 1000 ? '個書號' : '頁';
+      notes.push(`${ix.label}書目更新中 ${ix.pagesDone}/${ix.pagesTotal} ${unit}，已收錄 ${ix.bookCount} 本`);
+    } else if (ix.state === 'error') {
+      warn = true;
+      notes.push(`${ix.label}書目更新失敗${ix.error ? '：' + ix.error : ''}，目前收錄 ${ix.bookCount || 0} 本`);
+    }
   }
+  line.classList.toggle('warn', warn);
+  line.hidden = !notes.length;
+  line.textContent = notes.join('　');
 
   const up = s.upstream;
   const banner = $('#banner');
   if (up?.updateAvailable && up.latest && lsGet('dismissedUpdate') !== up.latest) {
     banner.hidden = false;
     clear(banner,
-      h('span', {}, `bili_novel_packer 有新版本 ${up.latest}（目前 ${up.current}）。在伺服器執行 scripts/update.sh ${up.latest} 更新。`),
+      h('span', {}, `bili_novel_packer 有新版本 ${up.latest}（目前 ${up.current}）。在伺服器執行 scripts/update.sh bilinovel ${up.latest} 更新。`),
       h('button', { type: 'button', 'aria-label': '關閉提示', onclick: () => { lsSet('dismissedUpdate', up.latest); banner.hidden = true; } }, '×'));
   } else {
     banner.hidden = true;
@@ -237,12 +250,12 @@ async function runSearch(q, { openFirst = false } = {}) {
     if (res.type === 'book') {
       state.results = null;
       renderSearch();
-      location.hash = `#/book/${encodeURIComponent(res.id)}`;
+      location.hash = bookHref(res.source, res.id);
       return;
     }
     state.results = res.items || [];
     renderSearch();
-    if (openFirst && state.results.length) location.hash = `#/book/${encodeURIComponent(state.results[0].id)}`;
+    if (openFirst && state.results.length) location.hash = resultHref(state.results[0]);
   } catch (e) {
     if (seq !== searchSeq) return;
     state.searching = false;
@@ -257,6 +270,14 @@ function coverImg(book, cls = 'cover') {
   return img;
 }
 
+// A result opens in bilinovel when it has the work (richer metadata).
+function resultHref(b) {
+  const src = b.sources?.find((x) => x.source === 'bilinovel') || b.sources?.[0] || b;
+  return bookHref(src.source, src.id);
+}
+
+const resultKey = (b) => resultHref(b).replace('#/book/', '');
+
 function renderSearch(error) {
   const view = $('#view-search');
   if (error) return clear(view, h('div', { class: 'empty' }, error));
@@ -268,13 +289,14 @@ function renderSearch(error) {
   }
   if (!state.results.length) return clear(view, h('div', { class: 'empty' }, '找不到符合的書'));
   clear(view, h('ul', { class: 'results' }, state.results.map((b) => h('li', {},
-    h('a', { class: 'card book-card' + (String(b.id) === state.bookId ? ' active' : ''), href: `#/book/${encodeURIComponent(b.id)}` },
+    h('a', { class: 'card book-card' + (decodeURIComponent(resultKey(b)) === state.bookId ? ' active' : ''), href: resultHref(b) },
       coverImg(b),
       h('div', { class: 'info' },
         h('div', { class: 't' }, b.title),
         h('div', { class: 'meta' }, [b.author, fmtWords(b.words)].filter(Boolean).join(' · ')),
         h('div', { class: 'chips' },
           statusBadges(b.status),
+          (b.sources || []).map((x) => h('span', { class: 'chip src' + (x.blocked ? ' blocked' : ''), title: x.blocked ? `${x.label}（已因版權下架）` : x.label }, sourceShort(x.source))),
           (b.tags || []).slice(0, 3).map((t) => h('span', { class: 'chip' }, t)))))))));
 }
 
@@ -311,7 +333,7 @@ function syncPanel() {
   }
   if (bk && bk.id === id) return;
   if (panel.hidden) lastFocus = document.activeElement;
-  bk = { id, data: null, selected: new Set(), touched: false, opts: null, error: null, introOpen: false };
+  bk = { id, data: null, selected: new Set(), choice: new Map(), touched: false, opts: null, error: null, introOpen: false, linkOpen: false };
   panel.hidden = false;
   document.body.classList.add('has-panel');
   document.body.style.overflow = window.matchMedia('(min-width: 900px)').matches ? '' : 'hidden';
@@ -329,11 +351,13 @@ async function loadBook() {
   renderPanel();
   panel.focus({ preventScroll: true });
   try {
-    const data = await api(`/api/books/${encodeURIComponent(session.id)}`, { quiet: true });
+    const [source, id] = session.id.split('/');
+    const data = await api(`/api/books/${encodeURIComponent(source)}/${encodeURIComponent(id)}`, { quiet: true });
     if (bk !== session) return;
     session.data = data;
     const s = settings();
     session.opts = { merge: s.defaultMerge, traditional: true };
+    session.choice = new Map(data.rows.map((r) => [r.key, r.preferred]));
     applyDefaultSelection();
   } catch (e) {
     if (bk !== session) return;
@@ -344,9 +368,18 @@ async function loadBook() {
 
 function targetVariant() { return bk.opts.traditional ? 'tw' : 'original'; }
 
+// The cell a row downloads from: the user's pick, else the preferred source.
+function chosenCell(row) {
+  const src = bk.choice.get(row.key);
+  return [src, row.cells[src]];
+}
+
+// A row counts as downloaded when any source's copy of it is.
+const rowDownloaded = (row, v) => Object.values(row.cells).some((c) => c.downloaded?.[v]);
+
 function applyDefaultSelection() {
   const v = targetVariant();
-  bk.selected = new Set(bk.data.volumes.filter((x) => !x.downloaded?.[v] || x.updated).map((x) => x.name));
+  bk.selected = new Set(bk.data.rows.filter((r) => !rowDownloaded(r, v) || chosenCell(r)[1].updated).map((r) => r.key));
 }
 
 function panelHead() {
@@ -380,35 +413,55 @@ function renderPanel() {
   const dlBtn = h('button', { type: 'button', class: 'btn primary' });
   const mergeInput = h('input', { type: 'checkbox' });
   const mergeLabel = h('label', { class: 'switch' }, mergeInput, h('span', {}, '合併成單一檔案'));
+  const sourceInfo = Object.fromEntries(d.sources.map((x) => [x.source, x]));
 
   const refresh = () => {
     const n = bk.selected.size;
-    for (const [name, cb] of checks) cb.checked = bk.selected.has(name);
-    countEl.textContent = `已選 ${n} / ${d.volumes.length} 卷`;
+    for (const [key, cb] of checks) cb.checked = bk.selected.has(key);
+    countEl.textContent = `已選 ${n} / ${d.rows.length} 卷`;
     dlBtn.textContent = `下載 ${n} 卷`;
     dlBtn.disabled = n === 0;
     mergeInput.disabled = n < 2;
     mergeInput.checked = n >= 2 && bk.opts.merge;
   };
-  const select = (pred) => { bk.touched = true; bk.selected = new Set(d.volumes.filter(pred).map((v) => v.name)); refresh(); };
+  const select = (pred) => { bk.touched = true; bk.selected = new Set(d.rows.filter(pred).map((r) => r.key)); refresh(); };
 
-  const volRow = (v) => {
+  const volRow = (row) => {
     const cb = h('input', { type: 'checkbox', onchange: () => {
       bk.touched = true;
-      if (cb.checked) bk.selected.add(v.name); else bk.selected.delete(v.name);
+      if (cb.checked) bk.selected.add(row.key); else bk.selected.delete(row.key);
       refresh();
     } });
-    checks.set(v.name, cb);
-    const dl = v.downloaded || {};
-    const got = dl.tw ? '已下載' : dl.original ? '已下載簡體' : '';
-    return h('li', {}, h('label', {}, cb,
-      h('span', { class: 'name' }, v.label || v.name, h('span', { class: 'count' }, `  ${v.chapterCount} 章`)),
-      got ? h('span', { class: 'chip ok' }, got) : null,
-      v.updated ? h('span', { class: 'chip warn' }, '有更新') : null,
-      qualityChips(v.quality),
-      v.hasIllustrations === false
-        ? h('span', { class: 'chip', title: '目錄裡沒有插圖章節，這卷多半沒有插圖（常見於網譯 web 版）' }, '無插圖章節')
-        : null));
+    checks.set(row.key, cb);
+    const li = h('li', {});
+    const draw = () => {
+      const [src, v] = chosenCell(row);
+      const dl = v.downloaded || {};
+      const got = dl.tw ? '已下載' : dl.original ? '已下載簡體' : '';
+      const elsewhere = !got && rowDownloaded(row, targetVariant()) ? '已從其他來源下載' : '';
+      const srcs = Object.keys(row.cells);
+      // One button per source when several have this volume.
+      const picker = srcs.length > 1
+        ? h('span', { class: 'seg src-pick', role: 'group', 'aria-label': '下載來源' }, srcs.map((x) => h('button', {
+            type: 'button', class: x === src ? 'on' : '', 'aria-pressed': String(x === src),
+            title: `${sourceInfo[x]?.label || x}：${row.cells[x].chapterCount} 章${row.cells[x].hasIllustrations ? '' : '，無插圖章節'}${sourceInfo[x]?.blocked ? '，已因版權下架' : ''}`,
+            onclick: (e) => { e.preventDefault(); bk.choice.set(row.key, x); draw(); },
+          }, sourceShort(x))))
+        : sourceChip(src, sourceInfo[src]?.label);
+      clear(li, h('label', {}, cb,
+        h('span', { class: 'name' }, v.label || v.name, h('span', { class: 'count' }, `  ${v.chapterCount} 章`)),
+        picker,
+        got ? h('span', { class: 'chip ok' }, got) : elsewhere ? h('span', { class: 'chip ok' }, elsewhere) : null,
+        v.updated ? h('span', { class: 'chip warn' }, '有更新') : null,
+        qualityChips(v.quality),
+        sourceInfo[src]?.blocked ? h('span', { class: 'chip danger', title: '這個來源已因版權問題下架正文' }, '已下架') : null,
+        v.hasIllustrations === false
+          ? h('span', { class: 'chip', title: '目錄裡沒有插圖章節，這卷多半沒有插圖（常見於網譯 web 版）' }, '無插圖章節')
+          : null));
+      cb.checked = bk.selected.has(row.key);
+    };
+    draw();
+    return li;
   };
 
   const opt = (key, label) => {
@@ -421,19 +474,51 @@ function renderPanel() {
   };
   mergeInput.addEventListener('change', () => { bk.opts.merge = mergeInput.checked; });
 
+  // One job per source: an engine downloads from one site only.
   dlBtn.addEventListener('click', async () => {
-    const volumes = d.volumes.filter((v) => bk.selected.has(v.name)).map((v) => v.name);
+    const bySource = new Map();
+    for (const row of d.rows) {
+      if (!bk.selected.has(row.key)) continue;
+      const [src, cell] = chosenCell(row);
+      if (!bySource.has(src)) bySource.set(src, []);
+      bySource.get(src).push(cell.name);
+    }
     dlBtn.disabled = true;
     try {
-      await api('/api/jobs', { method: 'POST', body: {
-        bookId: d.id, volumes, merge: bk.opts.merge && volumes.length > 1,
-        traditional: bk.opts.traditional,
-      } });
-      toast('已加入下載佇列', 'ok', { href: '#/jobs', text: '查看' });
+      for (const [src, volumes] of bySource) {
+        await api('/api/jobs', { method: 'POST', body: {
+          source: src, bookId: sourceInfo[src].id, bookTitle: d.rawTitle, volumes,
+          merge: bk.opts.merge && volumes.length > 1, traditional: bk.opts.traditional,
+        } });
+      }
+      const note = bySource.size > 1 && bk.opts.merge ? '（不同來源的卷會各自合併）' : '';
+      toast(`已加入下載佇列${note}`, 'ok', { href: '#/jobs', text: '查看' });
       loadJobs();
     } catch { /* toast already shown */ }
     refresh();
   });
+
+  // Other sources of this work, with manual corrections of the match.
+  const otherSources = d.sources.slice(1);
+  const linkInput = h('input', { type: 'url', placeholder: '貼上另一個來源的書籍網址', 'aria-label': '另一個來源的書籍網址' });
+  const linkBook = async (body) => {
+    try {
+      await api(`/api/books/${encodeURIComponent(d.source)}/${encodeURIComponent(d.id)}/link`, { method: 'POST', body });
+      bk.data = null; bk.linkOpen = false; loadBook();
+    } catch { /* toasted */ }
+  };
+  const sourcesBox = h('div', { class: 'sources-box' },
+    h('span', { class: 'muted small' }, '來源：'),
+    d.sources.map((x, i) => h('span', { class: 'src-item' },
+      x.url ? h('a', { class: 'ext', href: x.url, target: '_blank', rel: 'noopener', title: x.title || '' }, x.label, ' ↗') : x.label,
+      x.blocked ? h('span', { class: 'chip danger' }, '已下架') : null,
+      x.error ? h('span', { class: 'chip warn', title: x.error }, '讀取失敗') : null,
+      i > 0 ? h('button', { type: 'button', class: 'btn link small', title: '自動比對錯了：這不是同一本書',
+        onclick: () => { if (confirm(`「${x.label}」的這本書不是同一本？`)) linkBook({ otherSource: x.source, otherId: x.id, linked: false }); } }, '不是這本') : null)),
+    h('button', { type: 'button', class: 'btn link small', onclick: () => { bk.linkOpen = !bk.linkOpen; renderPanel(); } },
+      otherSources.length ? '改連結' : '手動連結其他來源'),
+    bk.linkOpen ? h('form', { class: 'link-form', onsubmit: (e) => { e.preventDefault(); if (linkInput.value.trim()) linkBook({ url: linkInput.value.trim(), linked: true }); } },
+      linkInput, h('button', { type: 'submit', class: 'btn small' }, '連結')) : null);
 
   // Follow controls
   const followCb = h('input', { type: 'checkbox', checked: !!d.follow });
@@ -441,10 +526,10 @@ function renderPanel() {
   const saveFollow = async () => {
     try {
       if (followCb.checked) {
-        d.follow = await api(`/api/follows/${encodeURIComponent(d.id)}`, { method: 'PUT',
-          body: { autoDownload: autoCb.checked, traditional: bk.opts.traditional } });
+        d.follow = await api(`/api/follows/${encodeURIComponent(d.source)}/${encodeURIComponent(d.id)}`, { method: 'PUT',
+          body: { autoDownload: autoCb.checked, traditional: bk.opts.traditional, bookTitle: d.rawTitle } });
       } else {
-        await api(`/api/follows/${encodeURIComponent(d.id)}`, { method: 'DELETE' });
+        await api(`/api/follows/${encodeURIComponent(d.source)}/${encodeURIComponent(d.id)}`, { method: 'DELETE' });
         d.follow = null;
       }
     } catch {
@@ -475,24 +560,24 @@ function renderPanel() {
       coverImg(d, 'cover'),
       h('div', { style: 'min-width:0' },
         h('h2', {}, d.title),
-        h('div', { class: 'muted small', style: 'margin-bottom:6px' }, [d.author, d.publisher].filter(Boolean).join(' · '),
-          h('a', { class: 'ext', href: `https://www.bilinovel.com/novel/${encodeURIComponent(d.id)}.html`, target: '_blank', rel: 'noopener' }, '在網站查看 ↗')),
+        h('div', { class: 'muted small', style: 'margin-bottom:6px' }, [d.author, d.publisher].filter(Boolean).join(' · ')),
         h('div', { class: 'chips' },
           statusBadges(d.status, d.badges),
           (d.tags || []).map((t) => h('span', { class: 'chip' }, t))))),
     d.intro ? [intro, introBtn] : null,
+    sourcesBox,
     h('div', { class: 'follow-box' },
-      h('label', { class: 'switch' }, followCb, h('span', {}, '追蹤更新')),
+      h('label', { class: 'switch' }, followCb, h('span', {}, `追蹤更新（${sourceShort(d.source)}）`)),
       h('label', { class: 'switch sub' }, autoCb, h('span', {}, '自動下載新卷'))),
     h('div', { class: 'sec-head' },
       h('h3', {}, '分卷'), countEl,
       h('button', { type: 'button', class: 'btn link small', onclick: () => select(() => true) }, '全選'),
       h('button', { type: 'button', class: 'btn link small', onclick: () => {
         const v = targetVariant();
-        select((x) => !x.downloaded?.[v]);
+        select((r) => !rowDownloaded(r, v));
       } }, '只選未下載'),
       h('button', { type: 'button', class: 'btn link small', onclick: () => select(() => false) }, '清除')),
-    h('ul', { class: 'vols' }, d.volumes.map(volRow)),
+    h('ul', { class: 'vols' }, d.rows.map(volRow)),
     // Options live in the sticky bar so they stay visible next to the button
     // even when the volume list is long.
     h('div', { class: 'dl-bar' },
@@ -684,13 +769,14 @@ function volumeSummary(j) {
 
 function jobTags(j) {
   return [
+    sourceChip(j.source, j.sourceLabel),
     j.traditional ? null : h('span', { class: 'chip' }, '簡'),
     j.merge ? h('span', { class: 'chip' }, '合併') : null,
     j.origin === 'follow' ? h('span', { class: 'chip' }, '自動') : null,
   ];
 }
 
-const bookLink = (j) => h('a', { class: 'title', href: `#/book/${encodeURIComponent(j.bookId)}`, title: '開啟書籍' }, j.bookTitle);
+const bookLink = (j) => h('a', { class: 'title', href: bookHref(j.source, j.bookId), title: '開啟書籍' }, j.bookTitle);
 
 function activeJob(j, active) {
   const pct = j.progressTotal ? Math.min(100, Math.round((j.progressDone / j.progressTotal) * 100)) : 0;
@@ -914,7 +1000,7 @@ function libBook(b, autoOpen, rerender, tile = false) {
   const size = b.files.reduce((n, f) => n + (f.size || 0), 0);
   const sizeChip = h('span', { class: 'chip lib-size' }, `${b.files.length} 個檔案 · ${fmtSize(size)}`);
   const actions = [
-    h('a', { class: 'btn small', href: `#/book/${encodeURIComponent(b.bookId)}` }, '開啟書籍'),
+    h('a', { class: 'btn small', href: bookHref(b.source, b.bookId) }, '開啟書籍'),
     h('button', { type: 'button', class: 'btn small danger', onclick: () => deleteFiles(ids, `刪除「${b.bookTitle}」的 ${ids.length} 個檔案？`) }, '刪除這本'),
   ];
   const summary = tile
@@ -924,7 +1010,7 @@ function libBook(b, autoOpen, rerender, tile = false) {
           h('span', { class: 't' }, b.bookTitle),
           h('span', { class: 'tile-meta' }, `${b.files.length} 個檔案`)))
     : h('summary', {}, bookCb, h('span', { class: 't' }, b.bookTitle), sizeChip, actions);
-  const details = h('details', { class: tile ? 'lib tile' : 'lib', open: autoOpen || state.libOpen.has(b.bookId) },
+  const details = h('details', { class: tile ? 'lib tile' : 'lib', open: autoOpen || state.libOpen.has(b.key) },
     summary,
     tile ? h('div', { class: 'tile-actions' }, sizeChip, actions) : null,
     b.files.map((f) => {
@@ -935,12 +1021,13 @@ function libBook(b, autoOpen, rerender, tile = false) {
           h('div', { class: 'f-name' },
             f.merged ? '合併檔　' : '', f.volumes.join('、'),
             h('div', { class: 'f-meta' }, [fmtSize(f.size), fmtDate(f.createdAt), f.quality ? `插圖 ${f.quality.images} 張` : ''].filter(Boolean).join(' · ')))),
+        sourceChip(f.source, f.sourceLabel),
         qualityChips(f.quality),
         f.variant === 'tw' ? null : h('span', { class: 'chip' }, '簡'),
         h('a', { class: 'btn small primary', href: f.url, download: '' }, '下載'),
         h('button', { type: 'button', class: 'btn small danger', onclick: () => deleteFiles([f.id], `刪除「${f.volumes.join('、')}」的${f.variant === 'tw' ? '' : '簡體'}檔案？`) }, '刪除'));
     }));
-  details.addEventListener('toggle', () => { details.open ? state.libOpen.add(b.bookId) : state.libOpen.delete(b.bookId); });
+  details.addEventListener('toggle', () => { details.open ? state.libOpen.add(b.key) : state.libOpen.delete(b.key); });
   return details;
 }
 
@@ -996,17 +1083,17 @@ function renderFollows() {
   clear(view, bar, h('ul', { class: 'list' }, sorted.map((f) => h('li', { class: 'card row' },
     h('div', { class: 'follow-row' },
       h('div', { class: 'follow-main' },
-        h('div', { class: 'title' }, f.bookTitle, f.hasUpdate ? h('span', { class: 'chip warn' }, '有更新') : null),
+        h('div', { class: 'title' }, f.bookTitle, sourceChip(f.source, f.sourceLabel), f.hasUpdate ? h('span', { class: 'chip warn' }, '有更新') : null),
         h('div', { class: 'sub' }, [f.autoDownload ? '自動下載' : '', f.traditional ? '' : '簡體', f.lastCheckedAt ? `上次檢查 ${fmtDate(f.lastCheckedAt)}` : '尚未檢查'].filter(Boolean).join(' · ')),
         f.hasUpdate && f.updateSummary ? h('div', { class: 'sub', style: 'color:var(--warn);font-weight:500' }, f.updateSummary) : null),
       h('div', { class: 'follow-actions' },
-      h('a', { class: 'btn small primary', href: `#/book/${encodeURIComponent(f.bookId)}` }, '開啟'),
+      h('a', { class: 'btn small primary', href: bookHref(f.source, f.bookId) }, '開啟'),
       f.hasUpdate ? h('button', { type: 'button', class: 'btn small', onclick: async () => {
-        try { await api(`/api/follows/${encodeURIComponent(f.bookId)}/ack`, { method: 'POST' }); loadFollows(); loadStatus(); } catch { /* toasted */ }
+        try { await api(`/api/follows/${encodeURIComponent(f.source)}/${encodeURIComponent(f.bookId)}/ack`, { method: 'POST' }); loadFollows(); loadStatus(); } catch { /* toasted */ }
       } }, '標為已讀') : null,
       h('button', { type: 'button', class: 'btn small danger', onclick: async () => {
         if (!confirm(`停止追蹤「${f.bookTitle}」？`)) return;
-        try { await api(`/api/follows/${encodeURIComponent(f.bookId)}`, { method: 'DELETE' }); loadFollows(); loadStatus(); } catch { /* toasted */ }
+        try { await api(`/api/follows/${encodeURIComponent(f.source)}/${encodeURIComponent(f.bookId)}`, { method: 'DELETE' }); loadFollows(); loadStatus(); } catch { /* toasted */ }
       } }, '停止追蹤')))))));
 }
 
@@ -1015,10 +1102,19 @@ function renderFollows() {
 function initSettings() {
   const dlg = $('#dlg-settings');
   const map = { '#set-merge': 'defaultMerge' };
+  const pref = $('#set-preference');
   $('#btn-settings').addEventListener('click', () => {
     const s = settings();
     for (const [sel, key] of Object.entries(map)) $(sel).checked = !!s[key];
+    pref.value = s.sourcePreference;
     dlg.showModal();
+  });
+  pref.addEventListener('change', async () => {
+    try {
+      const res = await api('/api/settings', { method: 'PUT', body: { sourcePreference: pref.value } });
+      if (state.status) state.status.settings = res;
+      toast('已儲存，重新開啟書籍後生效');
+    } catch { pref.value = settings().sourcePreference; }
   });
   for (const [sel, key] of Object.entries(map)) {
     $(sel).addEventListener('change', async (e) => {
@@ -1059,7 +1155,7 @@ async function init() {
     }
     state.q = input.value.trim();
     if (state.results && state.results.length && state.q) {
-      location.hash = `#/book/${encodeURIComponent(state.results[0].id)}`;
+      location.hash = resultHref(state.results[0]);
     } else {
       runSearch(input.value, { openFirst: true });
     }

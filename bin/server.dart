@@ -2,12 +2,15 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:bili_novel_server/catalog/indexer.dart';
+import 'package:bili_novel_server/catalog/probe_indexer.dart';
+import 'package:bili_novel_server/catalog/work_key.dart';
 import 'package:bili_novel_server/db.dart';
+import 'package:bili_novel_server/engines/engine.dart';
 import 'package:bili_novel_server/follow/follow_checker.dart';
 import 'package:bili_novel_server/jobs/job_runner.dart';
 import 'package:bili_novel_server/library/quality_backfill.dart';
+import 'package:bili_novel_server/sources/sources.dart';
 import 'package:bili_novel_server/update/upstream_check.dart';
-import 'package:bili_novel_server/upstream/adapter.dart';
 import 'package:bili_novel_server/web/api.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
@@ -27,6 +30,7 @@ class Config {
   final String host;
   final int port;
   final JobCommand jobCommand;
+  final String enginesDir;
   final String upstreamVersion;
   final bool upstreamCheck;
 
@@ -36,6 +40,7 @@ class Config {
     this.host,
     this.port,
     this.jobCommand,
+    this.enginesDir,
     this.upstreamVersion,
     this.upstreamCheck,
   );
@@ -59,6 +64,10 @@ class Config {
     if (jobBin != null && !File(jobBin).existsSync()) {
       errors.add('JOB_BIN $jobBin missing');
     }
+    final enginesDir = env['ENGINES_DIR'] ?? 'engines';
+    if (!Directory(enginesDir).existsSync()) {
+      errors.add('ENGINES_DIR $enginesDir missing');
+    }
     final versionFile = env['UPSTREAM_VERSION_FILE'];
     final upstreamVersion =
         env['UPSTREAM_VERSION'] ??
@@ -75,6 +84,7 @@ class Config {
       env['HOST'] ?? '127.0.0.1',
       port!,
       jobCommand,
+      p.absolute(enginesDir),
       upstreamVersion,
       env['UPSTREAM_CHECK'] != '0',
     );
@@ -90,7 +100,7 @@ Future<void> main() async {
   Directory.current = p.join(config.dataDir, 'logs');
 
   final db = openAppDatabase(p.join(config.dataDir, 'app.db'));
-  final upstream = UpstreamClient();
+  final engines = EngineRegistry.load(config.enginesDir);
   final httpClient = http.Client();
 
   final indexer = CatalogIndexer(
@@ -108,14 +118,25 @@ Future<void> main() async {
       return res.body;
     },
   );
+  final indexers = <String, SourceIndexer>{
+    bilinovel: indexer,
+    for (final source in engines.sources)
+      if (engines.forSource(source)!.supports('probe'))
+        source: ProbeIndexer(
+          db,
+          source: source,
+          probe: engines.forSource(source)!.probe,
+        ),
+  };
   final runner = JobRunner(
     db,
     dataDir: config.dataDir,
     command: config.jobCommand,
+    engineDir: (source) => engines.forSource(source)?.dir,
   )..start();
   final follows = FollowChecker(
     db,
-    fetchNovel: upstream.fetchNovel,
+    fetchNovel: (source, id) => engines.require(source).info(id),
     runner: runner,
   );
   final upstreamCheck = UpstreamCheck(
@@ -126,11 +147,11 @@ Future<void> main() async {
   final api = Api(
     db: db,
     dataDir: config.dataDir,
-    indexer: indexer,
+    indexers: indexers,
+    engines: engines,
     runner: runner,
     follows: follows,
     upstream: upstreamCheck,
-    fetchNovel: upstream.fetchNovel,
   );
 
   final handler = const Pipeline()
@@ -149,13 +170,19 @@ Future<void> main() async {
 
   // Each task decides internally whether it is due, so an hourly tick is
   // enough and a restart never causes a burst of requests.
+  // Sources index independently, so a slow site never holds up another.
   Future<void> tick() async {
     await upstreamCheck.checkIfDue();
-    await indexer.ensureFresh();
+    await Future.wait([for (final i in indexers.values) i.ensureFresh()]);
     await follows.checkIfDue();
   }
 
-  unawaited(tick());
+  unawaited(
+    backfillWorkKeys(db).then(
+      (_) => tick(),
+      onError: (Object e) => stderr.writeln('work key backfill failed: $e'),
+    ),
+  );
   unawaited(
     backfillQuality(db, runner.libraryDir).then((n) {
       if (n > 0) stdout.writeln('Analysed $n library files');

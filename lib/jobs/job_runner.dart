@@ -18,6 +18,7 @@ class JobCommand {
 }
 
 class NewJob {
+  final String source;
   final int bookId;
   final String bookTitle;
   final List<String> volumes;
@@ -26,6 +27,7 @@ class NewJob {
   final String origin;
 
   const NewJob({
+    required this.source,
     required this.bookId,
     required this.bookTitle,
     required this.volumes,
@@ -35,25 +37,35 @@ class NewJob {
   });
 }
 
-/// Persistent FIFO queue that runs one job process at a time.
+/// A started job process.
+class _Running {
+  final int id;
+  Process? process;
+  bool cancelRequested = false;
+  _Running(this.id);
+}
+
+/// Persistent FIFO queue that runs at most one job per source at a time.
 ///
-/// One at a time is deliberate: upstream rate-limits per process and the site
-/// throttles aggressively, so parallel jobs would only slow each other down.
+/// One per source is deliberate: engines rate-limit per process and the
+/// sites throttle aggressively, so parallel jobs on one site would only slow
+/// each other down, while different sites do not interfere.
 class JobRunner {
   final Database db;
   final String dataDir;
   final JobCommand command;
+
+  /// Engine directory for a source; null when no engine serves it.
+  final String? Function(String source) engineDir;
   final Duration keepJobDirs;
 
-  Process? _process;
-  int? _runningId;
-  bool _cancelRequested = false;
-  bool _pumping = false;
+  final Map<String, _Running> _running = {};
 
   JobRunner(
     this.db, {
     required this.dataDir,
     required this.command,
+    required this.engineDir,
     this.keepJobDirs = const Duration(days: 7),
   });
 
@@ -76,10 +88,11 @@ class JobRunner {
 
   int enqueue(NewJob job) {
     db.execute(
-      'INSERT INTO jobs (book_id, book_title, volumes_json, merge, '
-      'traditional, origin, created_at, queue_pos) VALUES (?, ?, ?, ?, ?, ?, ?, '
+      'INSERT INTO jobs (source, book_id, book_title, volumes_json, merge, '
+      'traditional, origin, created_at, queue_pos) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '
       '(SELECT COALESCE(MAX(queue_pos), 0) + 1 FROM jobs))',
       [
+        job.source,
         job.bookId,
         job.bookTitle,
         jsonEncode(job.volumes),
@@ -136,16 +149,18 @@ class JobRunner {
     }
   }
 
-  bool hasPendingForBook(int bookId) => db.select(
-    "SELECT 1 FROM jobs WHERE book_id = ? AND status IN ('queued','running')",
-    [bookId],
+  bool hasPendingForBook(String source, int bookId) => db.select(
+    'SELECT 1 FROM jobs WHERE source = ? AND book_id = ? '
+    "AND status IN ('queued','running')",
+    [source, bookId],
   ).isNotEmpty;
 
   /// Returns false when the job is not queued or running.
   bool cancel(int id) {
-    if (_runningId == id) {
-      _cancelRequested = true;
-      _process?.kill();
+    for (final r in _running.values) {
+      if (r.id != id) continue;
+      r.cancelRequested = true;
+      r.process?.kill();
       return true;
     }
     final changed = db.select(
@@ -214,6 +229,7 @@ class JobRunner {
     final remaining = volumes.where((v) => !finished.contains(v)).toList();
     if (remaining.isEmpty) return null;
     return NewJob(
+      source: row['source'] as String,
       bookId: row['book_id'] as int,
       bookTitle: row['book_title'] as String,
       volumes: remaining,
@@ -223,33 +239,48 @@ class JobRunner {
     );
   }
 
-  Future<void> _pump() async {
-    if (_pumping) return;
-    _pumping = true;
-    try {
-      while (true) {
-        final next = db.select(
-          "SELECT * FROM jobs WHERE status = 'queued' "
-          'ORDER BY queue_pos, id LIMIT 1',
-        );
-        if (next.isEmpty) break;
-        await _runJob(next.first);
-      }
-    } finally {
-      _pumping = false;
+  /// Starts the next queued job of every source that has none running.
+  void _pump() {
+    final queued = db.select(
+      "SELECT * FROM jobs WHERE status = 'queued' ORDER BY queue_pos, id",
+    );
+    for (final row in queued) {
+      final source = row['source'] as String;
+      if (_running.containsKey(source)) continue;
+      final running = _running[source] = _Running(row['id'] as int);
+      unawaited(
+        _runJob(row, running).whenComplete(() {
+          _running.remove(source);
+          _pump();
+        }),
+      );
     }
   }
 
-  Future<void> _runJob(Row row) async {
+  Future<void> _runJob(Row row, _Running running) async {
     final id = row['id'] as int;
+    final source = row['source'] as String;
     final dir = Directory(jobDir(id))..createSync(recursive: true);
     final log = File(logPath(id)).openWrite(mode: FileMode.append);
+    final engine = engineDir(source);
+    if (engine == null) {
+      await log.close();
+      db.execute(
+        "UPDATE jobs SET status = 'failed', message = ?, finished_at = ? "
+        'WHERE id = ?',
+        ['沒有可用的下載引擎：$source', nowIso(), id],
+      );
+      return;
+    }
     final spec = JobSpec(
+      source: source,
       bookId: row['book_id'] as int,
+      bookTitle: row['book_title'] as String,
       volumes: (jsonDecode(row['volumes_json'] as String) as List)
           .cast<String>(),
       merge: row['merge'] == 1,
       traditional: row['traditional'] == 1,
+      engineDir: engine,
       workDir: dir.path,
       libraryDir: libraryDir,
     );
@@ -260,8 +291,6 @@ class JobRunner {
       "UPDATE jobs SET status = 'running', started_at = ?, message = '' WHERE id = ?",
       [nowIso(), id],
     );
-    _runningId = id;
-    _cancelRequested = false;
     String? error;
     var producedFiles = 0;
     var missingImages = 0;
@@ -271,7 +300,8 @@ class JobRunner {
         ...command.leadingArgs,
         specFile.path,
       ]);
-      _process = process;
+      running.process = process;
+      if (running.cancelRequested) process.kill();
       final stdoutDone = process.stdout
           .transform(utf8.decoder)
           .transform(const LineSplitter())
@@ -302,6 +332,8 @@ class JobRunner {
               case 'file':
                 producedFiles++;
                 missingImages += _recordDownload(id, spec, event);
+              case 'missingImages':
+                missingImages += event['count'] as int? ?? 0;
               case 'error':
                 error = event['message'] as String?;
             }
@@ -311,18 +343,17 @@ class JobRunner {
           .forEach(log.write);
       final exitCode = await process.exitCode;
       await Future.wait([stdoutDone, stderrDone]);
-      if (exitCode != 0 && error == null && !_cancelRequested) {
+      if (exitCode != 0 && error == null && !running.cancelRequested) {
         error = '下載程序異常結束（exit $exitCode）';
       }
     } catch (e) {
       error = '無法啟動下載程序：$e';
     } finally {
-      _process = null;
-      _runningId = null;
+      running.process = null;
       await log.close();
     }
 
-    final status = _cancelRequested
+    final status = running.cancelRequested
         ? 'cancelled'
         : error != null
         ? 'failed'
@@ -364,12 +395,13 @@ class JobRunner {
       db.execute('DELETE FROM downloads WHERE file_path = ?', [path]);
       for (final v in volumes) {
         db.execute(
-          'INSERT INTO downloads (book_id, book_title, volume_name, volume_key, '
+          'INSERT INTO downloads (source, book_id, book_title, volume_name, volume_key, '
           'chapter_count, variant, merged, file_path, file_size, job_id, created_at, '
           'editions, sources, images, missing_images) '
-          'VALUES (?, (SELECT book_title FROM jobs WHERE id = ?), '
+          'VALUES (?, ?, (SELECT book_title FROM jobs WHERE id = ?), '
           '?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
           [
+            spec.source,
             spec.bookId,
             jobId,
             v['name'],

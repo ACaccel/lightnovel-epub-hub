@@ -31,6 +31,11 @@
   }));
   for (const b of books) b.cover = cover(b.id, b.title);
 
+  // Even-indexed books also exist on wenku8, with one extra volume.
+  const inWenku = (b) => books.indexOf(b) % 2 === 0;
+  const LABELS = { bilinovel: '嗶哩輕小說', wenku8: '輕小說文庫' };
+  const sourcesOf = (b) => [{ source: 'bilinovel', id: b.id, label: LABELS.bilinovel, blocked: false },
+    ...(inWenku(b) ? [{ source: 'wenku8', id: b.id + 5, label: LABELS.wenku8, blocked: b.id === books[4].id }] : [])];
   const volumesOf = (b) => Array.from({ length: 4 + (b.id % 7) }, (_, i) => ({
     name: `第${i + 1}卷`, chapterCount: 8 + ((i * 5 + b.id) % 14),
     downloaded: { original: i < 2, tw: i === 0 },
@@ -42,19 +47,37 @@
       : null,
   }));
 
-  const follows = new Map([[books[0].id, { bookId: books[0].id, bookTitle: books[0].title, autoDownload: false, traditional: true, hasUpdate: true, updateSummary: '新增 第5卷', lastCheckedAt: iso(now() - 3600e3) }]]);
-  let settings = { defaultMerge: false };
+  const rowsOf = (b) => {
+    const bili = volumesOf(b);
+    const rows = bili.map((v, i) => ({ key: `n${i + 1}`, cells: { bilinovel: v } }));
+    if (inWenku(b)) {
+      bili.forEach((v, i) => {
+        rows[i].cells.wenku8 = { ...v, name: `第${'一二三四五六七八九十'[i] || i + 1}卷`, chapterCount: v.chapterCount + 1, hasIllustrations: true,
+          downloaded: { original: false, tw: false }, updated: false, quality: null };
+      });
+      rows.push({ key: 'n99', cells: { wenku8: { name: '短篇集', chapterCount: 6, hasIllustrations: false, downloaded: { original: false, tw: false }, updated: false, quality: null } } });
+    }
+    for (const r of rows) {
+      const w = r.cells.wenku8;
+      r.preferred = w && w.hasIllustrations && settings.sourcePreference !== 'bilinovel' && b.id !== books[4].id ? 'wenku8' : (r.cells.bilinovel ? 'bilinovel' : 'wenku8');
+    }
+    return rows;
+  };
+
+  const follows = new Map([[books[0].id, { source: 'bilinovel', sourceLabel: LABELS.bilinovel, bookId: books[0].id, bookTitle: books[0].title, autoDownload: false, traditional: true, hasUpdate: true, updateSummary: '新增 第5卷', lastCheckedAt: iso(now() - 3600e3) }]]);
+  let settings = { defaultMerge: false, sourcePreference: 'wenku8-when-illustrated' };
   const t0 = now();
-  const index = { state: 'building', pagesDone: 0, pagesTotal: 40, bookCount: 0 };
+  const index = { label: '嗶哩輕小說', state: 'building', pagesDone: 0, pagesTotal: 40, bookCount: 0 };
+  const wenkuIndex = { label: '輕小說文庫', state: 'building', pagesDone: 1200, pagesTotal: 4400, bookCount: 1100 };
   const jobs = [
-    { id: 1, bookId: books[1].id, bookTitle: books[1].title, volumes: ['第1卷'], merge: false, traditional: true, origin: 'manual', status: 'done', progressDone: 10, progressTotal: 10, currentLabel: '', message: '', missingImages: 2, createdAt: iso(t0 - 7200e3), startedAt: iso(t0 - 7190e3), finishedAt: iso(t0 - 7100e3) },
-    { id: 2, bookId: books[2].id, bookTitle: books[2].title, volumes: ['第1卷', '第2卷'], merge: true, traditional: false, origin: 'follow', status: 'failed', progressDone: 3, progressTotal: 20, currentLabel: '', message: '站台回應逾時（請稍後再試）', createdAt: iso(t0 - 3600e3), startedAt: iso(t0 - 3590e3), finishedAt: iso(t0 - 3500e3) },
+    { id: 1, source: 'wenku8', sourceLabel: '輕小說文庫', bookId: books[1].id, bookTitle: books[1].title, volumes: ['第1卷'], merge: false, traditional: true, origin: 'manual', status: 'done', progressDone: 10, progressTotal: 10, currentLabel: '', message: '', missingImages: 2, createdAt: iso(t0 - 7200e3), startedAt: iso(t0 - 7190e3), finishedAt: iso(t0 - 7100e3) },
+    { id: 2, source: 'bilinovel', sourceLabel: '嗶哩輕小說', bookId: books[2].id, bookTitle: books[2].title, volumes: ['第1卷', '第2卷'], merge: true, traditional: false, origin: 'follow', status: 'failed', progressDone: 3, progressTotal: 20, currentLabel: '', message: '站台回應逾時（請稍後再試）', createdAt: iso(t0 - 3600e3), startedAt: iso(t0 - 3590e3), finishedAt: iso(t0 - 3500e3) },
   ];
   let nextJob = 3;
   const files = [
-    { id: 11, bookId: books[1].id, bookTitle: books[1].title, volumes: ['第1卷'], variant: 'tw', merged: false, size: 3400000, createdAt: iso(t0 - 7100e3), url: '/files/11', quality: { editions: ['fan'], sources: ['百度貼吧'], images: 6, missingImages: 2 } },
-    { id: 12, bookId: books[1].id, bookTitle: books[1].title, volumes: ['第1卷'], variant: 'original', merged: false, size: 3100000, createdAt: iso(t0 - 7100e3), url: '/files/12' },
-    { id: 13, bookId: books[0].id, bookTitle: books[0].title, volumes: ['第1卷'], variant: 'tw', merged: false, size: 5200000, createdAt: iso(t0 - 86400e3), url: '/files/13', quality: { editions: ['tw'], sources: ['輕之國度'], images: 14, missingImages: 0 } },
+    { id: 11, source: 'wenku8', bookId: books[1].id, bookTitle: books[1].title, volumes: ['第1卷'], variant: 'tw', merged: false, size: 3400000, createdAt: iso(t0 - 7100e3), url: '/files/11', quality: { editions: ['fan'], sources: ['百度貼吧'], images: 6, missingImages: 2 } },
+    { id: 12, source: 'bilinovel', bookId: books[1].id, bookTitle: books[1].title, volumes: ['第1卷'], variant: 'original', merged: false, size: 3100000, createdAt: iso(t0 - 7100e3), url: '/files/12' },
+    { id: 13, source: 'bilinovel', bookId: books[0].id, bookTitle: books[0].title, volumes: ['第1卷'], variant: 'tw', merged: false, size: 5200000, createdAt: iso(t0 - 86400e3), url: '/files/13', quality: { editions: ['tw'], sources: ['輕之國度'], images: 14, missingImages: 0 } },
   ];
   let nextFile = 20;
 
@@ -73,7 +96,7 @@
       j.currentLabel = `第 ${j.progressDone + 1} 章`;
       if (j.progressDone >= j.progressTotal) {
         j.status = 'done'; j.finishedAt = iso(now()); j.currentLabel = '';
-        files.push({ id: nextFile++, bookId: j.bookId, bookTitle: j.bookTitle, volumes: j.volumes, variant: j.traditional ? 'tw' : 'original', merged: j.merge, size: 2500000, createdAt: iso(now()), url: `/files/${nextFile}` });
+        files.push({ id: nextFile++, source: j.source, bookId: j.bookId, bookTitle: j.bookTitle, volumes: j.volumes, variant: j.traditional ? 'tw' : 'original', merged: j.merge, size: 2500000, createdAt: iso(now()), url: `/files/${nextFile}` });
       }
     }
   }
@@ -95,29 +118,34 @@
       }
       tickJobs();
       return json({
-        index, upstream: { current: 'a1b2c3d', latest: 'e4f5a6b', updateAvailable: true, checkedAt: iso(now()) }, settings,
+        indexes: { bilinovel: index, wenku8: wenkuIndex }, sources: LABELS, upstream: { current: 'a1b2c3d', latest: 'e4f5a6b', updateAvailable: true, checkedAt: iso(now()) }, settings,
         counts: { activeJobs: jobs.filter((j) => j.status === 'queued' || j.status === 'running').length, followUpdates: [...follows.values()].filter((f) => f.hasUpdate).length },
       });
     }
     if (p === '/api/settings' && method === 'PUT') { settings = { ...settings, ...body }; return json(settings); }
     if (p === '/api/search') {
       const q = (u.searchParams.get('q') || '').trim();
-      if (/^https?:\/\//.test(q)) return json({ type: 'book', id: String(books.find((b) => q.includes(`/novel/${b.id}`))?.id ?? books[0].id) });
+      if (/^https?:\/\//.test(q)) return json({ type: 'book', source: 'bilinovel', id: books.find((b) => q.includes(`/novel/${b.id}`))?.id ?? books[0].id });
       if (q === 'error') return err('搜尋失敗，請稍後再試', 500);
-      const items = books.filter((b) => b.title.includes(q) || b.author.includes(q));
+      const items = books.filter((b) => b.title.includes(q) || b.author.includes(q)).map((b) => ({ ...b, source: 'bilinovel', sources: sourcesOf(b) }));
       return json({ type: 'results', items });
     }
-    if ((m = p.match(/^\/api\/books\/(\d+)$/))) {
+    if ((m = p.match(/^\/api\/books\/([a-z0-9]+)\/(\d+)\/link$/)) && method === 'POST') return json({ ok: true });
+    if ((m = p.match(/^\/api\/books\/([a-z0-9]+)\/(\d+)$/))) {
       await sleep(1200);
-      const b = books.find((x) => String(x.id) === m[1]);
+      const id = m[1] === 'wenku8' ? Number(m[2]) - 5 : Number(m[2]);
+      const b = books.find((x) => x.id === id);
       if (!b) return err('找不到這本書', 404);
       if (b.id === books[3].id && !handle.failedOnce) { handle.failedOnce = true; return err('無法從站台取得書籍資料', 502); }
       const f = follows.get(b.id);
-      return json({ ...b, publisher: 'Mock 文庫', badges: b.id === books[0].id ? ['已動畫化'] : [], volumes: volumesOf(b), follow: f ? { autoDownload: f.autoDownload, traditional: f.traditional } : null });
+      const srcs = sourcesOf(b).map((x) => ({ ...x, title: b.title, url: '#', match: x.source === 'bilinovel' ? null : 'workKey' }));
+      if (m[1] === 'wenku8') srcs.reverse();
+      return json({ ...b, source: m[1], id: Number(m[2]), rawTitle: b.title, publisher: 'Mock 文庫', badges: b.id === books[0].id ? ['已動畫化'] : [],
+        sources: srcs, rows: rowsOf(b), preference: settings.sourcePreference, follow: f ? { autoDownload: f.autoDownload, traditional: f.traditional } : null });
     }
     if (p === '/api/jobs' && method === 'POST') {
-      const b = books.find((x) => x.id === Number(body.bookId));
-      const job = { id: nextJob++, bookId: body.bookId, bookTitle: b?.title || '未知', volumes: body.volumes, merge: body.merge, traditional: body.traditional, origin: 'manual', status: 'queued', progressDone: 0, progressTotal: 12 * body.volumes.length, currentLabel: '', message: '', createdAt: iso(now()), queuePos: nextPos() };
+      const b = books.find((x) => x.id === Number(body.bookId) || x.id + 5 === Number(body.bookId));
+      const job = { id: nextJob++, source: body.source, sourceLabel: LABELS[body.source], bookId: body.bookId, bookTitle: b?.title || '未知', volumes: body.volumes, merge: body.merge, traditional: body.traditional, origin: 'manual', status: 'queued', progressDone: 0, progressTotal: 12 * body.volumes.length, currentLabel: '', message: '', createdAt: iso(now()), queuePos: nextPos() };
       jobs.unshift(job);
       return json(job);
     }
@@ -167,9 +195,9 @@
     if (p === '/api/library') {
       const by = new Map();
       for (const f of files) {
-        const b = books.find((x) => x.id === f.bookId);
-        if (!by.has(f.bookId)) by.set(f.bookId, { bookId: f.bookId, bookTitle: f.bookTitle, author: b?.author ?? null, cover: b?.cover, files: [] });
-        by.get(f.bookId).files.push({ id: f.id, volumes: f.volumes, variant: f.variant, merged: f.merged, size: f.size, createdAt: f.createdAt, url: f.url, quality: f.quality ?? null });
+        const b = books.find((x) => x.id === f.bookId || x.id + 5 === f.bookId);
+        if (!by.has(f.bookTitle)) by.set(f.bookTitle, { key: f.bookTitle, source: 'bilinovel', bookId: b?.id, bookTitle: f.bookTitle, author: b?.author ?? null, cover: b?.cover, files: [] });
+        by.get(f.bookTitle).files.push({ id: f.id, source: f.source, sourceLabel: LABELS[f.source], volumes: f.volumes, variant: f.variant, merged: f.merged, size: f.size, createdAt: f.createdAt, url: f.url, quality: f.quality ?? null });
       }
       return json({ books: [...by.values()] });
     }
@@ -185,12 +213,12 @@
     }
     if (p === '/api/follows/check' && method === 'POST') { for (const f of follows.values()) f.lastCheckedAt = iso(now()); return json({}); }
     if (p === '/api/follows') return json({ follows: [...follows.values()] });
-    if ((m = p.match(/^\/api\/follows\/(\d+)\/ack$/))) { const f = follows.get(Number(m[1])); if (f) { f.hasUpdate = false; f.updateSummary = ''; } return json(f || {}); }
-    if ((m = p.match(/^\/api\/follows\/(\d+)$/))) {
+    if ((m = p.match(/^\/api\/follows\/[a-z0-9]+\/(\d+)\/ack$/))) { const f = follows.get(Number(m[1])); if (f) { f.hasUpdate = false; f.updateSummary = ''; } return json(f || {}); }
+    if ((m = p.match(/^\/api\/follows\/[a-z0-9]+\/(\d+)$/))) {
       const id = Number(m[1]);
       if (method === 'PUT') {
         const b = books.find((x) => x.id === id);
-        const f = { ...(follows.get(id) || { hasUpdate: false, updateSummary: '', lastCheckedAt: iso(now()) }), bookId: id, bookTitle: b?.title || '', autoDownload: !!body.autoDownload, traditional: !!body.traditional };
+        const f = { ...(follows.get(id) || { hasUpdate: false, updateSummary: '', lastCheckedAt: iso(now()) }), source: 'bilinovel', sourceLabel: LABELS.bilinovel, bookId: id, bookTitle: b?.title || '', autoDownload: !!body.autoDownload, traditional: !!body.traditional };
         follows.set(id, f);
         return json({ autoDownload: f.autoDownload, traditional: f.traditional });
       }
