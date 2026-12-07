@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:sqlite3/sqlite3.dart';
 
 import '../db.dart';
@@ -103,9 +105,9 @@ class FollowChecker {
       info = await fetchNovel(source, bookId);
     } catch (e) {
       db.execute(
-        'UPDATE follows SET update_summary = ?, last_checked_at = ? '
-        'WHERE source = ? AND book_id = ?',
-        ['檢查失敗：$e', nowIso(), source, bookId],
+        'UPDATE follows SET update_summary = ?, check_error = ?, '
+        'last_checked_at = ? WHERE source = ? AND book_id = ?',
+        ['檢查失敗：$e', '$e', nowIso(), source, bookId],
       );
       return;
     }
@@ -130,8 +132,17 @@ class FollowChecker {
     ].join('；');
     db.execute(
       'UPDATE follows SET has_update = ?, update_summary = ?, '
+      "new_volumes = ?, changed_volumes = ?, check_error = '', "
       'last_checked_at = ? WHERE source = ? AND book_id = ?',
-      [hasUpdate ? 1 : 0, summary, nowIso(), source, bookId],
+      [
+        hasUpdate ? 1 : 0,
+        summary,
+        jsonEncode(added),
+        jsonEncode(changed),
+        nowIso(),
+        source,
+        bookId,
+      ],
     );
     if (hasUpdate &&
         follow['auto_download'] == 1 &&

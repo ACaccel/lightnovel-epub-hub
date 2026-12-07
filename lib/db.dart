@@ -19,7 +19,7 @@ Database openMemoryDatabase() {
   return db;
 }
 
-const _schemaVersion = 6;
+const _schemaVersion = 7;
 
 /// Applies schema steps up to [target]; tests pass a lower target to build
 /// an older schema and then migrate it.
@@ -56,6 +56,19 @@ void migrate(Database db, {int target = _schemaVersion}) {
     // they count as done but not towards the current run's speed.
     db.execute(
       'ALTER TABLE jobs ADD COLUMN progress_base INTEGER NOT NULL DEFAULT 0',
+    );
+  }
+  if (current < 7 && target >= 7) {
+    // What the last follow check found, as JSON lists of volume names, and
+    // why it failed; update_summary stays as the readable sentence.
+    db.execute(
+      "ALTER TABLE follows ADD COLUMN new_volumes TEXT NOT NULL DEFAULT '[]'",
+    );
+    db.execute(
+      "ALTER TABLE follows ADD COLUMN changed_volumes TEXT NOT NULL DEFAULT '[]'",
+    );
+    db.execute(
+      "ALTER TABLE follows ADD COLUMN check_error TEXT NOT NULL DEFAULT ''",
     );
   }
   db.execute('PRAGMA user_version = $target');

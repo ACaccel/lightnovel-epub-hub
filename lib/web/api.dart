@@ -972,10 +972,12 @@ class Api {
     final rows = db.select(
       'SELECT * FROM follows ORDER BY has_update DESC, book_title, source',
     );
+    final found = {for (final r in rows) r: _followVolumes(r)};
     final tw = await display.lookup([
       for (final r in rows) ...[
         r['book_title'] as String?,
-        r['update_summary'] as String?,
+        ...found[r]!.added,
+        ...found[r]!.changed,
       ],
     ]);
     return _json({
@@ -986,11 +988,18 @@ class Api {
             'source': r['source'],
             'sourceLabel': sources[r['source']]?.label ?? r['source'],
             'bookId': r['book_id'],
+            // Untouched, to group the sources of one work and to send back.
+            'rawTitle': r['book_title'],
             'bookTitle': _tw(tw, r['book_title']),
+            'cover': '/api/covers/${r['source']}/${r['book_id']}',
             'autoDownload': r['auto_download'] == 1,
             'traditional': r['traditional'] == 1,
             'hasUpdate': r['has_update'] == 1,
-            'updateSummary': _tw(tw, r['update_summary']),
+            'newVolumes': [for (final v in found[r]!.added) tw(v)],
+            'changedVolumes': [for (final v in found[r]!.changed) tw(v)],
+            'error': (r['check_error'] as String).isEmpty
+                ? null
+                : r['check_error'],
             'lastCheckedAt': r['last_checked_at'],
           },
       ],
@@ -1043,9 +1052,30 @@ class Api {
     return _json({'ok': true});
   }
 
+  /// New and changed volumes of a follow. Rows checked before these were
+  /// stored as lists only have the summary sentence, which is parsed.
+  static ({List<String> added, List<String> changed}) _followVolumes(Row r) {
+    final added = (jsonDecode(r['new_volumes'] as String) as List)
+        .cast<String>();
+    final changed = (jsonDecode(r['changed_volumes'] as String) as List)
+        .cast<String>();
+    if (added.isNotEmpty || changed.isNotEmpty || r['has_update'] != 1) {
+      return (added: added, changed: changed);
+    }
+    List<String> part(String label) {
+      final m = RegExp(
+        '$label[^：]*：([^；]*)',
+      ).firstMatch(r['update_summary'] as String);
+      return m == null ? const [] : m.group(1)!.split('、');
+    }
+
+    return (added: part('未下載'), changed: part('內容有更新'));
+  }
+
   Response _ackFollow(Request _, String source, String id) {
     db.execute(
-      "UPDATE follows SET has_update = 0, update_summary = '' "
+      "UPDATE follows SET has_update = 0, update_summary = '', "
+      "new_volumes = '[]', changed_volumes = '[]' "
       'WHERE source = ? AND book_id = ?',
       [source, int.parse(id)],
     );
