@@ -9,6 +9,8 @@ import 'package:lightnovel_epub_hub/engines/engine.dart';
 import 'package:lightnovel_epub_hub/follow/follow_checker.dart';
 import 'package:lightnovel_epub_hub/jobs/job_runner.dart';
 import 'package:lightnovel_epub_hub/library/quality_backfill.dart';
+import 'package:lightnovel_epub_hub/probe/probe_service.dart';
+import 'package:lightnovel_epub_hub/probe/probe_store.dart';
 import 'package:lightnovel_epub_hub/sources/sources.dart';
 import 'package:lightnovel_epub_hub/update/upstream_check.dart';
 import 'package:lightnovel_epub_hub/web/api.dart';
@@ -134,10 +136,18 @@ Future<void> main() async {
     command: config.jobCommand,
     engineDir: (source) => engines.forSource(source)?.dir,
   )..start();
+  final probes = ProbeService(
+    store: ProbeStore(db),
+    inspect: (source, id, volumes) =>
+        engines.require(source).inspect(id, volumes),
+    supports: (source) =>
+        engines.forSource(source)?.supports('inspect') ?? false,
+  );
   final follows = FollowChecker(
     db,
     fetchNovel: (source, id) => engines.require(source).info(id),
     runner: runner,
+    onNotDownloaded: probes.requestFollowed,
   );
   final upstreamCheck = UpstreamCheck(
     db,
@@ -152,6 +162,7 @@ Future<void> main() async {
     runner: runner,
     follows: follows,
     upstream: upstreamCheck,
+    probes: probes,
   );
 
   final handler = const Pipeline()

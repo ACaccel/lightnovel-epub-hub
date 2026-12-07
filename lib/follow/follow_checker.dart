@@ -46,6 +46,10 @@ class FollowChecker {
   final Future<NovelInfo> Function(String source, int bookId) fetchNovel;
   final JobRunner runner;
   final Duration spacing;
+
+  /// Told about volumes that are not downloaded yet (e.g. to probe them).
+  final void Function(String source, NovelInfo info, List<String> volumes)?
+  onNotDownloaded;
   bool _running = false;
 
   FollowChecker(
@@ -53,6 +57,7 @@ class FollowChecker {
     required this.fetchNovel,
     required this.runner,
     this.spacing = const Duration(seconds: 20),
+    this.onNotDownloaded,
   });
 
   bool get isRunning => _running;
@@ -117,6 +122,7 @@ class FollowChecker {
         added.add(v.name);
       }
     }
+    if (added.isNotEmpty) onNotDownloaded?.call(source, info, added);
     final hasUpdate = added.isNotEmpty || changed.isNotEmpty;
     final summary = [
       if (added.isNotEmpty) '未下載 ${added.length} 卷：${added.join('、')}',

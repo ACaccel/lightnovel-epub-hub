@@ -20,6 +20,8 @@ import '../epub/quality.dart';
 import '../follow/follow_checker.dart';
 import '../jobs/job_runner.dart';
 import '../library/zip_names.dart';
+import '../probe/probe_service.dart';
+import '../probe/probe_store.dart';
 import '../sources/preference.dart';
 import '../sources/sources.dart';
 import '../text/display_text.dart';
@@ -41,6 +43,7 @@ class Api {
   final JobRunner runner;
   final FollowChecker follows;
   final UpstreamCheck upstream;
+  final ProbeService probes;
   final DisplayText display;
   final http.Client _http = http.Client();
 
@@ -55,6 +58,7 @@ class Api {
     required this.runner,
     required this.follows,
     required this.upstream,
+    required this.probes,
     DisplayText? display,
   }) : display = display ?? DisplayText();
 
@@ -77,6 +81,8 @@ class Api {
       )
       ..get('/api/books/$_src/$_id', _book)
       ..post('/api/books/$_src/$_id/link', _linkBook)
+      ..post('/api/books/$_src/$_id/probe', _startProbe)
+      ..get('/api/books/$_src/$_id/probe', _probeStatus)
       ..post('/api/jobs', _createJob)
       ..get('/api/jobs', _listJobs)
       ..post('/api/jobs/clear', _clearJobs)
@@ -303,6 +309,7 @@ class Api {
         e.key: {for (final v in e.value.volumes) v.name: v},
     };
     final preference = settings()['sourcePreference'] as String;
+    final probeViews = _probeViews(all);
 
     final follow = db.select(
       'SELECT * FROM follows WHERE source = ? AND book_id = ?',
@@ -344,6 +351,7 @@ class Api {
         'downloaded': {'original': st.original, 'tw': st.tw},
         'updated': st.updated,
         'quality': quality[s]![name],
+        'probe': probeViews[s]![name]?.toJson(),
       };
     }
 
@@ -383,6 +391,13 @@ class Api {
                   blocked: all[e.key]!.blocked,
                 ),
             }, primary: source),
+            'recommended': _recommend(
+              preference,
+              row,
+              all,
+              probeViews,
+              primary: source,
+            ).toJson(),
           },
       ],
       'follow': follow.isEmpty
@@ -393,6 +408,113 @@ class Api {
             },
     });
   }
+
+  // ---- pre-download probe ----
+
+  Future<Response> _startProbe(Request _, String source, String id) =>
+      _probe(source, int.parse(id), start: true);
+
+  Future<Response> _probeStatus(Request _, String source, String id) =>
+      _probe(source, int.parse(id), start: false);
+
+  /// Starts (or, polled, keeps alive) probing of the work shown on a book
+  /// page and reports what is known so far.
+  Future<Response> _probe(
+    String source,
+    int bookId, {
+    required bool start,
+  }) async {
+    if (engines.forSource(source) == null) {
+      return _error(404, '不支援的來源：$source');
+    }
+    final workId = '$source:$bookId';
+    if (!start) probes.touch(workId);
+    final Map<String, NovelInfo> all;
+    try {
+      all = await _workBooks(source, bookId);
+    } catch (e) {
+      return _error(502, '無法取得書籍資料：${_short(e)}');
+    }
+    if (start) probes.request(workId, all);
+    final aligned = await alignVolumes(
+      primary: source,
+      volumes: {
+        for (final e in all.entries)
+          e.key: [for (final v in e.value.volumes) v.name],
+      },
+      titles: {for (final e in all.entries) e.key: e.value.title},
+    );
+    final views = _probeViews(all);
+    final preference = settings()['sourcePreference'] as String;
+    final status = probes.status(workId);
+    return _json({
+      'running': status.running,
+      'done': status.done,
+      'total': status.total,
+      'etaSeconds': status.etaSeconds,
+      'cells': {
+        for (final e in views.entries)
+          e.key: {for (final v in e.value.entries) v.key: v.value.toJson()},
+      },
+      'recommended': {
+        for (final row in aligned)
+          row.key: _recommend(
+            preference,
+            row,
+            all,
+            views,
+            primary: source,
+          ).toJson(),
+      },
+    });
+  }
+
+  /// The book and the same work in every other source whose engine
+  /// answers; a failing other source is left out.
+  Future<Map<String, NovelInfo>> _workBooks(String source, int bookId) async {
+    final result = {source: await novel(source, bookId)};
+    await Future.wait([
+      for (final m in findMatches(db, source, bookId).values)
+        if (engines.forSource(m.book.source) != null)
+          novel(m.book.source, m.book.id).then<void>((i) {
+            result[m.book.source] = i;
+          }, onError: (Object _) {}),
+    ]);
+    return result;
+  }
+
+  Map<String, Map<String, ProbeView>> _probeViews(
+    Map<String, NovelInfo> books,
+  ) => {
+    for (final e in books.entries)
+      e.key: probes.store.views(
+        e.key,
+        e.value.id,
+        e.value.volumes,
+        bookBlocked: e.value.blocked,
+        pending: probes.pending(e.key, e.value.id),
+      ),
+  };
+
+  static Recommendation _recommend(
+    String preference,
+    AlignedVolume row,
+    Map<String, NovelInfo> books,
+    Map<String, Map<String, ProbeView>> views, {
+    required String primary,
+  }) => recommendSource(preference, {
+    for (final e in row.names.entries)
+      e.key: (
+        probe: views[e.key]?[e.value],
+        hasIllustrations:
+            books[e.key]!.volumes
+                .where((v) => v.name == e.value)
+                .firstOrNull
+                ?.hasIllustrations ??
+            false,
+        blocked: books[e.key]!.blocked,
+      ),
+  }, primary: primary);
 
   Map<String, Object?> _sourceJson(
     String source,

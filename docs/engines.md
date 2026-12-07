@@ -25,7 +25,7 @@ In the image every engine lives in `$ENGINES_DIR/<id>/` (default `/app/engines`)
   "upstream": {"repo": "https://github.com/mojimoon/wenku8", "ref": "<commit>", "license": "MIT"},
   "runtime": "python",
   "command": ["{dir}/venv/bin/python", "{dir}/adapter.py"],
-  "capabilities": ["info", "download", "probe", "selftest"]
+  "capabilities": ["info", "download", "probe", "inspect", "selftest"]
 }
 ```
 
@@ -63,6 +63,33 @@ Used for sources whose book list needs the engine's transport. Prints one JSON l
  "description": "…", "updated": "2026-11-25", "words": "123456", "blocked": false, "coverUrl": "…"}
 {"id": "6", "missing": true}
 ```
+
+### `inspect <spec.json>` (optional)
+
+Samples volumes before a download so the server can compare sources:
+
+```json
+{"bookId": "1", "volumes": ["…"], "checkImages": 1}
+```
+
+Reads the catalog once, then per volume the illustration chapter's first page and the start of the first text chapter (an engine may read only the illustration page when its site puts the credits there; `sampleChars` is then null), and checks up to `checkImages` images with a HEAD request. Prints one JSON line per volume, in order, flushed as each finishes, and paces requests itself:
+
+```json
+{"volume": "…", "creditLines": ["台版 转自 轻之国度"], "illustrations": 14,
+ "illustrationsPartial": false, "imagesChecked": 1, "imagesDead": 0,
+ "sampleChars": 793, "blocked": false}
+{"volume": "…", "error": "…"}
+```
+
+| Field | Meaning |
+|---|---|
+| `creditLines` | Raw lines naming a repost source (`转自`); the server reads editions and groups from them. |
+| `illustrations` | Images on the illustration chapter's first page; null when the volume has none. |
+| `illustrationsPartial` | The illustration chapter has more pages, so `illustrations` is a lower bound. |
+| `sampleChars` | Text characters on the sampled text page; null when no text page was read. |
+| `blocked` | The text page shows a withdrawal notice. |
+
+A failure of one volume is an `error` line; a failure of the whole call (catalog, rate limit) follows the error rule below.
 
 ### `download <spec.json>`
 

@@ -9,5 +9,5 @@
   },
   "runtime": "python",
   "command": ["{dir}/venv/bin/python", "{dir}/adapter.py"],
-  "capabilities": ["info", "download", "probe", "selftest"]
+  "capabilities": ["info", "download", "probe", "inspect", "selftest"]
 }

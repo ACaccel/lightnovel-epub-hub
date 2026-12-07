@@ -10,6 +10,18 @@ Neither site is an original source. Both repost from the same communities: 輕�
 
 The edition decides most of the quality, and both sites usually carry the same one. A web-serial fan translation has no illustrations on either site.
 
+## Pre-download probe
+
+`lib/probe/` samples each volume through the engines' `inspect` command ([engines.md](engines.md)) when a book page opens, and for not yet downloaded volumes of followed books. Results are cached per volume key for 30 days (failures for an hour); downloaded volumes use their file analysis instead. `recommendSource` in `lib/sources/preference.dart` then picks a source per volume: blocked sources out, then edition (台版 > 網譯 > web版 > unknown, inferred below confirmed), then illustrations, then dead images, then the source preference.
+
+| | bilinovel | wenku8 |
+|---|---|---|
+| Requests per volume | 1 page + 1 image HEAD | 2 pages + 1 image HEAD |
+| Pacing | 4 s per page, 6 s per image (upstream's limits) | 1.0–1.8 s per page; backs off on 429 |
+| Measured, first volume incl. catalog | 6.3 s | 4.9 s |
+| Credit location | illustration chapter, first page | first text chapter |
+| Illustration count | first page only; long chapters are flagged partial (Ep.10 of 86: 7 of 29) | complete |
+
 ## Chosen engines
 
 | Source | Engine | Why |

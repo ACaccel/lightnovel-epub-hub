@@ -15,16 +15,26 @@ Future<void> main(List<String> args) async {
       case ['info', final id]:
         final info = await UpstreamClient().fetchNovel(_bookId(id));
         stdout.writeln(jsonEncode(info.toJson()));
+      case ['inspect', final specPath]:
+        await _inspect(
+          jsonDecode(await File(specPath).readAsString())
+              as Map<String, Object?>,
+        );
       case ['download', final specPath]:
         await _download(
           jsonDecode(await File(specPath).readAsString())
               as Map<String, Object?>,
         );
       case ['selftest']:
-        // Compiling this binary already proves the adapter matches upstream.
+        // Compiling this binary already proves the adapter matches upstream;
+        // the fixtures cover what the adapter parses itself.
+        _selftest();
         stdout.writeln(jsonEncode({'ok': true}));
       default:
-        stderr.writeln('usage: engine_bilinovel info <id> | download <spec>');
+        stderr.writeln(
+          'usage: engine_bilinovel info <id> | inspect <spec> | '
+          'download <spec> | selftest',
+        );
         exit(64);
     }
     await stdout.flush();
@@ -42,6 +52,60 @@ int _bookId(String raw) =>
 
 void _emit(Map<String, Object?> event) =>
     stdout.writeln('$engineEventPrefix${jsonEncode(event)}');
+
+Future<void> _inspect(Map<String, Object?> spec) async {
+  final names = [
+    for (final n in spec['volumes'] as List? ?? const [])
+      if (n is String) n,
+  ];
+  if (names.isEmpty) throw const FormatException('inspect spec has no volumes');
+  final checkImages = (spec['checkImages'] as num?)?.toInt() ?? 1;
+  await for (final result in UpstreamClient().inspect(
+    _bookId('${spec['bookId']}'),
+    names,
+    checkImages: checkImages,
+  )) {
+    stdout.writeln(jsonEncode(result.toJson()));
+    await stdout.flush();
+  }
+}
+
+/// Engine directory holding `fixtures/`: set by the `engine` launcher, else
+/// derived from this script's location in the repository.
+String _engineDir() =>
+    Platform.environment['ENGINE_DIR'] ??
+    p.join(
+      p.dirname(p.dirname(Platform.script.toFilePath())),
+      'engines',
+      'bilinovel',
+    );
+
+void _selftest() {
+  String fixture(String name) =>
+      File(p.join(_engineDir(), 'fixtures', name)).readAsStringSync();
+  void check(bool ok, String what) {
+    if (!ok) throw StateError('selftest: $what');
+  }
+
+  final pictures = parseBiliChapterPage(fixture('chapter_illustrations.html'));
+  check(pictures.images.length == 15, 'illustration count');
+  check(
+    pictures.images.first == 'https://img3.readpai.com/1/1000/120141/72196.jpg',
+    'image URL taken from data-src',
+  );
+  check(pictures.creditLines.isEmpty, 'no credit on a picture-only page');
+  check(!pictures.hasNextPage, 'the next link names the next chapter');
+
+  final credited = parseBiliChapterPage(fixture('chapter_credits.html'));
+  check(
+    credited.creditLines.length == 1 &&
+        credited.creditLines.single == '台版 转自 轻之国度',
+    'credit line: ${credited.creditLines}',
+  );
+  check(credited.images.length == 2, 'images next to credits');
+  check(credited.hasNextPage, 'the chapter continues on a next page');
+  check(credited.textChars > 300, 'text length ${credited.textChars}');
+}
 
 Future<void> _download(Map<String, Object?> spec) async {
   final bookId = _bookId('${spec['bookId']}');

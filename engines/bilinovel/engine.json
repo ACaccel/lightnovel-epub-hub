@@ -9,5 +9,5 @@
   },
   "runtime": "dart",
   "command": ["{dir}/engine"],
-  "capabilities": ["info", "download", "selftest"]
+  "capabilities": ["info", "download", "inspect", "selftest"]
 }

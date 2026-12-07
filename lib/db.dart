@@ -19,7 +19,7 @@ Database openMemoryDatabase() {
   return db;
 }
 
-const _schemaVersion = 4;
+const _schemaVersion = 5;
 
 /// Applies schema steps up to [target]; tests pass a lower target to build
 /// an older schema and then migrate it.
@@ -50,6 +50,7 @@ void migrate(Database db, {int target = _schemaVersion}) {
     );
   }
   if (current < 4 && target >= 4) _migrateV4(db);
+  if (current < 5 && target >= 5) _migrateV5(db);
   db.execute('PRAGMA user_version = $target');
 }
 
@@ -200,6 +201,30 @@ void _migrateV4(Database db) {
     "UPDATE kv SET key = 'catalog.bilinovel.' || substr(key, 9) "
     "WHERE key LIKE 'catalog.%' AND key NOT LIKE 'catalog.bilinovel.%'",
   );
+}
+
+/// Pre-download probes (lib/probe/): one row per sampled volume, valid
+/// while the volume's chapter-list key is unchanged.
+void _migrateV5(Database db) {
+  db.execute('''
+    CREATE TABLE probes (
+      source        TEXT NOT NULL,
+      book_id       INTEGER NOT NULL,
+      volume_key    TEXT NOT NULL,
+      volume_name   TEXT NOT NULL,
+      editions      TEXT NOT NULL DEFAULT '',
+      credit_groups TEXT NOT NULL DEFAULT '',
+      illustrations INTEGER,
+      illustrations_partial INTEGER NOT NULL DEFAULT 0,
+      images_checked INTEGER NOT NULL DEFAULT 0,
+      images_dead   INTEGER NOT NULL DEFAULT 0,
+      sample_chars  INTEGER,
+      blocked       INTEGER NOT NULL DEFAULT 0,
+      error         TEXT,
+      probed_at     TEXT NOT NULL,
+      PRIMARY KEY (source, book_id, volume_key)
+    );
+  ''');
 }
 
 String nowIso() => DateTime.now().toUtc().toIso8601String();

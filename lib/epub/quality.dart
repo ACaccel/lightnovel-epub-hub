@@ -88,6 +88,20 @@ final _img = RegExp(r'''<img\b[^>]*?\bsrc\s*=\s*["']([^"']*)["']''');
 final _tag = RegExp(r'<[^>]+>');
 final _remote = RegExp(r'^(?:https?:)?//', caseSensitive: false);
 
+/// Credit lines found in [text]: the editions they name and the groups the
+/// text was taken from, each in order of first appearance.
+({List<Edition> editions, List<String> groups}) parseCredits(String text) {
+  final editions = <Edition>[];
+  final groups = <String>[];
+  for (final m in _credit.allMatches(text)) {
+    final edition = _edition(m.group(1)!);
+    if (!editions.contains(edition)) editions.add(edition);
+    final group = m.group(2)!.replaceAll(_trailingPunctuation, '').trim();
+    if (group.isNotEmpty && !groups.contains(group)) groups.add(group);
+  }
+  return (editions: editions, groups: groups);
+}
+
 /// Cover page added by the layout step; it repeats an existing image.
 const _coverPage = 'bili-cover.xhtml';
 
@@ -104,12 +118,12 @@ VolumeQuality analyzeEpub(List<int> epubBytes) {
       continue;
     }
     final markup = utf8.decode(f.readBytes()!, allowMalformed: true);
-    final text = markup.replaceAll(_tag, '\n');
-    for (final m in _credit.allMatches(text)) {
-      final edition = _edition(m.group(1)!);
-      if (!editions.contains(edition)) editions.add(edition);
-      final source = m.group(2)!.replaceAll(_trailingPunctuation, '').trim();
-      if (source.isNotEmpty && !sources.contains(source)) sources.add(source);
+    final credits = parseCredits(markup.replaceAll(_tag, '\n'));
+    for (final e in credits.editions) {
+      if (!editions.contains(e)) editions.add(e);
+    }
+    for (final s in credits.groups) {
+      if (!sources.contains(s)) sources.add(s);
     }
     if (lower.endsWith(_coverPage)) continue;
     for (final m in _img.allMatches(markup)) {

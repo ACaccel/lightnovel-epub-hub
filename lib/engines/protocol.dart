@@ -146,6 +146,76 @@ class ProbeEntry {
   );
 }
 
+/// Pre-download sample of one volume, as reported by an engine's `inspect`
+/// command.
+class VolumeInspection {
+  final String volume;
+
+  /// Set when this volume could not be inspected; the other fields are then
+  /// defaults.
+  final String? error;
+
+  /// Lines of the sampled pages that credit a repost source ("转自 …"); the
+  /// server reads editions and groups from them.
+  final List<String> creditLines;
+
+  /// Images in the illustration chapter's first page, or null when the
+  /// volume has no illustration chapter.
+  final int? illustrations;
+
+  /// The illustration chapter continues on pages that were not read, so
+  /// [illustrations] is a lower bound.
+  final bool illustrationsPartial;
+  final int imagesChecked;
+  final int imagesDead;
+
+  /// Characters of text on the first page of a text chapter, or null when
+  /// no text page was read.
+  final int? sampleChars;
+  final bool blocked;
+
+  const VolumeInspection({
+    required this.volume,
+    this.error,
+    this.creditLines = const [],
+    this.illustrations,
+    this.illustrationsPartial = false,
+    this.imagesChecked = 0,
+    this.imagesDead = 0,
+    this.sampleChars,
+    this.blocked = false,
+  });
+
+  factory VolumeInspection.fromJson(Map<String, Object?> json) =>
+      VolumeInspection(
+        volume: json['volume'] as String,
+        error: json['error'] as String?,
+        creditLines: [
+          for (final l in json['creditLines'] as List? ?? const [])
+            if (l is String && l.isNotEmpty) l,
+        ],
+        illustrations: (json['illustrations'] as num?)?.toInt(),
+        illustrationsPartial: json['illustrationsPartial'] == true,
+        imagesChecked: (json['imagesChecked'] as num?)?.toInt() ?? 0,
+        imagesDead: (json['imagesDead'] as num?)?.toInt() ?? 0,
+        sampleChars: (json['sampleChars'] as num?)?.toInt(),
+        blocked: json['blocked'] == true,
+      );
+
+  Map<String, Object?> toJson() => error != null
+      ? {'volume': volume, 'error': error}
+      : {
+          'volume': volume,
+          'creditLines': creditLines,
+          'illustrations': illustrations,
+          'illustrationsPartial': illustrationsPartial,
+          'imagesChecked': imagesChecked,
+          'imagesDead': imagesDead,
+          'sampleChars': sampleChars,
+          'blocked': blocked,
+        };
+}
+
 /// Marks stdout lines of an engine's `download` command that carry events.
 const engineEventPrefix = '@@ENGINE ';
 

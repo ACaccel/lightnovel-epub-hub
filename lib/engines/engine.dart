@@ -127,6 +127,68 @@ class EngineClient {
     }
   }
 
+  /// Streams one inspection per requested volume, in order; the engine
+  /// paces requests and reads the catalog once per call.
+  Stream<VolumeInspection> inspect(
+    int bookId,
+    List<String> volumes, {
+    int checkImages = 1,
+  }) async* {
+    if (!supports('inspect')) {
+      throw EngineException('${manifest.id} does not support inspect');
+    }
+    final tmp = Directory.systemTemp.createTempSync('inspect');
+    Process? process;
+    var exited = false;
+    try {
+      final spec = File(p.join(tmp.path, 'spec.json'))
+        ..writeAsStringSync(
+          jsonEncode({
+            'bookId': '$bookId',
+            'volumes': volumes,
+            'checkImages': checkImages,
+          }),
+        );
+      final argv = command('inspect', [spec.path]);
+      try {
+        // Engines may write logs to their cwd (upstream bili_novel_packer
+        // does), so keep that out of the server's directory.
+        process = await Process.start(
+          argv.first,
+          argv.skip(1).toList(),
+          workingDirectory: tmp.path,
+        );
+      } on ProcessException catch (e) {
+        throw EngineException('cannot start ${manifest.id}: ${e.message}');
+      }
+      final stderrText = process.stderr.transform(utf8.decoder).join();
+      String? error;
+      await for (final line
+          in process.stdout
+              .transform(utf8.decoder)
+              .transform(const LineSplitter())) {
+        final json = _tryJson(line);
+        if (json == null) continue;
+        if (json['volume'] is String) {
+          yield VolumeInspection.fromJson(json);
+        } else if (json['error'] is String) {
+          error = json['error'] as String;
+        }
+      }
+      final code = await process.exitCode;
+      exited = true;
+      if (code != 0) {
+        throw EngineException(
+          error ?? _lastLine(await stderrText) ?? 'inspect exited with $code',
+        );
+      }
+    } finally {
+      // A listener that stops early must not leave the engine running.
+      if (!exited) process?.kill();
+      tmp.deleteSync(recursive: true);
+    }
+  }
+
   Future<Map<String, Object?>> _runJson(
     String subcommand,
     List<String> args,

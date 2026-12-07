@@ -2,6 +2,7 @@
 # Runs the compiled engine bundled next to this script in the image, or the
 # Dart source during development.
 here=$(cd "$(dirname "$0")" && pwd)
+export ENGINE_DIR="$here"
 if [ -x "$here/bin/engine_bilinovel" ]; then
   exec "$here/bin/engine_bilinovel" "$@"
 fi

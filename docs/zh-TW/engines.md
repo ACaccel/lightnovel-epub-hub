@@ -27,7 +27,7 @@ engines/<id>/
   "upstream": {"repo": "https://github.com/mojimoon/wenku8", "ref": "<commit>", "license": "MIT"},
   "runtime": "python",
   "command": ["{dir}/venv/bin/python", "{dir}/adapter.py"],
-  "capabilities": ["info", "download", "probe", "selftest"]
+  "capabilities": ["info", "download", "probe", "inspect", "selftest"]
 }
 ```
 
@@ -65,6 +65,33 @@ engines/<id>/
  "description": "…", "updated": "2026-11-25", "words": "123456", "blocked": false, "coverUrl": "…"}
 {"id": "6", "missing": true}
 ```
+
+### `inspect <spec.json>`（選用）
+
+下載前先抽樣分卷，讓伺服器比較各來源：
+
+```json
+{"bookId": "1", "volumes": ["…"], "checkImages": 1}
+```
+
+目錄只讀一次，接著每卷讀插圖章節的第一頁和第一個正文章節的開頭（若網站把轉載資訊放在插圖頁，引擎可以只讀插圖頁，此時 `sampleChars` 為 null），並用 HEAD 請求檢查最多 `checkImages` 張圖片。依序為每卷輸出一行 JSON，每卷完成就立即送出，請求間隔由引擎自行控制：
+
+```json
+{"volume": "…", "creditLines": ["台版 转自 轻之国度"], "illustrations": 14,
+ "illustrationsPartial": false, "imagesChecked": 1, "imagesDead": 0,
+ "sampleChars": 793, "blocked": false}
+{"volume": "…", "error": "…"}
+```
+
+| 欄位 | 意義 |
+|---|---|
+| `creditLines` | 標明轉載來源（`转自`）的原始文字行；伺服器從中讀出版本與組別。 |
+| `illustrations` | 插圖章節第一頁的圖片數；該卷沒有插圖章節時為 null。 |
+| `illustrationsPartial` | 插圖章節還有其他頁，`illustrations` 只是下限。 |
+| `sampleChars` | 抽樣正文頁的字數；沒有讀正文頁時為 null。 |
+| `blocked` | 正文頁顯示下架公告。 |
+
+單一卷失敗時輸出 `error` 行；整次呼叫失敗（目錄、請求頻率限制）時依照下方的錯誤規則處理。
 
 ### `download <spec.json>`
 

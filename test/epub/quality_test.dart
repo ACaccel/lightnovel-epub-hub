@@ -62,6 +62,13 @@ void main() {
     });
   });
 
+  test('parseCredits reads editions and groups from plain text', () {
+    final c = parseCredits('台版 转自 轻之国度\n录入：某人\n网译web版 转自 百度贴吧。');
+    expect(c.editions, [Edition.taiwan, Edition.web]);
+    expect(c.groups, ['轻之国度', '百度贴吧']);
+    expect(parseCredits('').editions, isEmpty);
+  });
+
   test('isIllustrationChapter matches only illustration chapters', () {
     expect(isIllustrationChapter('插图'), isTrue);
     expect(isIllustrationChapter('彩页'), isTrue);

@@ -14,6 +14,8 @@ import hashlib
 import inspect
 import json
 import os
+import re
+import time
 import traceback
 
 ENGINE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -24,9 +26,15 @@ from utils import Fetcher, FetchError, LoginExpired
 
 EVENT_PREFIX = "@@ENGINE "
 SCRAPER = "curl_cffi"
-# Slightly slower than upstream's default when walking long id ranges.
+# Slightly slower than upstream's default when walking long id ranges or
+# sampling volumes; the site answers bursts with HTTP 429.
 PROBE_DELAY = (1.0, 1.8)
 ILLUSTRATION_CHAPTER = "插图"
+CREDIT_LINE = re.compile(r"[转轉]自")
+# Credits sit at the top of the first text chapter.
+CREDIT_SCAN_BLOCKS = 40
+# The image host is not the site; a short gap keeps checks polite.
+IMAGE_CHECK_GAP = 1.0
 MISSING_MARKER = "出现错误"
 CHARSET_COOKIE = "jieqiUserCharset=utf-8"
 
@@ -184,6 +192,120 @@ def cmd_probe(from_id: str, to_id: str) -> None:
                 if is_rate_limited(e):
                     raise
                 entry = {"id": str(aid), "error": str(e)}
+            print_json(entry)
+    finally:
+        fetcher.close()
+
+
+def chapter_blocks(fetcher: Fetcher, url: str) -> list[tuple[str, str]]:
+    # Not gen_epub.fetch_chapter: that one caches pages on disk.
+    html = fetcher.get(url, lambda h: 'id="content"' in h, encoding="gbk")
+    return gen_epub.parse_chapter(html)
+
+
+def text_sample(blocks: list[tuple[str, str]]) -> dict:
+    texts = [v for kind, v in blocks if kind == "p"]
+    return {
+        "creditLines": [
+            t for t in texts[:CREDIT_SCAN_BLOCKS] if CREDIT_LINE.search(t)
+        ],
+        "sampleChars": sum(len("".join(t.split())) for t in texts),
+        "blocked": any(gen_epub.COPYRIGHT_NOTICE in t for t in texts),
+    }
+
+
+def image_alive(url: str) -> bool:
+    try:
+        r = gen_epub._img_session.head(url, timeout=20, allow_redirects=True)
+    except Exception:  # noqa: BLE001 - any failure means the image is gone
+        return False
+    if r.status_code == 429:
+        raise EngineError("圖片伺服器限制請求頻率（HTTP 429），請稍後再試")
+    length = r.headers.get("content-length")
+    # A tiny body is a placeholder, not a picture.
+    too_small = length is not None and length.isdigit() and int(length) <= 100
+    return r.status_code == 200 and not too_small
+
+
+def inspect_volume(
+    fetcher: Fetcher, name: str, chapters: list, check_images: int, last_image: list
+) -> dict:
+    illustration = next(
+        (url for title, url in chapters if title == ILLUSTRATION_CHAPTER), None
+    )
+    text = next(
+        (url for title, url in chapters if title != ILLUSTRATION_CHAPTER), None
+    )
+    # The illustration chapter is a single page on this site.
+    result = {
+        "volume": name,
+        "creditLines": [],
+        "illustrations": None,
+        "illustrationsPartial": False,
+        "imagesChecked": 0,
+        "imagesDead": 0,
+        "sampleChars": None,
+        "blocked": False,
+    }
+    images: list[str] = []
+    if illustration is not None:
+        images = [v for kind, v in chapter_blocks(fetcher, illustration) if kind == "img"]
+        result["illustrations"] = len(images)
+    if text is not None:
+        result.update(text_sample(chapter_blocks(fetcher, text)))
+    for url in images[:check_images]:
+        wait = IMAGE_CHECK_GAP - (time.time() - last_image[0])
+        if wait > 0:
+            time.sleep(wait)
+        alive = image_alive(url)
+        last_image[0] = time.time()
+        result["imagesChecked"] += 1
+        if not alive:
+            result["imagesDead"] += 1
+    return result
+
+
+def read_inspect_spec(path: str) -> tuple[int, list[str], int]:
+    try:
+        with open(path, encoding="utf-8") as f:
+            spec = json.load(f)
+    except (OSError, ValueError) as e:
+        raise EngineError(f"無法讀取探查設定：{e}") from e
+    names = spec.get("volumes")
+    if (
+        not isinstance(names, list)
+        or not names
+        or not all(isinstance(n, str) for n in names)
+    ):
+        raise EngineError("探查設定缺少卷名")
+    check = spec.get("checkImages", 1)
+    if not isinstance(check, int) or check < 0:
+        raise EngineError("探查設定的 checkImages 無效")
+    return parse_id(spec.get("bookId")), names, check
+
+
+def cmd_inspect(spec_path: str) -> None:
+    aid, names, check_images = read_inspect_spec(spec_path)
+    fetcher = new_fetcher(PROBE_DELAY)
+    try:
+        chapters_of: dict[str, list] = {}
+        for name, chapters in fetch_toc(fetcher, aid):
+            chapters_of.setdefault(name, chapters)
+        last_image = [0.0]
+        for name in names:
+            if name not in chapters_of:
+                entry = {"volume": name, "error": "找不到這一卷"}
+            else:
+                try:
+                    entry = inspect_volume(
+                        fetcher, name, chapters_of[name], check_images, last_image
+                    )
+                except (LoginExpired, EngineError):
+                    raise
+                except Exception as e:  # one bad volume must not end the call
+                    if is_rate_limited(e):
+                        raise
+                    entry = {"volume": name, "error": str(e)}
             print_json(entry)
     finally:
         fetcher.close()
@@ -367,6 +489,14 @@ def cmd_selftest() -> None:
     blocked = gen_epub.parse_detail(read_fixture("book_2.html"))
     assert detail_fields(2, blocked)["blocked"] is True
 
+    pictures = gen_epub.parse_chapter(read_fixture("chapter_illustrations.html"))
+    assert sum(kind == "img" for kind, _ in pictures) == 14, pictures
+    sample = text_sample(gen_epub.parse_chapter(read_fixture("chapter_text.html")))
+    assert sample["creditLines"] == ["台版 转自 天使动漫论坛"], sample
+    assert sample["sampleChars"] > 300 and not sample["blocked"], sample
+    withdrawn = text_sample([("p", gen_epub.COPYRIGHT_NOTICE)])
+    assert withdrawn["blocked"] and withdrawn["sampleChars"] < 300, withdrawn
+
     assert resolve_volumes(toc, [toc[1][0], toc[0][0]]) == {1: toc[0][0], 2: toc[1][0]}
     try:
         resolve_volumes(toc, ["nonexistent"])
@@ -382,6 +512,7 @@ COMMANDS = {
     "info": (cmd_info, 1),
     "probe": (cmd_probe, 2),
     "download": (cmd_download, 1),
+    "inspect": (cmd_inspect, 1),
     "selftest": (cmd_selftest, 0),
 }
 
@@ -390,13 +521,16 @@ def main(argv: list[str]) -> int:
     sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
     sys.stderr.reconfigure(encoding="utf-8")
     if not argv or argv[0] not in COMMANDS or len(argv) - 1 != COMMANDS[argv[0]][1]:
-        usage = "usage: adapter.py info <id> | probe <from> <to> | download <spec.json> | selftest"
+        usage = (
+            "usage: adapter.py info <id> | probe <from> <to> | "
+            "inspect <spec.json> | download <spec.json> | selftest"
+        )
         print(usage, file=sys.stderr)
         print_json({"error": "參數錯誤"})
         return 2
     command, _ = COMMANDS[argv[0]]
     if argv[0] != "download":
-        # info and probe stdout must be pure JSON; upstream's warnings
+        # info, probe and inspect stdout must be pure JSON; upstream's warnings
         # (e.g. 429 backoff) become log lines on stderr instead.
         sys.stdout = sys.stderr
     try:

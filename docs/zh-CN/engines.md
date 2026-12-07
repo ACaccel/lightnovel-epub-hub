@@ -27,7 +27,7 @@ engines/<id>/
   "upstream": {"repo": "https://github.com/mojimoon/wenku8", "ref": "<commit>", "license": "MIT"},
   "runtime": "python",
   "command": ["{dir}/venv/bin/python", "{dir}/adapter.py"],
-  "capabilities": ["info", "download", "probe", "selftest"]
+  "capabilities": ["info", "download", "probe", "inspect", "selftest"]
 }
 ```
 
@@ -65,6 +65,33 @@ engines/<id>/
  "description": "…", "updated": "2026-11-25", "words": "123456", "blocked": false, "coverUrl": "…"}
 {"id": "6", "missing": true}
 ```
+
+### `inspect <spec.json>`（选用）
+
+下载前先抽样分卷，让服务器比较各来源：
+
+```json
+{"bookId": "1", "volumes": ["…"], "checkImages": 1}
+```
+
+目录只读一次，接着每卷读插图章节的第一页和第一个正文章节的开头（若网站把转载信息放在插图页，引擎可以只读插图页，此时 `sampleChars` 为 null），并用 HEAD 请求检查最多 `checkImages` 张图片。依序为每卷输出一行 JSON，每卷完成就立即送出，请求间隔由引擎自行控制：
+
+```json
+{"volume": "…", "creditLines": ["台版 转自 轻之国度"], "illustrations": 14,
+ "illustrationsPartial": false, "imagesChecked": 1, "imagesDead": 0,
+ "sampleChars": 793, "blocked": false}
+{"volume": "…", "error": "…"}
+```
+
+| 字段 | 意义 |
+|---|---|
+| `creditLines` | 标明转载来源（`转自`）的原始文字行；服务器从中读出版本与组别。 |
+| `illustrations` | 插图章节第一页的图片数；该卷没有插图章节时为 null。 |
+| `illustrationsPartial` | 插图章节还有其他页，`illustrations` 只是下限。 |
+| `sampleChars` | 抽样正文页的字数；没有读正文页时为 null。 |
+| `blocked` | 正文页显示下架公告。 |
+
+单一卷失败时输出 `error` 行；整次调用失败（目录、请求频率限制）时依照下方的错误规则处理。
 
 ### `download <spec.json>`
 

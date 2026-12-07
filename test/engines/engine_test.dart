@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:lightnovel_epub_hub/engines/engine.dart';
+import 'package:lightnovel_epub_hub/engines/protocol.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -20,6 +21,12 @@ case "$1" in
     echo '{"id":"5","title":"甲","updated":"2026-01-02","words":123}'
     echo 'pacing...'
     echo '{"id":"6","missing":true}' ;;
+  inspect)
+    grep -q '"checkImages":1' "$2" || exit 3
+    echo '{"volume":"第一卷","creditLines":["台版 转自 轻之国度"],"illustrations":14,"imagesChecked":1,"imagesDead":0,"sampleChars":null,"blocked":false}'
+    echo 'waiting 4 s'
+    echo '{"volume":"第二卷","error":"找不到這一卷"}'
+    echo '{"error":"HTTP 429"}'; exit 1 ;;
   *) exit 64 ;;
 esac
 ''';
@@ -47,7 +54,7 @@ void main() {
     'upstream': {'repo': 'r', 'ref': 'v1', 'license': 'MIT'},
     'runtime': 'python',
     'command': ['{dir}/run.sh'],
-    'capabilities': ['info', 'download', 'probe'],
+    'capabilities': ['info', 'download', 'probe', 'inspect'],
   };
 
   test('manifest requires id, sources, command, info and download', () {
@@ -102,5 +109,26 @@ void main() {
     expect(entries.first.words, '123');
     expect(entries.first.updated, '2026-01-02');
     expect(entries.last.missing, isTrue);
+  });
+
+  test('inspect streams volumes, then reports the engine error', () async {
+    engineDir('a', manifest('a', ['s']));
+    final engine = EngineRegistry.load(dir.path).require('s');
+    final seen = <VolumeInspection>[];
+    await expectLater(
+      engine.inspect(1, ['第一卷', '第二卷']).forEach(seen.add),
+      throwsA(
+        isA<EngineException>().having((e) => e.message, 'message', 'HTTP 429'),
+      ),
+    );
+    expect(seen.map((v) => v.volume), ['第一卷', '第二卷']);
+    expect(seen.first.creditLines, ['台版 转自 轻之国度']);
+    expect(seen.first.illustrations, 14);
+    expect(seen.first.sampleChars, isNull);
+    expect(seen.last.error, '找不到這一卷');
+    expect(
+      VolumeInspection.fromJson(seen.first.toJson()).toJson(),
+      seen.first.toJson(),
+    );
   });
 }
