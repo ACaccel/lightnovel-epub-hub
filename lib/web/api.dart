@@ -29,12 +29,12 @@ import '../text/display_text.dart';
 import '../text/script.dart';
 import '../update/upstream_check.dart';
 
-/// Source preference values: prefer wenku8 for a volume it has with an
-/// illustration chapter (its scans are larger), or always prefer bilinovel.
-const sourcePreferences = ['wenku8-when-illustrated', 'bilinovel'];
+/// Tie-break between sources of equal probed quality: wenku8 when it has an
+/// illustration chapter, since its scans are larger. The probe decides
+/// everything else, so this is no longer a user setting.
+const sourcePreference = 'wenku8-when-illustrated';
 
 const _boolSettings = {'defaultMerge': false};
-const _defaultPreference = 'wenku8-when-illustrated';
 
 /// JSON API consumed by web/app.js.
 class Api {
@@ -176,13 +176,9 @@ class Api {
       ))
         (r['key'] as String).substring(9): r['value'] as String,
     };
-    final preference = stored['sourcePreference'];
     return {
       for (final e in _boolSettings.entries)
         e.key: stored[e.key] == null ? e.value : stored[e.key] == 'true',
-      'sourcePreference': sourcePreferences.contains(preference)
-          ? preference!
-          : _defaultPreference,
     };
   }
 
@@ -194,10 +190,6 @@ class Api {
     );
     for (final key in _boolSettings.keys) {
       if (body[key] case final bool value) store(key, '$value');
-    }
-    if (body['sourcePreference'] case final String value
-        when sourcePreferences.contains(value)) {
-      store('sourcePreference', value);
     }
     return _json(settings());
   }
@@ -311,7 +303,7 @@ class Api {
       for (final e in all.entries)
         e.key: {for (final v in e.value.volumes) v.name: v},
     };
-    final preference = settings()['sourcePreference'] as String;
+    const preference = sourcePreference;
     final probeViews = _probeViews(all);
 
     final follow = db.select(
@@ -465,7 +457,7 @@ class Api {
       titles: {for (final e in all.entries) e.key: e.value.title},
     );
     final views = _probeViews(all);
-    final preference = settings()['sourcePreference'] as String;
+    const preference = sourcePreference;
     final status = probes.status(workId);
     return _json({
       'running': status.running,

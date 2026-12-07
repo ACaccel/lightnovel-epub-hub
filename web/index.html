@@ -16,10 +16,10 @@
       <label class="sr" for="q">搜尋</label>
       <input id="q" type="search" autofocus placeholder="書名、作者或網址" enterkeyhint="search" spellcheck="false">
     </form>
-    <a class="site-link" href="https://www.bilinovel.com/" target="_blank" rel="noopener" title="在新分頁開啟嗶哩輕小說">
-      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
-      <span>前往網站</span>
-    </a>
+    <nav class="site-links" aria-label="前往網站">
+      <a class="site-link" data-src="bilinovel" href="https://www.bilinovel.com/" target="_blank" rel="noopener" title="在新分頁開啟嗶哩輕小說">嗶哩 ↗</a>
+      <a class="site-link" data-src="wenku8" href="https://www.wenku8.net/" target="_blank" rel="noopener" title="在新分頁開啟輕小說文庫">輕庫 ↗</a>
+    </nav>
     <button type="button" id="btn-lang" class="icon-btn lang-btn" aria-label="切換簡繁"></button>
     <button type="button" id="btn-settings" class="icon-btn" aria-label="設定" title="設定">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
@@ -51,13 +51,7 @@
     <h2>預設選項</h2>
     <p class="muted small">開啟書籍時會套用這些預設值。</p>
     <label class="switch"><input type="checkbox" id="set-merge"><span>合併成單一檔案</span></label>
-    <label class="field" for="set-preference">兩個來源都有同一卷時，預設從
-      <select id="set-preference">
-        <option value="wenku8-when-illustrated">輕小說文庫（該卷有插圖時）</option>
-        <option value="bilinovel">嗶哩輕小說</option>
-      </select>
-    </label>
-    <p class="muted small">輕小說文庫的插圖解析度通常較高。每一卷仍可在書籍面板手動切換來源。</p>
+    <p class="muted small">每一卷的來源由品質探查推薦，可在書籍面板逐卷更改。</p>
     <div class="dlg-actions"><button class="btn">關閉</button></div>
   </form>
 </dialog>

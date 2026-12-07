@@ -232,7 +232,9 @@ ul.ended { list-style: none; margin: 0; padding: 0; }
 .btn.ghost:hover { color: var(--text); border-color: var(--line); }
 .site-link { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); text-decoration: none; font-size: 14px; padding: 8px 10px; border-radius: 8px; white-space: nowrap; flex: none; }
 .site-link:hover { color: var(--text); background: var(--bg); }
-@media (max-width: 599px) { .site-link span { display: none; } }
+.site-links { display: inline-flex; flex: none; }
+/* Phones need the width for the search box; book pages link both sites. */
+@media (max-width: 599px) { .site-links { display: none; } }
 a.ext { margin-left: 8px; color: var(--accent); text-decoration: none; white-space: nowrap; }
 a.ext:hover { text-decoration: underline; }
 
@@ -305,7 +307,7 @@ details.lib.tile[open] .tile-cover { width: 60px; flex: none; }
 /* Each source keeps one colour wherever it is named. */
 [data-src="bilinovel"] { --src: var(--src-bilinovel); }
 [data-src="wenku8"] { --src: var(--src-wenku8); }
-.chip.src[data-src]::before, .src-item[data-src]::before, .src-name[data-src]::before, .seg button[data-src]::before {
+.chip.src[data-src]::before, .src-item[data-src]::before, .src-name[data-src]::before, .seg button[data-src]::before, .site-link[data-src]::before {
   content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--src); margin-right: 4px; vertical-align: 1px;
 }
 .src-name { font-size: 12px; font-weight: 600; color: var(--src, var(--muted)); }
@@ -318,19 +320,24 @@ details.lib.tile[open] .tile-cover { width: 60px; flex: none; }
 .probe-prog .prog-bar { flex: 1; height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .probe-prog .prog-bar i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
 .cmp-table { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
-.cmp-head, .cmp-cells { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 6px; }
-.cmp-head { padding: 6px 12px; background: var(--bg); }
-.cmp-row { padding: 8px 12px; border-top: 1px solid var(--line); }
-.cmp-label { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; cursor: pointer; }
-.cmp-label .name { flex: 1; min-width: 0; }
-.cmp-cells .cell {
-  display: flex; flex-wrap: wrap; gap: 4px; align-items: center; text-align: left; font: inherit; font-size: 13px; color: var(--text);
-  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; cursor: pointer; min-width: 0;
+.cmp-head, .cmp-row { display: grid; grid-template-columns: 22px repeat(var(--cols), minmax(0, 1fr)); gap: 6px; align-items: stretch; padding: 6px 10px; }
+.cmp-head { background: var(--bg); }
+.cmp-row { border-top: 1px solid var(--line); }
+.cmp-check { display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.cmp-row .cell {
+  display: flex; flex-direction: column; gap: 4px; text-align: left; font: inherit; font-size: 13px; color: var(--text); min-width: 0;
+  background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--src, var(--line)); border-radius: 8px; padding: 6px 8px; cursor: pointer;
 }
-.cmp-cells .cell:hover { border-color: var(--accent); }
-.cmp-cells .cell.pick { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-soft); }
-.cmp-cells .cell.none { border-style: dashed; color: var(--muted); justify-content: center; cursor: default; background: transparent; }
-.cmp-cells .cell .muted { flex-basis: 100%; }
+.cmp-row .cell:hover { border-color: var(--src); }
+.cmp-row .cell.pick { border-color: var(--src); box-shadow: inset 0 0 0 1px var(--src); background: color-mix(in srgb, var(--src) 14%, var(--surface)); }
+.cmp-row:not(.on) .cell.pick { box-shadow: none; background: color-mix(in srgb, var(--src) 6%, var(--surface)); }
+.cmp-row .cell.none { align-items: center; justify-content: center; color: var(--muted); cursor: default; background: transparent; border-style: dashed; border-left-style: dashed; }
+.cell-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.cell-head .vn { font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
+.cell-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.cell-chips:empty { display: none; }
+.link-box { flex-basis: 100%; display: grid; gap: 6px; justify-items: start; padding: 8px 0 2px; }
+.link-box p { margin: 0; }
 .cell .cc { font-size: 12px; color: var(--muted); }
 .chip.star { background: var(--accent); color: var(--accent-text); border-color: transparent; cursor: help; }
 .chip.wait { color: var(--muted); border-style: dashed; }
@@ -339,3 +346,23 @@ details.lib.tile[open] .tile-cover { width: 60px; flex: none; }
 .lib-others h3 { font-size: 14px; color: var(--muted); margin-bottom: 6px; }
 .lib-other { display: flex; align-items: center; gap: 10px; }
 .lib-other .t { flex: 1; min-width: 0; }
+
+/* Download cards: icons with short values instead of sentences. */
+.ic { width: 15px; height: 15px; flex: none; vertical-align: -2px; }
+.meta { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 4px; font-size: 13px; color: var(--muted); }
+.mi { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mi[hidden] { display: none; }
+.js-elapsed { display: contents; }
+.prog-line { display: flex; align-items: center; gap: 10px; }
+.prog-line .progress { flex: 1; }
+.prog-line .pct { font-size: 13px; font-weight: 600; min-width: 3em; text-align: right; font-variant-numeric: tabular-nums; }
+.qpos { flex: none; font-size: 12px; font-weight: 600; color: var(--muted); border: 1px solid var(--line); border-radius: 9px; padding: 0 6px; line-height: 18px; margin-top: 2px; }
+.card.queued .row-top .title { font-weight: 500; }
+.st { display: inline-flex; flex: none; }
+.st .ic { width: 17px; height: 17px; }
+.st-done { color: var(--ok); }
+.st-failed { color: var(--danger); }
+.st-cancelled { color: var(--muted); }
+.btn .ic { vertical-align: -3px; }
+.btn.icon-only { padding: 5px 7px; line-height: 0; }
+.msg .ic { vertical-align: -3px; }

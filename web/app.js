@@ -49,13 +49,54 @@ function fmtSize(n) {
   return n + ' B';
 }
 
-function fmtDuration(sec) {
+// Clock-style duration: 9:42, 1:48:05.
+function fmtClock(sec) {
   sec = Math.max(0, Math.round(sec));
-  if (sec < 60) return `${sec} 秒`;
-  const m = Math.floor(sec / 60);
-  if (m < 60) return `${m} 分 ${pad(sec % 60)} 秒`;
-  return `${Math.floor(m / 60)} 小時 ${m % 60} 分`;
+  const hh = Math.floor(sec / 3600), mm = Math.floor((sec % 3600) / 60), ss = sec % 60;
+  return hh ? `${hh}:${pad(mm)}:${pad(ss)}` : `${mm}:${pad(ss)}`;
 }
+
+// Today shows the time only, this year drops the year.
+function fmtWhen(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  const now = new Date();
+  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  if (d.toDateString() === now.toDateString()) return time;
+  if (d.getFullYear() === now.getFullYear()) return `${d.getMonth() + 1}/${d.getDate()} ${time}`;
+  return fmtDate(iso);
+}
+
+// Line icons (24px grid, stroke), drawn with currentColor.
+const ICONS = {
+  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
+  hourglass: 'M6 2h12M6 22h12M7 2v3.5a5 5 0 0 0 2 4L12 12l3-2.5a5 5 0 0 0 2-4V2M7 22v-3.5a5 5 0 0 1 2-4L12 12l3 2.5a5 5 0 0 1 2 4V22',
+  book: 'M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2zM22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z',
+  disk: 'M22 12H2M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1zM6 16h.01',
+  calendar: 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z',
+  download: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3',
+  log: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8',
+  trash: 'M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2',
+  done: 'M22 11.1V12a10 10 0 1 1-5.9-9.1M22 4 12 14l-3-3',
+  failed: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM15 9l-6 6M9 9l6 6',
+  cancelled: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM4.9 4.9l14.2 14.2',
+  alert: 'M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01',
+  retry: 'M1 4v6h6M3.5 15a9 9 0 1 0 2.1-9.4L1 10',
+  close: 'M18 6 6 18M6 6l12 12',
+  chapters: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
+};
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function icon(name) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', class: `ic ic-${name}`, fill: 'none', stroke: 'currentColor',
+    'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) svg.setAttribute(k, v);
+  const path = document.createElementNS(SVG_NS, 'path');
+  path.setAttribute('d', ICONS[name]);
+  svg.append(path);
+  return svg;
+}
+// An icon with a short value; the title says what it is.
+const metaItem = (name, text, title) => h('span', { class: 'mi', title }, icon(name), text);
 
 function fmtWords(n) {
   if (!n) return '';
@@ -122,7 +163,7 @@ const state = {
   searchSource: 'all',
 };
 
-const settings = () => state.status?.settings || { defaultMerge: false, sourcePreference: 'wenku8-when-illustrated' };
+const settings = () => state.status?.settings || { defaultMerge: false };
 
 // Short source names for chips; full names come from /api/status.
 const SOURCE_SHORT = { bilinovel: '嗶哩', wenku8: '輕庫' };
@@ -205,8 +246,12 @@ function renderStatus() {
   let warn = false;
   for (const ix of Object.values(s.indexes || {})) {
     if (ix.state === 'building' || ix.state === 'updating') {
-      const unit = ix.pagesTotal > 1000 ? '個書號' : '頁';
-      notes.push(`${ix.label}書目更新中 ${ix.pagesDone}/${ix.pagesTotal} ${unit}，已收錄 ${ix.bookCount} 本`);
+      // wenku8 is indexed by probing ids one by one, so its end is unknown
+      // until enough ids in a row are missing; listing pages have a total.
+      const byId = ix.pagesTotal > 1000;
+      notes.push(byId
+        ? `${ix.label}書目更新中：已檢查 ${ix.pagesDone.toLocaleString()} 個書號，收錄 ${ix.bookCount.toLocaleString()} 本`
+        : `${ix.label}書目更新中：${ix.pagesDone}/${ix.pagesTotal} 頁，收錄 ${ix.bookCount.toLocaleString()} 本`);
     } else if (ix.state === 'error') {
       warn = true;
       notes.push(`${ix.label}書目更新失敗${ix.error ? '：' + ix.error : ''}，目前收錄 ${ix.bookCount || 0} 本`);
@@ -449,6 +494,7 @@ function renderPanel() {
   const toggleRow = (row, on) => {
     bk.touched = true;
     if (on) bk.selected.add(row.key); else bk.selected.delete(row.key);
+    drawVols();
     refresh();
   };
   const pick = (row, src) => {
@@ -467,34 +513,40 @@ function renderPanel() {
     const rec = row.recommended?.source === src && Object.keys(row.cells).length > 1;
     const dl = c.downloaded || {};
     return [
-      rec ? h('span', { class: 'chip star', title: row.recommended.reason || '', onclick: (e) => {
-        if (row.recommended.reason) { e.stopPropagation(); toast(row.recommended.reason); }
-      } }, '建議') : null,
-      h('span', { class: 'cc' }, `${c.chapterCount} 章`),
       probeChips(p, c),
       dl[v] ? h('span', { class: 'chip ok' }, '已下載') : (dl.tw || dl.original) ? h('span', { class: 'chip ok' }, dl.tw ? '已下載繁體' : '已下載簡體') : null,
       c.updated ? h('span', { class: 'chip warn' }, '有更新') : null,
       sourceInfo[src]?.blocked ? h('span', { class: 'chip danger' }, '已下架') : null,
+      rec ? h('span', { class: 'chip star', title: row.recommended.reason || '', onclick: (e) => {
+        if (row.recommended.reason) { e.stopPropagation(); toast(row.recommended.reason); }
+      } }, '建議') : null,
     ];
   };
+  // Volume names without the book title most of them start with.
+  const shortName = (c) => {
+    const name = c.label || c.name;
+    for (const t of [d.title, d.rawTitle]) {
+      if (t && name.startsWith(t) && name.length > t.length) return name.slice(t.length).trim();
+    }
+    return name;
+  };
+  const cellHead = (c) => h('div', { class: 'cell-head' }, h('span', { class: 'vn' }, shortName(c)), h('span', { class: 'cc' }, `${c.chapterCount} 章`));
 
   const allView = () => h('div', { class: 'cmp-table', style: `--cols:${srcs.length}` },
-    h('div', { class: 'cmp-head' }, srcs.map((x) => h('span', { class: 'src-name', 'data-src': x }, sourceShort(x)))),
+    h('div', { class: 'cmp-head' }, h('span'), srcs.map((x) => h('span', { class: 'src-name', 'data-src': x }, sourceShort(x)))),
     d.rows.map((row) => {
-      const cb = h('input', { type: 'checkbox', checked: bk.selected.has(row.key), onchange: () => toggleRow(row, cb.checked) });
+      const cb = h('input', { type: 'checkbox', checked: bk.selected.has(row.key), 'aria-label': '選取這一卷', onchange: () => toggleRow(row, cb.checked) });
       const chosen = bk.choice.get(row.key);
-      const first = row.cells[chosen] || Object.values(row.cells)[0];
-      return h('div', { class: 'cmp-row' },
-        h('label', { class: 'cmp-label' }, cb, h('span', { class: 'name' }, first.label || first.name),
-          row.byPosition ? h('span', { class: 'chip', title: '兩個來源的卷名對不上，依順序配對' }, '依順序對齊') : null),
-        h('div', { class: 'cmp-cells' }, srcs.map((x) => {
+      return h('div', { class: 'cmp-row' + (bk.selected.has(row.key) ? ' on' : '') },
+        h('label', { class: 'cmp-check' }, cb),
+        srcs.map((x) => {
           const c = row.cells[x];
-          if (!c) return h('div', { class: 'cell none' }, '沒有這卷');
+          if (!c) return h('div', { class: 'cell none', 'data-src': x }, '—');
           return h('button', {
-            type: 'button', class: 'cell' + (x === chosen ? ' pick' : ''), 'aria-pressed': String(x === chosen),
+            type: 'button', class: 'cell' + (x === chosen ? ' pick' : ''), 'data-src': x, 'aria-pressed': String(x === chosen),
             'aria-label': `從${sourceShort(x)}下載「${c.label || c.name}」`, onclick: () => pick(row, x),
-          }, cellChips(x, c, row), c.label && c.label !== first.label ? h('div', { class: 'muted small' }, c.label) : null);
-        })));
+          }, cellHead(c), h('div', { class: 'cell-chips' }, cellChips(x, c, row)));
+        }));
     }));
 
   // A single source's own volume list, in the site's order.
@@ -507,7 +559,7 @@ function renderPanel() {
         if (cb.checked) { bk.choice.set(row.key, src); bk.userPicked.add(row.key); }
         toggleRow(row, cb.checked);
       } });
-      return h('li', {}, h('label', {}, cb, h('span', { class: 'name' }, c.label || c.name), cellChips(src, c, row)));
+      return h('li', {}, h('label', {}, cb, h('span', { class: 'name' }, shortName(c), h('span', { class: 'count' }, `  ${c.chapterCount} 章`)), cellChips(src, c, row)));
     }));
   };
 
@@ -566,17 +618,23 @@ function renderPanel() {
       bk.data = null; bk.linkOpen = false; loadBook();
     } catch { /* toasted */ }
   };
+  // Corrections of the automatic cross-source match stay folded away.
   const sourcesBox = h('div', { class: 'sources-box' },
-    d.sources.map((x, i) => h('span', { class: 'src-item', 'data-src': x.source },
-      x.url ? h('a', { class: 'ext', href: x.url, target: '_blank', rel: 'noopener', title: x.title || '' }, x.label, ' ↗') : x.label,
+    d.sources.map((x) => h('span', { class: 'src-item', 'data-src': x.source },
+      x.url ? h('a', { class: 'ext', href: x.url, target: '_blank', rel: 'noopener', title: `在新分頁開啟${x.label}` }, x.label, ' ↗') : x.label,
       x.blocked ? h('span', { class: 'chip danger' }, '已下架') : null,
-      x.error ? h('span', { class: 'chip warn', title: x.error }, '讀取失敗') : null,
-      i > 0 ? h('button', { type: 'button', class: 'btn link small', title: '自動比對錯了：這不是同一本書',
-        onclick: () => { if (confirm(`「${x.label}」的這本書不是同一本？`)) linkBook({ otherSource: x.source, otherId: x.id, linked: false }); } }, '不是這本') : null)),
-    h('button', { type: 'button', class: 'btn link small', onclick: () => { bk.linkOpen = !bk.linkOpen; renderPanel(); } },
-      d.sources.length > 1 ? '改連結' : '手動連結其他來源'),
-    bk.linkOpen ? h('form', { class: 'link-form', onsubmit: (e) => { e.preventDefault(); if (linkInput.value.trim()) linkBook({ url: linkInput.value.trim(), linked: true }); } },
-      linkInput, h('button', { type: 'submit', class: 'btn small' }, '連結')) : null);
+      x.error ? h('span', { class: 'chip warn', title: x.error }, '讀取失敗') : null)),
+    h('button', { type: 'button', class: 'btn link small muted', 'aria-expanded': String(bk.linkOpen), onclick: () => { bk.linkOpen = !bk.linkOpen; renderPanel(); } },
+      d.sources.length > 1 ? '對應有誤？' : '其他來源也有這本？'),
+    bk.linkOpen ? h('div', { class: 'link-box' },
+      h('p', { class: 'muted small' }, d.sources.length > 1
+        ? '系統依書名和作者自動找出其他來源的同一本書。對錯了可以解除，或貼上正確的書籍網址。'
+        : '系統沒找到其他來源的同一本書。可以貼上它在另一個網站的書籍網址。'),
+      d.sources.slice(1).map((x) => h('button', { type: 'button', class: 'btn small',
+        onclick: () => { if (confirm(`解除和「${x.label}」的對應？`)) linkBook({ otherSource: x.source, otherId: x.id, linked: false }); } },
+        `${sourceShort(x.source)}的不是這本`)),
+      h('form', { class: 'link-form', onsubmit: (e) => { e.preventDefault(); if (linkInput.value.trim()) linkBook({ url: linkInput.value.trim(), linked: true }); } },
+        linkInput, h('button', { type: 'submit', class: 'btn small' }, '連結'))) : null);
 
   // Following is per work: every source of it is followed together.
   const follows = d.follows || {};
@@ -880,10 +938,17 @@ function shortVolume(title, name) {
   return rest;
 }
 
-function volumeSummary(j) {
-  const vols = j.volumes.map((v) => shortVolume(j.bookTitle, v));
-  if (vols.length <= 2) return vols.join('、');
-  return `${vols[0]} 至 ${vols[vols.length - 1]}，共 ${vols.length} 卷`;
+// Volume number or short name, without the 第…卷 wording.
+function volumeTag(title, name) {
+  const rest = shortVolume(title, name);
+  return rest.replace(/^第 (\d+) 卷$/, '$1');
+}
+
+// "27 卷 · 1 – 25" for many volumes, the names themselves for one or two.
+function volumeMeta(j) {
+  const vols = j.volumes.map((v) => volumeTag(j.bookTitle, v));
+  const text = vols.length <= 2 ? vols.join('、') : `${vols.length} 卷 · ${vols[0]} – ${vols[vols.length - 1]}`;
+  return metaItem('book', text, j.volumes.map((v) => shortVolume(j.bookTitle, v)).join('、'));
 }
 
 function jobTags(j) {
@@ -899,69 +964,90 @@ const bookLink = (j) => h('a', { class: 'title', href: bookHref(j.source, j.book
 
 function activeJob(j, active) {
   const pct = j.progressTotal ? Math.min(100, Math.round((j.progressDone / j.progressTotal) * 100)) : 0;
-  const current = j.currentLabel ? shortVolume(j.bookTitle, j.currentLabel) : '';
-  const movable = j.status === 'queued' && active.filter((x) => x.status === 'queued').length > 1;
-  return h('li', { class: 'card row', 'data-job': j.id, 'data-queued': j.status === 'queued' ? '' : null },
-    h('div', { class: 'row-top' }, movable ? dragHandle() : null, bookLink(j), jobTags(j), h('span', { class: 'spacer' }),
-      h('button', { type: 'button', class: 'btn small', onclick: () => jobPost(`/api/jobs/${j.id}/cancel`) }, '取消')),
-    h('div', { class: 'sub' }, volumeSummary(j)),
-    j.status === 'queued'
-      ? h('div', { class: 'sub' }, '排隊中')
-      : [
-          h('div', { class: 'progress' + (j.progressTotal ? '' : ' indet'), role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': pct }, h('i', { style: `width:${pct}%` })),
-          h('div', { class: 'sub' },
-            j.progressTotal ? `${j.progressDone} / ${j.progressTotal} 章` : '準備中',
-            current && j.volumes.length > 1 ? `　${current}` : '',
-            h('span', { class: 'js-elapsed', 'data-start': j.startedAt || '', 'data-done': j.progressDone, 'data-base': j.progressBase || 0, 'data-total': j.progressTotal })),
-        ]);
+  const queued = active.filter((x) => x.status === 'queued');
+  const movable = j.status === 'queued' && queued.length > 1;
+  const cancel = h('button', { type: 'button', class: 'btn small ghost icon-only', title: '取消', 'aria-label': '取消',
+    onclick: () => jobPost(`/api/jobs/${j.id}/cancel`) }, icon('close'));
+  const head = h('div', { class: 'row-top' }, movable ? dragHandle() : null,
+    j.status === 'queued' ? h('span', { class: 'qpos', title: `排隊第 ${queued.indexOf(j) + 1} 位` }, `#${queued.indexOf(j) + 1}`) : null,
+    bookLink(j), jobTags(j), h('span', { class: 'spacer' }), cancel);
+  if (j.status === 'queued') {
+    return h('li', { class: 'card row queued', 'data-job': j.id, 'data-queued': '' }, head, h('div', { class: 'meta' }, volumeMeta(j)));
+  }
+  // Position of the volume being packed, e.g. 10 / 27.
+  const at = j.currentLabel ? j.volumes.indexOf(j.currentLabel) : -1;
+  const current = at >= 0 && j.volumes.length > 1
+    ? metaItem('book', `${at + 1} / ${j.volumes.length}`, `正在下載 ${shortVolume(j.bookTitle, j.currentLabel)}`)
+    : j.currentLabel ? metaItem('book', volumeTag(j.bookTitle, j.currentLabel), '正在下載') : volumeMeta(j);
+  return h('li', { class: 'card row running', 'data-job': j.id }, head,
+    h('div', { class: 'prog-line' },
+      h('div', { class: 'progress' + (j.progressTotal ? '' : ' indet'), role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': pct }, h('i', { style: `width:${pct}%` })),
+      h('span', { class: 'pct' }, j.progressTotal ? `${pct}%` : '')),
+    h('div', { class: 'meta' },
+      current,
+      j.progressTotal ? metaItem('chapters', `${j.progressDone} / ${j.progressTotal}`, '已下載章數 / 總章數') : h('span', { class: 'mi' }, '準備中'),
+      h('span', { class: 'js-elapsed', 'data-start': j.startedAt || '', 'data-done': j.progressDone, 'data-base': j.progressBase || 0, 'data-total': j.progressTotal },
+        h('span', { class: 'mi', title: '已用時間' }, icon('clock'), h('span', { class: 't-el' })),
+        h('span', { class: 'mi', title: '預估剩餘時間' }, icon('hourglass'), h('span', { class: 't-eta' })))));
 }
+
+const STATUS_TITLE = { done: '已完成', failed: '失敗', cancelled: '已取消' };
 
 function endedJob(j) {
   const files = jobFiles(j);
   const size = files.reduce((n, f) => n + (f.size || 0), 0);
   const failed = j.status === 'failed' || j.status === 'cancelled';
-  const took = j.status === 'done' && j.startedAt && j.finishedAt ? fmtDuration((new Date(j.finishedAt) - new Date(j.startedAt)) / 1000) : '';
-  const meta = [volumeSummary(j), size ? fmtSize(size) : '', fmtDate(j.finishedAt || j.createdAt), took ? `耗時 ${took}` : ''].filter(Boolean).join(' · ');
+  const took = j.status === 'done' && j.startedAt && j.finishedAt ? (new Date(j.finishedAt) - new Date(j.startedAt)) / 1000 : 0;
 
   let main = null;
   if (j.status === 'done' && files.length) {
     const href = files.length === 1 ? files[0].url : `/api/library/zip?ids=${files.map((f) => f.id).join(',')}`;
-    main = h('a', { class: 'btn small primary', href, download: '' }, files.length === 1 ? '下載' : `下載 ${files.length} 個檔案`);
+    main = h('a', { class: 'btn small primary', href, download: '', title: files.length === 1 ? '下載檔案' : `打包下載 ${files.length} 個檔案` },
+      icon('download'), files.length > 1 ? ` ${files.length}` : '');
   } else if (failed) {
     main = h('button', { type: 'button', class: 'btn small primary', title: '只重新下載還沒完成的分卷',
-      onclick: () => jobPost(`/api/jobs/${j.id}/retry`, undefined, () => '已重新加入下載佇列') }, '重試');
+      onclick: () => jobPost(`/api/jobs/${j.id}/retry`, undefined, () => '已重新加入下載佇列') }, icon('retry'), ' 重試');
   }
-  const note = failed
-    ? h('div', { class: 'msg' }, j.status === 'cancelled' ? '已取消' : `失敗：${j.message || '未知錯誤'}`)
+  const note = j.status === 'failed'
+    ? h('div', { class: 'msg' }, icon('alert'), ` ${j.message || '未知錯誤'}`)
     : j.status === 'done' && !files.length ? h('div', { class: 'sub' }, '檔案已從書庫刪除')
-    : j.status === 'done' && j.missingImages > 0 ? h('div', { class: 'msg warn' }, `${j.missingImages} 張插圖下載失敗（站方圖片已失效）`)
+    : j.status === 'done' && j.missingImages > 0 ? h('div', { class: 'msg warn', title: '站方圖片已失效' }, icon('alert'), ` 缺 ${j.missingImages} 張插圖`)
     : null;
 
   return h('li', { class: 'ended-row' },
     h('div', { class: 'ended-main' },
-      h('div', { class: 'ended-title' }, bookLink(j), jobTags(j)),
-      h('div', { class: 'sub' }, meta),
+      h('div', { class: 'ended-title' },
+        h('span', { class: `st st-${j.status}`, title: STATUS_TITLE[j.status] || j.status, role: 'img', 'aria-label': STATUS_TITLE[j.status] || j.status }, icon(STATUS_TITLE[j.status] ? j.status : 'alert')),
+        bookLink(j), jobTags(j)),
+      h('div', { class: 'meta' },
+        volumeMeta(j),
+        size ? metaItem('disk', fmtSize(size), '檔案大小') : null,
+        metaItem('calendar', fmtWhen(j.finishedAt || j.createdAt), fmtDate(j.finishedAt || j.createdAt)),
+        took ? metaItem('clock', fmtClock(took), '下載耗時') : null),
       note),
     h('div', { class: 'ended-actions' },
       main,
-      h('button', { type: 'button', class: 'btn small ghost', onclick: () => showLog(j) }, '記錄'),
-      h('button', { type: 'button', class: 'btn small ghost', 'aria-label': '刪除記錄', title: '刪除記錄（檔案留在書庫）', onclick: async () => {
+      h('button', { type: 'button', class: 'btn small ghost icon-only', title: '下載記錄', 'aria-label': '下載記錄', onclick: () => showLog(j) }, icon('log')),
+      h('button', { type: 'button', class: 'btn small ghost icon-only', 'aria-label': '刪除記錄', title: '刪除記錄（檔案留在書庫）', onclick: async () => {
         try { await api(`/api/jobs/${j.id}`, { method: 'DELETE' }); loadJobs(); } catch { /* toasted */ }
-      } }, '刪除')));
+      } }, icon('trash'))));
 }
 
 // Elapsed/ETA text is refreshed every second without rebuilding rows (keeps clicks reliable).
 function tickElapsed() {
   for (const el of document.querySelectorAll('.js-elapsed')) {
     const start = new Date(el.dataset.start).getTime();
-    if (isNaN(start)) { el.textContent = ''; continue; }
+    const [elT, etaT] = [el.querySelector('.t-el'), el.querySelector('.t-eta')];
+    el.hidden = isNaN(start);
+    if (isNaN(start)) continue;
     const elapsed = (Date.now() - start) / 1000;
     const done = Number(el.dataset.done), total = Number(el.dataset.total);
     // Chapters stored before a restart do not count towards the speed.
     const ran = done - Number(el.dataset.base || 0);
-    let text = `　已用 ${fmtDuration(elapsed)}`;
-    if (ran > 0 && total > done) text += `　約剩 ${fmtDuration((elapsed / ran) * (total - done))}`;
-    el.textContent = text;
+    elT.textContent = fmtClock(elapsed);
+    const eta = ran > 0 && total > done ? fmtClock((elapsed / ran) * (total - done)) : '';
+    etaT.textContent = eta;
+    etaT.parentElement.hidden = !eta;
   }
 }
 setInterval(tickElapsed, 1000);
@@ -1276,19 +1362,10 @@ function renderFollows() {
 function initSettings() {
   const dlg = $('#dlg-settings');
   const map = { '#set-merge': 'defaultMerge' };
-  const pref = $('#set-preference');
   $('#btn-settings').addEventListener('click', () => {
     const s = settings();
     for (const [sel, key] of Object.entries(map)) $(sel).checked = !!s[key];
-    pref.value = s.sourcePreference;
     dlg.showModal();
-  });
-  pref.addEventListener('change', async () => {
-    try {
-      const res = await api('/api/settings', { method: 'PUT', body: { sourcePreference: pref.value } });
-      if (state.status) state.status.settings = res;
-      toast('已儲存，重新開啟書籍後生效');
-    } catch { pref.value = settings().sourcePreference; }
   });
   for (const [sel, key] of Object.entries(map)) {
     $(sel).addEventListener('change', async (e) => {

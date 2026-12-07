@@ -7,7 +7,7 @@ Self-hosted web service that searches light novels on 嗶哩輕小說 (bilinovel
 ## Features
 
 - **Search both sites** from a local index (the sites' own search needs a captcha or login), optionally limited to one source. One result and one book page per work.
-- **Compare sources**: the book page lines up each volume across sources, one column per site, and pre-selects a recommended source per volume (edition, illustrations, broken images; ties follow `sourcePreference`). Tabs show each site's own volume list.
+- **Compare sources**: the book page lines up each volume across sources, one column per site, and pre-selects a recommended source per volume (edition, illustrations, broken images; on a tie, 輕庫 when it has illustrations, for its larger scans). Tabs show each site's own volume list.
 - **Probe before download**: opening a book samples every volume (credit line, illustration count, one image check), first and latest volumes first, and infers the rest until confirmed. Results are cached for 30 days.
 - **繁體 or 简体 per browser** (default 繁體): the UI, new downloads and the library view follow it. Files live under `library/繁體/` or `library/简体/`, and a book can be converted into the other script without re-downloading.
 - **Editions side by side**: the same volume from another source or edition (台版, 網譯, web 版) is kept as a separate file. The library filters by script, source and edition.
