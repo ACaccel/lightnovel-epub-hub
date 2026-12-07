@@ -1,8 +1,8 @@
 # 來源與引擎的選擇
 
-[English](sources.md) | 繁體中文 | [简体中文](sources.zh-CN.md)
+[English](../sources.md) | 繁體中文 | [简体中文](../zh-CN/sources.md)
 
-> 本文是 [sources.md](sources.md) 的翻譯，內容以英文版為準。
+> 本文是 [sources.md](../sources.md) 的翻譯，內容以英文版為準。
 
 評估於 2026-12-07 在本主機（台灣家用 IP）進行，記錄每個引擎的選擇理由，以及新增來源前要確認的事。這些網站經常更換反爬手段，引用任何結論前請重新測試。
 

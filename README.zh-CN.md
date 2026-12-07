@@ -4,7 +4,7 @@
 
 > 本文是 [README.md](README.md) 的翻译，内容以英文版为准。
 
-自托管网页服务：在哔哩轻小说（bilinovel / linovelib）和轻小说文库（wenku8）搜索轻小说，并下载成 EPUB。实际下载交给未经修改的开源工具，包装成**引擎**（[docs/engines.zh-CN.md](docs/engines.zh-CN.md)）：哔哩用 [bili_novel_packer](https://github.com/Montaro2017/bili_novel_packer)，文库用 [mojimoon/wenku8](https://github.com/mojimoon/wenku8)。为什么选这两个工具，见 [docs/sources.zh-CN.md](docs/sources.zh-CN.md)。本服务在这之上提供：
+自托管网页服务：在哔哩轻小说（bilinovel / linovelib）和轻小说文库（wenku8）搜索轻小说，并下载成 EPUB。实际下载交给未经修改的开源工具，包装成**引擎**（[docs/zh-CN/engines.md](docs/zh-CN/engines.md)）：哔哩用 [bili_novel_packer](https://github.com/Montaro2017/bili_novel_packer)，文库用 [mojimoon/wenku8](https://github.com/mojimoon/wenku8)。为什么选这两个工具，见 [docs/zh-CN/sources.md](docs/zh-CN/sources.md)。本服务在这之上提供：
 
 - **跨来源本地搜索**：自建各站书目索引（哔哩约 5,500 本、文库约 4,000 本）。同一部作品合并成一笔结果，并标出哪些来源有。两站内置的搜索都需要验证码或登录。
 - **两站共用的书籍页**：自动比对两站的同一部作品（依书名、作者、别名；比对错误可手动修正），并依卷号对齐分卷。每一卷都能选择从哪一站下载。默认在文库有该卷且有插图章节时选文库，因为它的扫图分辨率较高（设置 `sourcePreference`）。被文库因版权下架的书会另外标示，且不会被默认选中。
@@ -88,7 +88,7 @@ scripts/rollback.sh                   # 必要时回到前一版镜像
 
 ## 设计
 
-- **引擎**（[docs/engines.zh-CN.md](docs/engines.zh-CN.md)）：每个下载工具都在独立的进程中运行，通过同一套命令行协议沟通（`info`、`download`，以及选用的 `probe`）。每个引擎有自己的运行环境与锁定版本，添加或升级时只会动到它自己的目录。`lib/upstream/adapter.dart` 是唯一 import bili_novel_packer 的文件；`engines/wenku8/adapter.py` 是唯一接触 mojimoon/wenku8 的程序。
+- **引擎**（[docs/zh-CN/engines.md](docs/zh-CN/engines.md)）：每个下载工具都在独立的进程中运行，通过同一套命令行协议沟通（`info`、`download`，以及选用的 `probe`）。每个引擎有自己的运行环境与锁定版本，添加或升级时只会动到它自己的目录。`lib/upstream/adapter.dart` 是唯一 import bili_novel_packer 的文件；`engines/wenku8/adapter.py` 是唯一接触 mojimoon/wenku8 的程序。
 - **下载任务**：每个下载都在自己的工作目录运行 `bin/job.dart`。它驱动引擎，再用 `lib/epub/` 后处理每个 EPUB（繁体转换、排版、质量标示），不论来源都一样。进度以加上前缀的 JSON 行从 stdout 回报给服务器。
 - **并行**：每个来源最多同时一个任务。bili_novel_packer 自行限速为每分钟 15 次文本请求、10 次图片请求；mojimoon/wenku8 会控制请求间隔，遇到 HTTP 429 时退避重试。
 - **书目**：哔哩的列表页以每 6 秒一页爬取，之后每天增量更新。文库的书目列表只给登录用户看，因此改由引擎逐一探测书籍页（每页约 2 秒）。第一次创建需要几小时；之后每天检查新书号，每周全部重扫一次。

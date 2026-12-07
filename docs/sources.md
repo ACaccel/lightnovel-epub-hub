@@ -1,6 +1,6 @@
 # Sources and engine choices
 
-English | [繁體中文](sources.zh-TW.md) | [简体中文](sources.zh-CN.md)
+English | [繁體中文](zh-TW/sources.md) | [简体中文](zh-CN/sources.md)
 
 Evaluation done 2026-12-07 on this host (Taiwan residential IP). It records why each engine was chosen and what to check before adding a source. Re-test before relying on any of it: these sites change anti-scraping often.
 
