@@ -53,6 +53,7 @@ scripts/rollback.sh                   # previous image, if needed
 
 - Each engine is a separate process behind one CLI protocol, with its own runtime and pinned version. Only `lib/upstream/adapter.dart` and `engines/wenku8/adapter.py` touch upstream code.
 - A job runs `bin/job.dart`, which drives the engine and post-processes every EPUB in `lib/epub/`, whatever the source. The server then places the file: a re-download with the same source, edition and volumes replaces its file; any other file gets `［edition・source］` added to its name.
+- A job interrupted by a restart resumes with the volumes it has not stored yet; a merged job starts over.
 - Probes run the engines' `inspect` command: one process per source at a time, sources in parallel. A book's probing pauses when its page stops polling for 30 s.
 - Catalogs: bilinovel listing pages are crawled (6 s per page, refreshed daily); wenku8 book pages are probed one id at a time (new ids daily, all weekly).
 - Works match by normalized title, or by the same author with one title containing the other. Manual links are kept in `work_links`.

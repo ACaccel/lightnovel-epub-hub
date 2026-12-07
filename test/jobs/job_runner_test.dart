@@ -193,6 +193,47 @@ void main() {
     );
   });
 
+  test('an interrupted job resumes with the volumes not stored yet', () async {
+    final id = addJob('running', ['v1', 'v2', 'v3']);
+    addDownload(id, 'v1');
+    final seen = File(p.join(dataDir.path, 'seen-spec.json'));
+    runner = JobRunner(
+      db,
+      dataDir: dataDir.path,
+      command: JobCommand('sh', [
+        '-c',
+        'cp "\$0" "${seen.path}"; echo \'@@BNS-EVENT {"type":"done"}\'',
+      ]),
+      engineDir: (_) => dataDir.path,
+    )..start();
+    for (var i = 0; i < 100 && job(id)['status'] != 'done'; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    expect(job(id)['status'], 'done');
+    final spec = jsonDecode(seen.readAsStringSync()) as Map<String, Object?>;
+    expect(spec['volumes'], ['v2', 'v3']);
+    // The finished message counts the volume stored before the restart.
+    expect(job(id)['message'], contains('1 個檔案'));
+  });
+
+  test(
+    'a job whose volumes are all stored finishes without a process',
+    () async {
+      final id = addJob('running', ['v1']);
+      addDownload(id, 'v1');
+      runner = JobRunner(
+        db,
+        dataDir: dataDir.path,
+        command: const JobCommand('false'),
+        engineDir: (_) => dataDir.path,
+      )..start();
+      for (var i = 0; i < 100 && job(id)['status'] != 'done'; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(job(id)['status'], 'done');
+    },
+  );
+
   test('retryOf returns null for done jobs or nothing left', () {
     expect(runner.retryOf(addJob('done', ['v1'])), isNull);
     final id = addJob('failed', ['v1']);

@@ -274,13 +274,23 @@ class JobRunner {
       );
       return;
     }
+    // A job interrupted by a restart resumes with the volumes it has not
+    // stored yet. A merged file only exists once every volume is in, so a
+    // merged job starts over.
+    final merge = row['merge'] == 1;
+    final finished = merge ? const <String>{} : _storedVolumes(id);
+    final volumes = [
+      for (final v
+          in (jsonDecode(row['volumes_json'] as String) as List).cast<String>())
+        if (!finished.contains(v)) v,
+    ];
+    final earlierMissing = merge ? 0 : _storedMissingImages(id);
     final spec = JobSpec(
       source: source,
       bookId: row['book_id'] as int,
       bookTitle: row['book_title'] as String,
-      volumes: (jsonDecode(row['volumes_json'] as String) as List)
-          .cast<String>(),
-      merge: row['merge'] == 1,
+      volumes: volumes,
+      merge: merge,
       traditional: row['traditional'] == 1,
       engineDir: engine,
       workDir: dir.path,
@@ -293,66 +303,75 @@ class JobRunner {
       [nowIso(), id],
     );
     String? error;
-    var producedFiles = 0;
-    var missingImages = 0;
-
-    try {
-      final process = await Process.start(command.executable, [
-        ...command.leadingArgs,
-        specFile.path,
-      ]);
-      running.process = process;
-      if (running.cancelRequested) process.kill();
-      final stdoutDone = process.stdout
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .forEach((line) {
-            if (!line.startsWith(eventPrefix)) {
-              log.writeln(line);
-              return;
-            }
-            final event =
-                jsonDecode(line.substring(eventPrefix.length))
-                    as Map<String, Object?>;
-            switch (event['type']) {
-              case 'total':
-                db.execute(
-                  'UPDATE jobs SET progress_total = ?, book_title = ? WHERE id = ?',
-                  [event['chapters'], event['bookTitle'], id],
-                );
-              case 'label':
-                db.execute('UPDATE jobs SET current_label = ? WHERE id = ?', [
-                  event['label'],
-                  id,
-                ]);
-              case 'progress':
-                db.execute('UPDATE jobs SET progress_done = ? WHERE id = ?', [
-                  event['done'],
-                  id,
-                ]);
-              case 'file':
-                producedFiles++;
-                missingImages += _recordDownload(id, spec, event);
-              case 'missingImages':
-                missingImages += event['count'] as int? ?? 0;
-              case 'error':
-                error = event['message'] as String?;
-            }
-          });
-      final stderrDone = process.stderr
-          .transform(utf8.decoder)
-          .forEach(log.write);
-      final exitCode = await process.exitCode;
-      await Future.wait([stdoutDone, stderrDone]);
-      if (exitCode != 0 && error == null && !running.cancelRequested) {
-        error = '下載程序異常結束（exit $exitCode）';
-      }
-    } catch (e) {
-      error = '無法啟動下載程序：$e';
-    } finally {
-      running.process = null;
-      await log.close();
+    var missingImages = earlierMissing;
+    if (finished.isNotEmpty) {
+      log.writeln('resuming: ${finished.length} volume(s) already stored');
     }
+
+    if (volumes.isNotEmpty) {
+      try {
+        final process = await Process.start(command.executable, [
+          ...command.leadingArgs,
+          specFile.path,
+        ]);
+        running.process = process;
+        if (running.cancelRequested) process.kill();
+        final stdoutDone = process.stdout
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())
+            .forEach((line) {
+              if (!line.startsWith(eventPrefix)) {
+                log.writeln(line);
+                return;
+              }
+              final event =
+                  jsonDecode(line.substring(eventPrefix.length))
+                      as Map<String, Object?>;
+              switch (event['type']) {
+                case 'total':
+                  db.execute(
+                    'UPDATE jobs SET progress_total = ?, book_title = ? WHERE id = ?',
+                    [event['chapters'], event['bookTitle'], id],
+                  );
+                case 'label':
+                  db.execute('UPDATE jobs SET current_label = ? WHERE id = ?', [
+                    event['label'],
+                    id,
+                  ]);
+                case 'progress':
+                  db.execute('UPDATE jobs SET progress_done = ? WHERE id = ?', [
+                    event['done'],
+                    id,
+                  ]);
+                case 'file':
+                  missingImages += _recordDownload(id, spec, event);
+                case 'missingImages':
+                  missingImages += event['count'] as int? ?? 0;
+                case 'error':
+                  error = event['message'] as String?;
+              }
+            });
+        final stderrDone = process.stderr
+            .transform(utf8.decoder)
+            .forEach(log.write);
+        final exitCode = await process.exitCode;
+        await Future.wait([stdoutDone, stderrDone]);
+        if (exitCode != 0 && error == null && !running.cancelRequested) {
+          error = '下載程序異常結束（exit $exitCode）';
+        }
+      } catch (e) {
+        error = '無法啟動下載程序：$e';
+      } finally {
+        running.process = null;
+      }
+    }
+    await log.close();
+    final producedFiles =
+        db.select(
+              'SELECT COUNT(DISTINCT file_path) n FROM downloads WHERE job_id = ?',
+              [id],
+            ).first['n']
+            as int;
 
     final status = running.cancelRequested
         ? 'cancelled'
@@ -379,6 +398,25 @@ class JobRunner {
       }
     }
   }
+
+  /// Volume names this job has already stored in the library.
+  Set<String> _storedVolumes(int jobId) => {
+    for (final r in db.select(
+      'SELECT DISTINCT volume_name FROM downloads WHERE job_id = ?',
+      [jobId],
+    ))
+      r['volume_name'] as String,
+  };
+
+  /// Missing images in the files this job has already stored.
+  int _storedMissingImages(int jobId) =>
+      db.select(
+            'SELECT SUM(m) n FROM (SELECT MAX(missing_images) m '
+            'FROM downloads WHERE job_id = ? GROUP BY file_path)',
+            [jobId],
+          ).first['n']
+          as int? ??
+      0;
 
   /// Moves a produced file into the library and records it; returns its
   /// number of missing images.
