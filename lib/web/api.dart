@@ -19,12 +19,14 @@ import '../engines/protocol.dart';
 import '../epub/quality.dart';
 import '../follow/follow_checker.dart';
 import '../jobs/job_runner.dart';
+import '../library/convert.dart';
 import '../library/zip_names.dart';
 import '../probe/probe_service.dart';
 import '../probe/probe_store.dart';
 import '../sources/preference.dart';
 import '../sources/sources.dart';
 import '../text/display_text.dart';
+import '../text/script.dart';
 import '../update/upstream_check.dart';
 
 /// Source preference values: prefer wenku8 for a volume it has with an
@@ -95,6 +97,7 @@ class Api {
       ..get('/api/library', _library)
       ..delete('/api/library/<id|\\d+>', _deleteDownload)
       ..post('/api/library/delete', _deleteDownloads)
+      ..post('/api/library/convert', _convertDownloads)
       ..get('/api/library/zip', _zipDownloads)
       ..get('/files/<id|\\d+>', _file)
       ..get('/api/follows', _listFollows)
@@ -760,24 +763,29 @@ class Api {
         ...(r['volumes'] as String).split('\u0001'),
       ],
     ]);
-    // One entry per library folder: volumes of one work downloaded from
-    // different sources share it.
+    // One entry per book folder of a script root: volumes of one work
+    // downloaded from different sources share it.
     final books = <String, Map<String, Object?>>{};
     for (final r in rows) {
-      final folder = p.split(r['file_path'] as String).first;
+      final parts = p.split(r['file_path'] as String);
+      final key = p.joinAll(parts.take(parts.length - 1));
       final ref = '${r['source']}:${r['book_id']}';
       final book = books.putIfAbsent(
-        folder,
+        key,
         () => {
-          'key': folder,
+          'key': key,
+          'script': r['variant'],
           'source': r['source'],
           'bookId': r['book_id'],
-          'bookTitle': folder,
+          'bookTitle': parts.length > 2 ? parts[1] : parts.first,
+          'refs': <String>[],
           'author': _tw(tw, authors[ref]),
           'cover': '/api/covers/${r['source']}/${r['book_id']}',
           'files': [],
         },
       );
+      final refs = book['refs'] as List<String>;
+      if (!refs.contains(ref)) refs.add(ref);
       (book['files'] as List).add({
         'id': r['id'],
         'source': r['source'],
@@ -850,6 +858,26 @@ class Api {
       deleted++;
     }
     return _json({'deleted': deleted});
+  }
+
+  /// Creates copies of the selected files in the other script.
+  Future<Response> _convertDownloads(Request req) async {
+    final body = await _body(req);
+    final ids = _ids(body['ids']);
+    final script = Script.fromVariant('${body['variant']}');
+    if (ids.isEmpty || script == null) return _error(400, '請選擇要轉換的檔案');
+    try {
+      final created = await convertLibraryFiles(
+        db,
+        runner.libraryDir,
+        [for (final id in ids) ?_downloadPath(id)],
+        script,
+        sourceLabel: (s) => sources[s]?.label ?? s,
+      );
+      return _json({'created': created});
+    } catch (e) {
+      return _error(500, '轉換失敗：${_short(e)}');
+    }
   }
 
   void _removeDownload(String rel) {

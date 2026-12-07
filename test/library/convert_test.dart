@@ -1,0 +1,100 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:archive/archive.dart';
+import 'package:lightnovel_epub_hub/db.dart';
+import 'package:lightnovel_epub_hub/library/convert.dart';
+import 'package:lightnovel_epub_hub/text/script.dart';
+import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart';
+import 'package:test/test.dart';
+
+List<int> _epub(String title, String body) {
+  final a = Archive()
+    ..add(ArchiveFile.bytes('mimetype', utf8.encode('application/epub+zip')))
+    ..add(
+      ArchiveFile.bytes(
+        'OEBPS/content.opf',
+        utf8.encode(
+          '<?xml version="1.0" encoding="utf-8"?>'
+          '<package xmlns="http://www.idpf.org/2007/opf" version="2.0">'
+          '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+          '<dc:title>$title</dc:title><dc:language>zh-CN</dc:language>'
+          '</metadata><manifest/><spine/></package>',
+        ),
+      ),
+    )
+    ..add(
+      ArchiveFile.bytes(
+        'OEBPS/c1.xhtml',
+        utf8.encode(
+          '<?xml version="1.0" encoding="utf-8"?>'
+          '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>$title'
+          '</title></head><body><p>$body</p></body></html>',
+        ),
+      ),
+    );
+  return ZipEncoder().encodeBytes(a);
+}
+
+void main() {
+  late Database db;
+  late Directory library;
+
+  setUp(() {
+    db = openMemoryDatabase();
+    library = Directory.systemTemp.createTempSync('convert_test');
+  });
+
+  tearDown(() {
+    db.close();
+    library.deleteSync(recursive: true);
+  });
+
+  test('creates a Traditional copy of a Simplified file', () async {
+    const path = '简体/龙与勇者/龙与勇者 第1卷.epub';
+    File(p.join(library.path, path))
+      ..parent.createSync(recursive: true)
+      ..writeAsBytesSync(_epub('龙与勇者', '这是一个关于龙的故事。'));
+    db.execute(
+      'INSERT INTO downloads (source, book_id, book_title, volume_name, '
+      'volume_key, chapter_count, variant, file_path, created_at, editions, '
+      'images) VALUES '
+      "('bilinovel', 1, '龙与勇者', '第1卷', 'k1', 3, 'original', ?, ?, 'tw', 2)",
+      [path, nowIso()],
+    );
+
+    final created = await convertLibraryFiles(
+      db,
+      library.path,
+      [path, path],
+      Script.traditional,
+      sourceLabel: (s) => s,
+    );
+
+    expect(created, 1);
+    final row = db
+        .select("SELECT * FROM downloads WHERE variant = 'tw'")
+        .single;
+    expect(row['file_path'], '繁體/龍與勇者/龍與勇者 第1卷.epub');
+    expect(row['editions'], 'tw');
+    expect(row['images'], 2);
+    final out = ZipDecoder().decodeBytes(
+      File(p.join(library.path, row['file_path'] as String)).readAsBytesSync(),
+    );
+    final chapter = utf8.decode(out.findFile('OEBPS/c1.xhtml')!.readBytes()!);
+    expect(chapter, contains('這是一個關於龍的故事。'));
+
+    // Already converted: nothing new.
+    expect(
+      await convertLibraryFiles(
+        db,
+        library.path,
+        [row['file_path'] as String],
+        Script.traditional,
+        sourceLabel: (s) => s,
+      ),
+      0,
+    );
+  });
+}
