@@ -6,12 +6,14 @@ Self-hosted web service that searches light novels on 嗶哩輕小說 (bilinovel
 
 ## Features
 
-- **Search both sites** from a local index (the sites' own search needs a captcha or login). One result and one book page per work; volumes are aligned across sources and each can come from either site (default: wenku8 when it has illustrations, setting `sourcePreference`).
-- **Traditional Chinese** by default (OpenCC `s2tw`) for EPUBs and the UI; Simplified on request.
+- **Search both sites** from a local index (the sites' own search needs a captcha or login), optionally limited to one source. One result and one book page per work.
+- **Compare sources**: the book page lines up each volume across sources, one column per site, and pre-selects a recommended source per volume (edition, illustrations, broken images; ties follow `sourcePreference`). Tabs show each site's own volume list.
+- **Probe before download**: opening a book samples every volume (credit line, illustration count, one image check), first and latest volumes first, and infers the rest until confirmed. Results are cached for 30 days.
+- **繁體 or 简体 per browser** (default 繁體): the UI, new downloads and the library view follow it. Files live under `library/繁體/` or `library/简体/`, and a book can be converted into the other script without re-downloading.
 - **Editions side by side**: the same volume from another source or edition (台版, 網譯, web 版) is kept as a separate file. The library filters by script, source and edition.
 - **Quality labels**: edition and repost group from the credit line, illustration count, missing images.
 - **Book layout**: indented paragraphs, chapter headings, full-size cover, illustrations on their own pages, credits moved to the end, `calibre:series` where upstream omits it.
-- **Follow books**: daily check for new or changed volumes, optional auto-download.
+- **Follow works**: daily check of every source for new or changed volumes, optional auto-download.
 - **Queue and library**: reorderable queue, one download per source at a time, retry, multi-select delete or ZIP download, list or cover view.
 
 ## Run
@@ -23,7 +25,7 @@ sudo tailscale serve --bg --https=8445 http://127.0.0.1:8445
 
 The UI is at `https://<host>.<tailnet>.ts.net:8445`. There is no login: the service binds to loopback and the tailnet controls access. LCM monitors it as `lightnovel-epub-hub` (`/api/status`).
 
-Data in `./data`: `app.db` (SQLite), `library/<book>/` (EPUBs, one Traditional-named folder per work), `jobs/<id>/` (logs, kept 7 days), `cache/`, `logs/`.
+Data in `./data`: `app.db` (SQLite), `library/繁體/<書名>/` and `library/简体/<书名>/` (EPUBs, names in each script; older layouts are moved at start), `jobs/<id>/` (logs, kept 7 days), `cache/`, `logs/`.
 
 ## Configuration
 
@@ -51,6 +53,7 @@ scripts/rollback.sh                   # previous image, if needed
 
 - Each engine is a separate process behind one CLI protocol, with its own runtime and pinned version. Only `lib/upstream/adapter.dart` and `engines/wenku8/adapter.py` touch upstream code.
 - A job runs `bin/job.dart`, which drives the engine and post-processes every EPUB in `lib/epub/`, whatever the source. The server then places the file: a re-download with the same source, edition and volumes replaces its file; any other file gets `［edition・source］` added to its name.
+- Probes run the engines' `inspect` command: one process per source at a time, sources in parallel. A book's probing pauses when its page stops polling for 30 s.
 - Catalogs: bilinovel listing pages are crawled (6 s per page, refreshed daily); wenku8 book pages are probed one id at a time (new ids daily, all weekly).
 - Works match by normalized title, or by the same author with one title containing the other. Manual links are kept in `work_links`.
 
