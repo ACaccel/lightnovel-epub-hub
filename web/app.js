@@ -912,7 +912,7 @@ function activeJob(j, active) {
           h('div', { class: 'sub' },
             j.progressTotal ? `${j.progressDone} / ${j.progressTotal} 章` : '準備中',
             current && j.volumes.length > 1 ? `　${current}` : '',
-            h('span', { class: 'js-elapsed', 'data-start': j.startedAt || '', 'data-done': j.progressDone, 'data-total': j.progressTotal })),
+            h('span', { class: 'js-elapsed', 'data-start': j.startedAt || '', 'data-done': j.progressDone, 'data-base': j.progressBase || 0, 'data-total': j.progressTotal })),
         ]);
 }
 
@@ -957,8 +957,10 @@ function tickElapsed() {
     if (isNaN(start)) { el.textContent = ''; continue; }
     const elapsed = (Date.now() - start) / 1000;
     const done = Number(el.dataset.done), total = Number(el.dataset.total);
+    // Chapters stored before a restart do not count towards the speed.
+    const ran = done - Number(el.dataset.base || 0);
     let text = `　已用 ${fmtDuration(elapsed)}`;
-    if (done > 0 && total > done) text += `　約剩 ${fmtDuration((elapsed / done) * (total - done))}`;
+    if (ran > 0 && total > done) text += `　約剩 ${fmtDuration((elapsed / ran) * (total - done))}`;
     el.textContent = text;
   }
 }

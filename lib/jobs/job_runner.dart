@@ -285,6 +285,7 @@ class JobRunner {
         if (!finished.contains(v)) v,
     ];
     final earlierMissing = merge ? 0 : _storedMissingImages(id);
+    final base = merge ? 0 : _storedChapters(id);
     final spec = JobSpec(
       source: source,
       bookId: row['book_id'] as int,
@@ -299,8 +300,9 @@ class JobRunner {
       ..writeAsStringSync(jsonEncode(spec.toJson()));
 
     db.execute(
-      "UPDATE jobs SET status = 'running', started_at = ?, message = '' WHERE id = ?",
-      [nowIso(), id],
+      "UPDATE jobs SET status = 'running', started_at = ?, message = '', "
+      'progress_base = ?, progress_done = ?, progress_total = 0 WHERE id = ?',
+      [nowIso(), base, base, id],
     );
     String? error;
     var missingImages = earlierMissing;
@@ -331,7 +333,7 @@ class JobRunner {
                 case 'total':
                   db.execute(
                     'UPDATE jobs SET progress_total = ?, book_title = ? WHERE id = ?',
-                    [event['chapters'], event['bookTitle'], id],
+                    [base + (event['chapters'] as int), event['bookTitle'], id],
                   );
                 case 'label':
                   db.execute('UPDATE jobs SET current_label = ? WHERE id = ?', [
@@ -340,7 +342,7 @@ class JobRunner {
                   ]);
                 case 'progress':
                   db.execute('UPDATE jobs SET progress_done = ? WHERE id = ?', [
-                    event['done'],
+                    base + (event['done'] as int),
                     id,
                   ]);
                 case 'file':
@@ -407,6 +409,16 @@ class JobRunner {
     ))
       r['volume_name'] as String,
   };
+
+  /// Chapters of the volumes this job has already stored.
+  int _storedChapters(int jobId) =>
+      db.select(
+            'SELECT SUM(c) n FROM (SELECT MAX(chapter_count) c '
+            'FROM downloads WHERE job_id = ? GROUP BY volume_name)',
+            [jobId],
+          ).first['n']
+          as int? ??
+      0;
 
   /// Missing images in the files this job has already stored.
   int _storedMissingImages(int jobId) =>

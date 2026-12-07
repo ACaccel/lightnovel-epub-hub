@@ -19,7 +19,7 @@ Database openMemoryDatabase() {
   return db;
 }
 
-const _schemaVersion = 5;
+const _schemaVersion = 6;
 
 /// Applies schema steps up to [target]; tests pass a lower target to build
 /// an older schema and then migrate it.
@@ -51,6 +51,13 @@ void migrate(Database db, {int target = _schemaVersion}) {
   }
   if (current < 4 && target >= 4) _migrateV4(db);
   if (current < 5 && target >= 5) _migrateV5(db);
+  if (current < 6 && target >= 6) {
+    // Chapters of volumes a resumed job stored before it was interrupted;
+    // they count as done but not towards the current run's speed.
+    db.execute(
+      'ALTER TABLE jobs ADD COLUMN progress_base INTEGER NOT NULL DEFAULT 0',
+    );
+  }
   db.execute('PRAGMA user_version = $target');
 }
 

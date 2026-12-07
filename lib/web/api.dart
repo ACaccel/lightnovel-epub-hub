@@ -696,6 +696,7 @@ class Api {
       'origin': r['origin'],
       'status': r['status'],
       'progressDone': r['progress_done'],
+      'progressBase': r['progress_base'],
       'progressTotal': r['progress_total'],
       'currentLabel': _tw(tw, r['current_label']),
       'message': r['message'],

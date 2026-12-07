@@ -214,6 +214,9 @@ void main() {
     expect(spec['volumes'], ['v2', 'v3']);
     // The finished message counts the volume stored before the restart.
     expect(job(id)['message'], contains('1 個檔案'));
+    // Its chapters stay counted as done.
+    expect(job(id)['progress_base'], 1);
+    expect(job(id)['progress_done'], 1);
   });
 
   test(

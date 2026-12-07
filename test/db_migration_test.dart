@@ -52,7 +52,7 @@ void main() {
       "INSERT INTO books (source, id, title, title_norm, indexed_at) "
       "VALUES ('wenku8', 7, '书', '书', 'x')",
     );
-    expect(db.select('PRAGMA user_version').single.columnAt(0), 5);
+    expect(db.select('PRAGMA user_version').single.columnAt(0), 6);
     expect(db.select('SELECT * FROM probes'), isEmpty);
   });
 }
