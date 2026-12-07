@@ -103,3 +103,7 @@ docker compose down --rmi all
 docker image rm lightnovel-epub-hub-dev lightnovel-epub-hub:previous 2>/dev/null
 rm -rf ~/lightnovel-epub-hub   # also deletes downloaded EPUBs in data/
 ```
+
+## License
+
+MIT, see [LICENSE](LICENSE). The engines' upstream tools are fetched at build time under their own licenses (both MIT). Content downloaded from the sites belongs to its rights holders; this project is meant for personal, self-hosted use.

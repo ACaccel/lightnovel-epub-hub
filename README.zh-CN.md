@@ -115,3 +115,7 @@ docker compose down --rmi all
 docker image rm lightnovel-epub-hub-dev lightnovel-epub-hub:previous 2>/dev/null
 rm -rf ~/lightnovel-epub-hub   # 也会删除 data/ 中已下载的 EPUB
 ```
+
+## 许可
+
+MIT，见 [LICENSE](LICENSE)。引擎使用的上游工具在构建时才下载，各自依其许可（两者都是 MIT）。从网站下载的内容属于各自的权利人；本项目仅供个人自托管使用。
