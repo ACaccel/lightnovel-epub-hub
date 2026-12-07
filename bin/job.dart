@@ -1,6 +1,7 @@
 // One download job, run as a child process by the server. It drives the
-// source's engine (docs/engines.md), post-processes every EPUB the engine
-// produces and moves it into the library.
+// source's engine (docs/engines.md) and post-processes every EPUB the engine
+// produces; the server then moves each file into the library, where it alone
+// knows which files already exist (lib/library/placement.dart).
 //
 // Protocol: lines on stdout starting with [eventPrefix] are JSON events for
 // the server; every other line (including the engine's own log lines) is
@@ -119,7 +120,7 @@ Future<void> _run(JobSpec spec) async {
               _publish(spec, info, folderTitle, File(event['path'] as String), [
                 for (final n in names)
                   if (volumes[n] != null) volumes[n]!,
-              ]),
+              ], File(p.join(spec.workDir, 'publish', '$outputs.epub'))),
             );
           case 'error':
             engineError = event['message'] as String?;
@@ -143,29 +144,26 @@ Future<void> _publish(
   String folderTitle,
   File epub,
   List<VolumeInfo> volumes,
+  File staged,
 ) async {
   final folder = await libraryFolderName(folderTitle);
   final name = await libraryFileName(
     epubFileName(info.title, [for (final v in volumes) v.name]),
     traditional: spec.traditional,
   );
-  final relative = p.join(folder, name);
-  final target = File(p.join(spec.libraryDir, relative));
-  target.parent.createSync(recursive: true);
-  final temp = File('${target.path}.part');
+  staged.parent.createSync(recursive: true);
   final result = await postprocessEpub(
     epub.path,
-    temp.path,
+    staged.path,
     toTraditional: spec.traditional,
     // A merged file is the whole book rather than one volume of a series.
     series: volumes.length > 1 ? null : folderTitle,
   );
-  temp.renameSync(target.path);
-  final quality = analyzeEpub(await target.readAsBytes());
+  final quality = analyzeEpub(await staged.readAsBytes());
   _emit({
     'type': 'file',
-    'path': relative,
-    'size': target.lengthSync(),
+    'staged': staged.absolute.path,
+    'path': p.join(folder, name),
     'variant': spec.traditional ? 'tw' : 'original',
     'language': result.language,
     'merged': volumes.length > 1,

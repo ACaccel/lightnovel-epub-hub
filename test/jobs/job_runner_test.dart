@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:lightnovel_epub_hub/db.dart';
 import 'package:lightnovel_epub_hub/jobs/job_runner.dart';
+import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
@@ -43,6 +44,8 @@ void main() {
     db.close();
     dataDir.deleteSync(recursive: true);
   });
+
+  Row job(int id) => db.select('SELECT * FROM jobs WHERE id = ?', [id]).first;
 
   List<int> queueOrder() => [
     for (final r in db.select(
@@ -103,16 +106,35 @@ void main() {
     expect(retry.merge, isTrue);
   });
 
-  test('records file quality and counts missing images', () async {
-    const event =
-        '{"type":"file","path":"书/v1.epub","size":10,"variant":"tw",'
-        '"language":"zh-TW","merged":false,"quality":{"editions":"fan",'
-        '"sources":["輕之國度"],"images":4,"missingImages":2},'
-        '"volumes":[{"name":"v1","key":"k","chapterCount":3}]}';
+  // Runs a job whose process reports one finished file at [path].
+  Future<int> runFileJob({
+    String source = 'bilinovel',
+    int bookId = 1,
+    String editions = 'fan',
+  }) async {
+    final staged = File(p.join(dataDir.path, 'staged-$source-$editions.epub'))
+      ..writeAsStringSync('epub-$source');
+    final event = jsonEncode({
+      'type': 'file',
+      'staged': staged.path,
+      'path': '书/v1.epub',
+      'variant': 'tw',
+      'language': 'zh-TW',
+      'merged': false,
+      'quality': {
+        'editions': editions,
+        'sources': ['輕之國度'],
+        'images': 4,
+        'missingImages': 2,
+      },
+      'volumes': [
+        {'name': 'v1', 'key': 'k', 'chapterCount': 3},
+      ],
+    });
     runner = JobRunner(
       db,
       dataDir: dataDir.path,
-      command: const JobCommand('sh', [
+      command: JobCommand('sh', [
         '-c',
         'echo "@@BNS-EVENT \$0"; echo \'@@BNS-EVENT {"type":"done"}\'',
         event,
@@ -120,22 +142,26 @@ void main() {
       engineDir: (_) => dataDir.path,
     );
     final id = runner.enqueue(
-      const NewJob(
-        source: 'bilinovel',
-        bookId: 1,
+      NewJob(
+        source: source,
+        bookId: bookId,
         bookTitle: '书',
-        volumes: ['v1'],
+        volumes: const ['v1'],
         merge: false,
         traditional: true,
       ),
     );
-    Row job() => db.select('SELECT * FROM jobs WHERE id = ?', [id]).first;
-    for (var i = 0; i < 100 && job()['status'] != 'done'; i++) {
+    for (var i = 0; i < 100 && job(id)['status'] != 'done'; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }
-    expect(job()['status'], 'done');
-    expect(job()['missing_images'], 2);
-    expect(job()['message'], contains('2 張插圖下載失敗'));
+    return id;
+  }
+
+  test('records file quality and counts missing images', () async {
+    final id = await runFileJob();
+    expect(job(id)['status'], 'done');
+    expect(job(id)['missing_images'], 2);
+    expect(job(id)['message'], contains('2 張插圖下載失敗'));
     final d = db.select('SELECT * FROM downloads WHERE job_id = ?', [
       id,
     ]).single;
@@ -143,6 +169,28 @@ void main() {
     expect(d['sources'], '輕之國度');
     expect(d['images'], 4);
     expect(d['missing_images'], 2);
+    final file = File(p.join(runner.libraryDir, '书', 'v1.epub'));
+    expect(file.readAsStringSync(), 'epub-bilinovel');
+    expect(d['file_size'], file.lengthSync());
+  });
+
+  test('keeps the same volume from another source and edition', () async {
+    await runFileJob();
+    await runFileJob(source: 'wenku8', bookId: 7, editions: 'tw');
+    await runFileJob();
+    final paths = [
+      for (final r in db.select(
+        'SELECT file_path FROM downloads ORDER BY file_path',
+      ))
+        r['file_path'],
+    ];
+    expect(paths, ['书/v1.epub', '书/v1［台版・輕小說文庫］.epub']);
+    expect(
+      File(
+        p.join(runner.libraryDir, '书', 'v1［台版・輕小說文庫］.epub'),
+      ).readAsStringSync(),
+      'epub-wenku8',
+    );
   });
 
   test('retryOf returns null for done jobs or nothing left', () {

@@ -21,6 +21,7 @@ docker run --rm -v "$PWD":/repo zricethezav/gitleaks:v8.24.2 git /repo --gitleak
 - `lib/sources/`: source registry and default-source preference.
 - `lib/catalog/`: bilinovel listing indexer, wenku8 probe indexer, normalization, search, cross-source matching and volume alignment (`works.dart`).
 - `lib/epub/`: post-processing (OpenCC, language, media types, `<center>`).
+- `lib/library/`: library folder and file names; `placement.dart` decides where a new file goes so other sources and editions are kept.
 - `lib/jobs/`: queue and child-process protocol.
 - `lib/follow/`: update detection. `lib/update/`: upstream tag check.
 - `lib/web/api.dart`: JSON API. `web/`: static UI, plain JS with no build step; `web/dev/mock.js` runs with `?mock`.

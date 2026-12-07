@@ -111,6 +111,8 @@ const state = {
   follows: null,
   libFilter: '',
   libVariant: 'all',
+  libSource: 'all',
+  libEdition: 'all',
   libSel: new Set(),
   libOpen: new Set(),
   libSort: lsGet('libSort') || 'recent',
@@ -612,11 +614,10 @@ function schedulePoll() {
   }, fast ? 1500 : 10000);
 }
 
+// A library entry is one folder per work and may mix sources, so match by file id.
 function jobFiles(job) {
   if (!state.library || !job.downloadIds?.length) return [];
-  const entry = state.library.find((b) => String(b.bookId) === String(job.bookId));
-  if (!entry) return [];
-  return entry.files.filter((f) => job.downloadIds.includes(f.id));
+  return state.library.flatMap((b) => b.files).filter((f) => job.downloadIds.includes(f.id));
 }
 
 function renderJobs(force) {
@@ -935,10 +936,13 @@ function renderLibrary() {
 
   const renderList = () => {
     const q = state.libFilter.trim().toLowerCase();
-    const v = state.libVariant;
+    const { libVariant: v, libSource: src, libEdition: ed } = state;
+    const keep = (f) => (v === 'all' || f.variant === v)
+      && (src === 'all' || f.source === src)
+      && (ed === 'all' || fileEditions(f).includes(ed));
     visible = books
       .filter((b) => !q || b.bookTitle.toLowerCase().includes(q))
-      .map((b) => ({ ...b, files: b.files.filter((f) => v === 'all' || f.variant === v) }))
+      .map((b) => ({ ...b, files: b.files.filter(keep) }))
       .filter((b) => b.files.length);
     const autoOpen = !!q || visible.length === 1;
     // A single match opens in the list; a grid tile stays closed so the cover shows.
@@ -960,6 +964,20 @@ function renderLibrary() {
       type: 'button', class: state.libVariant === key ? 'on' : '', 'aria-pressed': String(state.libVariant === key),
       onclick: () => { state.libVariant = key; renderLibrary(); },
     }, label)));
+  const allFiles = books.flatMap((b) => b.files);
+  const sourceLabels = new Map(allFiles.map((f) => [f.source, f.sourceLabel || f.source]));
+  if (state.libSource !== 'all' && !sourceLabels.has(state.libSource)) state.libSource = 'all';
+  const pick = (label, key, options) => {
+    const sel = h('select', { class: 'sort-sel', 'aria-label': label },
+      options.map(([value, text]) => h('option', { value, selected: state[key] === value }, text)));
+    sel.addEventListener('change', () => { state[key] = sel.value; renderList(); });
+    return sel;
+  };
+  // Only worth a control once the library holds more than one source.
+  const sourceSel = sourceLabels.size > 1
+    ? pick('來源', 'libSource', [['all', '全部來源'], ...sourceLabels])
+    : null;
+  const editionSel = pick('譯本', 'libEdition', [['all', '全部譯本'], ...Object.entries(EDITIONS).map(([k, e]) => [k, e.label]), ['unknown', '版本不明']]);
   const sortSel = h('select', { class: 'sort-sel', 'aria-label': '排序方式' },
     LIB_SORTS.map(([key, label]) => h('option', { value: key, selected: state.libSort === key }, label)));
   sortSel.addEventListener('change', () => { state.libSort = sortSel.value; lsSet('libSort', state.libSort); renderLibrary(); });
@@ -972,7 +990,7 @@ function renderLibrary() {
   const totalSize = books.reduce((n, b) => n + b.files.reduce((m, f) => m + (f.size || 0), 0), 0);
 
   clear(view,
-    h('div', { class: 'toolbar wrap' }, filterInput, seg, sortSel, viewSeg, selectAll),
+    h('div', { class: 'toolbar wrap' }, filterInput, seg, sourceSel, editionSel, sortSel, viewSeg, selectAll),
     h('p', { class: 'muted small lib-sum' }, `${books.length} 本書 · ${total} 個檔案 · ${fmtSize(totalSize)}`),
     list, selBar);
   renderList();
@@ -1037,6 +1055,13 @@ const EDITIONS = {
   fan: { label: '網譯', cls: 'warn', tip: '網友翻譯的文庫版' },
   web: { label: 'web 版', cls: 'warn', tip: '網友翻譯的網路連載版，內容和文庫版不同，通常沒有插圖' },
 };
+
+// Edition codes of a file for filtering; 'unknown' when no credit was found
+// or the file has not been analysed yet.
+function fileEditions(f) {
+  const known = (f.quality?.editions || []).filter((e) => EDITIONS[e]);
+  return known.length ? known : ['unknown'];
+}
 
 function qualityChips(q) {
   if (!q) return null;

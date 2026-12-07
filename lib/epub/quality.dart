@@ -9,17 +9,20 @@ import 'package:archive/archive.dart';
 /// reliable signal of the edition.
 enum Edition {
   /// Text of the official Taiwanese release.
-  taiwan('tw'),
+  taiwan('tw', '台版'),
 
   /// Fan translation of the published (bunko) edition.
-  fan('fan'),
+  fan('fan', '網譯'),
 
   /// Fan translation of the web serial, which differs from the bunko text
   /// and normally has no illustrations.
-  web('web');
+  web('web', 'web版');
 
   final String code;
-  const Edition(this.code);
+
+  /// Short name used in library file names.
+  final String label;
+  const Edition(this.code, this.label);
 }
 
 /// Quality signals of one downloaded EPUB.

@@ -16,7 +16,6 @@ class JobSpec {
   /// Directory holding the engine's engine.json (see docs/engines.md).
   final String engineDir;
   final String workDir;
-  final String libraryDir;
 
   const JobSpec({
     required this.source,
@@ -27,7 +26,6 @@ class JobSpec {
     required this.traditional,
     required this.engineDir,
     required this.workDir,
-    required this.libraryDir,
   });
 
   factory JobSpec.fromJson(Map<String, Object?> json) => JobSpec(
@@ -39,7 +37,6 @@ class JobSpec {
     traditional: json['traditional'] as bool,
     engineDir: json['engineDir'] as String,
     workDir: json['workDir'] as String,
-    libraryDir: json['libraryDir'] as String,
   );
 
   Map<String, Object?> toJson() => {
@@ -51,6 +48,5 @@ class JobSpec {
     'traditional': traditional,
     'engineDir': engineDir,
     'workDir': workDir,
-    'libraryDir': libraryDir,
   };
 }

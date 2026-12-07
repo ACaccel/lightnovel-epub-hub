@@ -7,6 +7,8 @@ import 'package:sqlite3/sqlite3.dart';
 
 import '../db.dart';
 import '../epub/quality.dart';
+import '../library/placement.dart';
+import '../sources/sources.dart';
 import 'job_protocol.dart';
 
 /// How to start the job process: the compiled `job` executable in production,
@@ -282,7 +284,6 @@ class JobRunner {
       traditional: row['traditional'] == 1,
       engineDir: engine,
       workDir: dir.path,
-      libraryDir: libraryDir,
     );
     final specFile = File(p.join(dir.path, 'spec.json'))
       ..writeAsStringSync(jsonEncode(spec.toJson()));
@@ -379,9 +380,9 @@ class JobRunner {
     }
   }
 
-  /// Records a produced file; returns its number of missing images.
+  /// Moves a produced file into the library and records it; returns its
+  /// number of missing images.
   int _recordDownload(int jobId, JobSpec spec, Map<String, Object?> event) {
-    final path = event['path'] as String;
     final qualityJson = event['quality'] as Map<String, Object?>?;
     final quality = qualityJson == null
         ? null
@@ -389,6 +390,26 @@ class JobRunner {
     final variant = event['variant'] as String;
     final merged = event['merged'] == true;
     final volumes = (event['volumes'] as List).cast<Map<String, Object?>>();
+    final path = placeLibraryFile(
+      db,
+      libraryDir: libraryDir,
+      desired: event['path'] as String,
+      identity: FileIdentity(
+        source: spec.source,
+        bookId: spec.bookId,
+        variant: variant,
+        editions: quality?.editionCodes ?? '',
+        merged: merged,
+        volumeKeys: {for (final v in volumes) v['key'] as String},
+      ),
+      label: placementLabel(
+        quality?.editions ?? const [],
+        sources[spec.source]?.label ?? spec.source,
+      ),
+    );
+    final target = File(p.join(libraryDir, path));
+    target.parent.createSync(recursive: true);
+    _move(File(event['staged'] as String), target);
     db.execute('BEGIN');
     try {
       // A re-download of the same file replaces the old records.
@@ -410,7 +431,7 @@ class JobRunner {
             variant,
             merged ? 1 : 0,
             path,
-            event['size'],
+            target.lengthSync(),
             jobId,
             nowIso(),
             quality?.editionCodes ?? '',
@@ -426,6 +447,19 @@ class JobRunner {
       rethrow;
     }
     return quality?.missingImages ?? 0;
+  }
+
+  /// Renames within the data directory; copies when the job directory sits
+  /// on another file system.
+  static void _move(File from, File to) {
+    try {
+      from.renameSync(to.path);
+    } on FileSystemException {
+      final temp = File('${to.path}.part');
+      from.copySync(temp.path);
+      temp.renameSync(to.path);
+      from.deleteSync();
+    }
   }
 
   void _cleanupOldJobDirs() {
