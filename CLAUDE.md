@@ -30,3 +30,4 @@ docker run --rm -v "$PWD":/app -w /app node:22-alpine node --check web/app.js
 - Engines only produce raw EPUBs; post-processing stays in `lib/epub/` for every source.
 - Tests must not hit the network. Use `test/fixtures/` (engine fixtures live in `engines/<id>/fixtures/`, checked by `selftest`).
 - Bump engines only via `scripts/update.sh <engine> <ref>`.
+- English docs are authoritative. `README.md`, `docs/engines.md` and `docs/sources.md` have `.zh-TW.md` and `.zh-CN.md` translations; update all three in the same change (zh-CN: OpenCC `tw2sp` from zh-TW, then mainland terms).

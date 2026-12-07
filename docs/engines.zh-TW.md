@@ -1,0 +1,112 @@
+# 下載引擎
+
+[English](engines.md) | 繁體中文 | [简体中文](engines.zh-CN.md)
+
+> 本文是 [engines.md](engines.md) 的翻譯，內容以英文版為準。
+
+伺服器本身不抓取網站。每個**引擎**把一個上游工具包裝在下列協定之後，以獨立程序執行。新增或升級工具時，只會動到它的 `engines/<id>/` 目錄；Dart 引擎另外還有自己的 `bin/engine_<id>.dart` 進入點。
+
+## 目錄結構
+
+```
+engines/<id>/
+  engine.json      設定檔（見下）
+  adapter.*        把上游工具轉成本協定的轉接程式
+  ...              執行所需檔案（requirements.txt、fixtures）
+```
+
+在映像檔中，每個引擎位於 `$ENGINES_DIR/<id>/`（預設 `/app/engines`）。Python 引擎各有獨立的 `venv/`，上游程式碼放在 `upstream/`，兩者都由 Dockerfile 依設定檔建置，因此引擎之間不會共用相依套件。
+
+## 設定檔
+
+```json
+{
+  "id": "wenku8",
+  "name": "mojimoon/wenku8",
+  "sources": ["wenku8"],
+  "upstream": {"repo": "https://github.com/mojimoon/wenku8", "ref": "<commit>", "license": "MIT"},
+  "runtime": "python",
+  "command": ["{dir}/venv/bin/python", "{dir}/adapter.py"],
+  "capabilities": ["info", "download", "probe", "selftest"]
+}
+```
+
+| 欄位 | 意義 |
+|---|---|
+| `sources` | 引擎服務的來源 id。同一來源由第一個列出它的引擎負責。 |
+| `upstream.ref` | 鎖定的 tag 或 commit。`runtime: dart` 時僅供參考，實際鎖定在 `pubspec.yaml`。 |
+| `runtime` | `python`（Dockerfile 建立 venv 並 checkout `upstream.ref`）或 `dart`（與伺服器一起建置）。 |
+| `command` | 指令前段。`{dir}` 代表引擎目錄。 |
+| `capabilities` | 支援下列哪些指令。 |
+
+## 指令
+
+書號在協定中以字串傳遞。分卷以 `info` 回傳的**卷名**原文識別。
+
+### `info <bookId>`
+
+輸出一個 JSON 物件後以 0 結束：
+
+```json
+{"id": "1", "title": "…", "author": "…", "status": "…", "tags": ["…"],
+ "publisher": "…", "description": "…", "coverUrl": "…", "blocked": false,
+ "volumes": [{"name": "…", "chapterCount": 10, "key": "<fingerprint>", "hasIllustrations": true}]}
+```
+
+- 章節清單一變，`key` 就會變。伺服器靠它標出有更新的卷。
+- 來源撤下正文時（例如因為版權），`blocked` 為 true。
+
+### `probe <fromId> <toId>`（選用）
+
+給書目列表必須透過引擎連線方式取得的來源使用。依序為每個書號輸出一行 JSON，請求間隔由引擎自行控制：
+
+```json
+{"id": "5", "title": "…", "author": "…", "status": "…", "tags": [], "publisher": "…",
+ "description": "…", "updated": "2026-11-25", "words": "123456", "blocked": false, "coverUrl": "…"}
+{"id": "6", "missing": true}
+```
+
+### `download <spec.json>`
+
+```json
+{"bookId": "1", "volumes": ["…"], "merge": false, "outDir": "/abs/dir"}
+```
+
+把原始 EPUB 寫到 `outDir` 底下，並在 stdout 以 `@@ENGINE ` 開頭的行回報事件：
+
+| 事件 | 欄位 |
+|---|---|
+| `total` | `chapters` |
+| `label` | `label`（正在打包的卷） |
+| `progress` | `done`（目前完成的章數） |
+| `output` | `path`（絕對路徑）、`volumes`（檔案內的卷名） |
+| `warning` | `message`，選用 `missingImages` |
+| `error` | `message` |
+
+其他 stdout 與 stderr 的內容都保留為工作紀錄。只有每個要求的卷都產生了 `output`，才能以 0 結束。
+
+### `selftest`（選用）
+
+執行離線檢查（fixtures、匯入），成功時以 0 結束。每個候選映像檔都會在 smoke test 中執行它。
+
+### 錯誤
+
+失敗時引擎以非 0 結束，並把 `{"error": "<給使用者看的訊息>"}` 印在 stdout 最後一行。
+
+## 後處理
+
+引擎只回傳原始 EPUB。下載工作程序會用 `lib/epub/` 處理所有引擎的輸出：繁體轉換、排版、品質標示與檔名。引擎不可自行做這些事。
+
+## 升級引擎
+
+```bash
+scripts/update.sh <engine> <ref>   # 例如 bilinovel v0.2.53、wenku8 <commit>
+```
+
+腳本會修改版本鎖定、建置候選映像檔，並在切換前對每個引擎做 smoke test。上游若改了介面，只需修改該引擎的轉接程式。
+
+## 新增引擎
+
+1. 建立 `engines/<id>/engine.json` 與轉接程式，至少實作 `info` 和 `download`（來源需要時再加 `probe`）。
+2. 若是新的執行環境，在 Dockerfile 加一個建置階段。
+3. 若是新的來源，在 `lib/sources/sources.dart` 登記它的顯示名稱與書目建立方式。

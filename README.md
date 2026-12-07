@@ -1,5 +1,7 @@
 # bili-novel-server
 
+English | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md)
+
 Self-hosted web service for searching light novels on 嗶哩輕小說 (bilinovel / linovelib) and 輕小說文庫 (wenku8) and downloading them as EPUB. Downloading is delegated to unmodified open-source tools wrapped as **engines** ([docs/engines.md](docs/engines.md)): [bili_novel_packer](https://github.com/Montaro2017/bili_novel_packer) for bilinovel and [mojimoon/wenku8](https://github.com/mojimoon/wenku8) for wenku8. Why these tools: [docs/sources.md](docs/sources.md). The server adds:
 
 - **Local search across sources**: an index of each site's books (bilinovel ~5,500, wenku8 ~4,000). Results are merged per work and show which sources have it. The sites' own search needs a captcha or a login.
