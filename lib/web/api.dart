@@ -972,18 +972,18 @@ class Api {
     final rows = db.select(
       'SELECT * FROM follows ORDER BY has_update DESC, book_title, source',
     );
-    final found = {for (final r in rows) r: _followVolumes(r)};
+    final found = [for (final r in rows) _followVolumes(r)];
     final tw = await display.lookup([
-      for (final r in rows) ...[
-        r['book_title'] as String?,
-        ...found[r]!.added,
-        ...found[r]!.changed,
+      for (var i = 0; i < rows.length; i++) ...[
+        rows[i]['book_title'] as String?,
+        ...found[i].added,
+        ...found[i].changed,
       ],
     ]);
     return _json({
       'checking': follows.isRunning,
       'follows': [
-        for (final r in rows)
+        for (final (i, r) in rows.indexed)
           {
             'source': r['source'],
             'sourceLabel': sources[r['source']]?.label ?? r['source'],
@@ -995,8 +995,8 @@ class Api {
             'autoDownload': r['auto_download'] == 1,
             'traditional': r['traditional'] == 1,
             'hasUpdate': r['has_update'] == 1,
-            'newVolumes': [for (final v in found[r]!.added) tw(v)],
-            'changedVolumes': [for (final v in found[r]!.changed) tw(v)],
+            'newVolumes': [for (final v in found[i].added) tw(v)],
+            'changedVolumes': [for (final v in found[i].changed) tw(v)],
             'error': (r['check_error'] as String).isEmpty
                 ? null
                 : r['check_error'],
