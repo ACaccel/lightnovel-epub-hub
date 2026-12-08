@@ -1115,22 +1115,40 @@ function endedJob(j) {
       } }, icon('trash'))));
 }
 
+// Remaining-time estimate per job id, taken when the chapter count last changed.
+// Progress only moves when a chapter completes, so recomputing every second would
+// make the estimate grow between chapters; instead it counts down until the next one.
+const etaMarks = new Map();
+
 // Elapsed/ETA text is refreshed every second without rebuilding rows (keeps clicks reliable).
 function tickElapsed() {
+  const now = Date.now();
+  const seen = new Set();
   for (const el of document.querySelectorAll('.js-elapsed')) {
     const start = new Date(el.dataset.start).getTime();
     const [elT, etaT] = [el.querySelector('.t-el'), el.querySelector('.t-eta')];
     el.hidden = isNaN(start);
     if (isNaN(start)) continue;
-    const elapsed = (Date.now() - start) / 1000;
+    const id = el.closest('[data-job]')?.dataset.job;
+    seen.add(id);
+    const elapsed = (now - start) / 1000;
     const done = Number(el.dataset.done), total = Number(el.dataset.total);
     // Chapters stored before a restart do not count towards the speed.
     const ran = done - Number(el.dataset.base || 0);
     elT.textContent = fmtClock(elapsed);
-    const eta = ran > 0 && total > done ? fmtClock((elapsed / ran) * (total - done)) : '';
+    let eta = '';
+    if (ran > 0 && total > done) {
+      let mark = etaMarks.get(id);
+      if (!mark || mark.done !== done || mark.total !== total) {
+        mark = { done, total, at: now, sec: (elapsed / ran) * (total - done) };
+        etaMarks.set(id, mark);
+      }
+      eta = fmtClock(mark.sec - (now - mark.at) / 1000);
+    }
     etaT.textContent = eta;
     etaT.parentElement.hidden = !eta;
   }
+  for (const id of etaMarks.keys()) if (!seen.has(id)) etaMarks.delete(id);
 }
 setInterval(tickElapsed, 1000);
 
