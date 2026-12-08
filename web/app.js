@@ -156,6 +156,8 @@ const state = {
   libFilter: '',
   libScript: lsGet('lang') === 'cn' ? 'original' : 'tw',
   followOpen: new Set(),
+  followCheck: null,
+  followPoll: null,
   libSource: 'all',
   libEdition: 'all',
   libSel: new Set(),
@@ -448,9 +450,15 @@ function chosenCell(row) {
 // A row counts as downloaded when any source's copy of it is.
 const rowDownloaded = (row, v) => Object.values(row.cells).some((c) => c.downloaded?.[v]);
 
+// Withdrawn copies hold only the site's copyright notice; a row with nothing
+// else cannot be downloaded at all.
+const rowAvailable = (row) => Object.values(row.cells).some((c) => !c.blocked);
+
 function applyDefaultSelection() {
   const v = targetVariant();
-  bk.selected = new Set(bk.data.rows.filter((r) => !rowDownloaded(r, v) || chosenCell(r)[1].updated).map((r) => r.key));
+  bk.selected = new Set(bk.data.rows
+    .filter((r) => rowAvailable(r) && (!rowDownloaded(r, v) || chosenCell(r)[1].updated))
+    .map((r) => r.key));
 }
 
 function panelHead() {
@@ -496,14 +504,16 @@ function renderPanel() {
     mergeInput.disabled = n < 2;
     mergeInput.checked = n >= 2 && bk.opts.merge;
   };
-  const select = (pred) => { bk.touched = true; bk.selected = new Set(d.rows.filter(pred).map((r) => r.key)); drawVols(); refresh(); };
+  const select = (pred) => { bk.touched = true; bk.selected = new Set(d.rows.filter((r) => rowAvailable(r) && pred(r)).map((r) => r.key)); drawVols(); refresh(); };
   const toggleRow = (row, on) => {
+    if (on && !rowAvailable(row)) return;
     bk.touched = true;
     if (on) bk.selected.add(row.key); else bk.selected.delete(row.key);
     drawVols();
     refresh();
   };
   const pick = (row, src) => {
+    if (row.cells[src]?.blocked) return;
     bk.choice.set(row.key, src);
     bk.userPicked.add(row.key);
     bk.selected.add(row.key);
@@ -516,13 +526,13 @@ function renderPanel() {
     const p = c.probe;
     const v = targetVariant();
     // A recommendation only means something when there is a choice.
-    const rec = row.recommended?.source === src && Object.keys(row.cells).length > 1;
+    const rec = row.recommended?.source === src && Object.keys(row.cells).length > 1 && !c.blocked;
     const dl = c.downloaded || {};
     return [
       probeChips(p, c),
       dl[v] ? h('span', { class: 'chip ok' }, '已下載') : (dl.tw || dl.original) ? h('span', { class: 'chip ok' }, dl.tw ? '已下載繁體' : '已下載簡體') : null,
       c.updated ? h('span', { class: 'chip warn' }, '有更新') : null,
-      sourceInfo[src]?.blocked ? h('span', { class: 'chip danger' }, '已下架') : null,
+      c.blocked ? h('span', { class: 'chip danger' }, '已下架') : null,
       rec ? h('span', { class: 'chip star', title: row.recommended.reason || '', onclick: (e) => {
         if (row.recommended.reason) { e.stopPropagation(); toast(row.recommended.reason); }
       } }, '建議') : null,
@@ -538,16 +548,66 @@ function renderPanel() {
   };
   const cellHead = (c) => h('div', { class: 'cell-head' }, h('span', { class: 'vn' }, shortName(c)), h('span', { class: 'cc' }, `${c.chapterCount} 章`));
 
-  const allView = () => h('div', { class: 'cmp-table', style: `--cols:${srcs.length}` },
+  // Manual pairing of volumes the automatic rules got wrong.
+  const linkVolumes = async (body, done) => {
+    try {
+      await api(`/api/books/${encodeURIComponent(d.source)}/${encodeURIComponent(d.id)}/volume-link`, { method: 'POST', body });
+      toast(done);
+      bk.data = null; loadBook();
+    } catch { /* toasted */ }
+  };
+  const firstCell = (row) => { const [src, c] = Object.entries(row.cells)[0]; return { source: src, name: c.name }; };
+  const pairSelect = (row, x) => {
+    const loners = d.rows.filter((r) => r !== row && r.cells[x] && Object.keys(r.cells).length === 1);
+    if (!loners.length) return h('div', { class: 'cell none', 'data-src': x }, '沒有可配對的分卷');
+    const sel = h('select', { class: 'pair-pick', 'aria-label': `配對${sourceShort(x)}的分卷` },
+      h('option', { value: '' }, '對應到…'),
+      loners.map((r) => h('option', { value: r.cells[x].name }, shortName(r.cells[x]))));
+    sel.addEventListener('change', () => {
+      if (sel.value) linkVolumes({ a: firstCell(row), b: { source: x, name: sel.value }, linked: true }, '已配對');
+    });
+    return h('div', { class: 'cell none edit', 'data-src': x }, sel);
+  };
+  const splitButton = (row) => {
+    const [[sa, ca], [sb, cb]] = Object.entries(row.cells);
+    return h('button', { type: 'button', class: 'icon-btn split-btn', title: '拆開這一列', 'aria-label': '拆開這一列',
+      onclick: () => linkVolumes({ a: { source: sa, name: ca.name }, b: { source: sb, name: cb.name }, linked: false }, '已拆開') }, '✕');
+  };
+  const linkBar = () => h('div', { class: 'link-edit-bar' },
+    h('span', { class: 'muted small' }, '在空白格選擇要配對的分卷，或按 ✕ 拆開配錯的一列。'),
+    h('span', { class: 'spacer' }),
+    d.volumeLinks ? h('button', { type: 'button', class: 'btn small', onclick: () => {
+      if (confirm(`清除這部作品的 ${d.volumeLinks} 筆手動對應，回到自動對應？`)) linkVolumes({ clear: true }, '已還原自動對應');
+    } }, `還原自動（${d.volumeLinks}）`) : null,
+    h('button', { type: 'button', class: 'btn small primary', onclick: () => { bk.linkEdit = false; renderPanel(); } }, '完成'));
+
+  const allView = () => h('div', { class: 'cmp-table' + (bk.linkEdit ? ' editing' : ''), style: `--cols:${srcs.length}` },
+    bk.linkEdit ? linkBar() : null,
     h('div', { class: 'cmp-head' }, h('span'), srcs.map((x) => h('span', { class: 'src-name', 'data-src': x }, sourceShort(x)))),
     d.rows.map((row) => {
-      const cb = h('input', { type: 'checkbox', checked: bk.selected.has(row.key), 'aria-label': '選取這一卷', onchange: () => toggleRow(row, cb.checked) });
+      if (bk.linkEdit) {
+        const paired = Object.keys(row.cells).length > 1;
+        return h('div', { class: 'cmp-row' + (row.manual ? ' manual' : '') },
+          h('div', { class: 'cmp-check' }, paired ? splitButton(row) : null),
+          srcs.map((x) => {
+            const c = row.cells[x];
+            if (!c) return pairSelect(row, x);
+            return h('div', { class: 'cell', 'data-src': x }, cellHead(c), row.manual ? h('div', { class: 'cell-chips' }, h('span', { class: 'chip' }, '手動對應')) : null);
+          }));
+      }
+      const available = rowAvailable(row);
+      const cb = h('input', { type: 'checkbox', checked: bk.selected.has(row.key), disabled: !available,
+        'aria-label': available ? '選取這一卷' : '這一卷已下架，無法下載', onchange: () => toggleRow(row, cb.checked) });
       const chosen = bk.choice.get(row.key);
-      return h('div', { class: 'cmp-row' + (bk.selected.has(row.key) ? ' on' : '') },
-        h('label', { class: 'cmp-check' }, cb),
+      return h('div', { class: 'cmp-row' + (bk.selected.has(row.key) ? ' on' : '') + (available ? '' : ' gone') },
+        h('label', { class: 'cmp-check', title: available ? null : '所有來源都已下架' }, cb),
         srcs.map((x) => {
           const c = row.cells[x];
           if (!c) return h('div', { class: 'cell none', 'data-src': x }, '—');
+          if (c.blocked) {
+            return h('div', { class: 'cell gone', 'data-src': x, title: '已下架，只剩版權公告，無法下載' },
+              cellHead(c), h('div', { class: 'cell-chips' }, cellChips(x, c, row)));
+          }
           return h('button', {
             type: 'button', class: 'cell' + (x === chosen ? ' pick' : ''), 'data-src': x, 'aria-pressed': String(x === chosen),
             'aria-label': `從${sourceShort(x)}下載「${c.label || c.name}」`, onclick: () => pick(row, x),
@@ -561,7 +621,7 @@ function renderPanel() {
     return h('ul', { class: 'vols' }, rows.map((row) => {
       const c = row.cells[src];
       const on = bk.selected.has(row.key) && bk.choice.get(row.key) === src;
-      const cb = h('input', { type: 'checkbox', checked: on, onchange: () => {
+      const cb = h('input', { type: 'checkbox', checked: on, disabled: !!c.blocked, onchange: () => {
         if (cb.checked) { bk.choice.set(row.key, src); bk.userPicked.add(row.key); }
         toggleRow(row, cb.checked);
       } });
@@ -575,8 +635,9 @@ function renderPanel() {
     if (!p || !p.total) return clear(progEl);
     const pct = Math.round((p.done / p.total) * 100);
     clear(progEl, p.running
-      ? [h('span', {}, `品質探查 ${p.done} / ${p.total} 卷`), h('span', { class: 'prog-bar' }, h('i', { style: `width:${pct}%` })), h('span', {}, p.etaSeconds ? `約 ${fmtEta(p.etaSeconds)}` : '')]
-      : h('span', {}, `已探查 ${p.done} / ${p.total} 卷`));
+      ? [h('span', {}, `品質探查 ${p.done} / ${p.total} 卷`), h('span', { class: 'prog-bar' }, h('i', { style: `width:${pct}%` })),
+        h('span', {}, p.pausedSeconds ? `網站限制請求頻率，約 ${fmtEta(p.pausedSeconds)}後繼續` : p.etaSeconds ? `約 ${fmtEta(p.etaSeconds)}` : '')]
+      : h('span', {}, p.done < p.total ? `已探查 ${p.done} / ${p.total} 卷（已暫停，重新開啟書籍可繼續）` : `已探查 ${p.done} / ${p.total} 卷`));
   };
   bk.redraw = () => { drawVols(); drawProgress(); refresh(); };
 
@@ -699,7 +760,9 @@ function renderPanel() {
         const v = targetVariant();
         select((r) => !rowDownloaded(r, v));
       } }, '只選未下載'),
-      h('button', { type: 'button', class: 'btn link small', onclick: () => select(() => false) }, '清除')),
+      h('button', { type: 'button', class: 'btn link small', onclick: () => select(() => false) }, '清除'),
+      srcs.length > 1 && !bk.linkEdit ? h('button', { type: 'button', class: 'btn link small', title: '分卷配錯或沒配上時手動修正',
+        onclick: () => { bk.linkEdit = true; bk.view = 'all'; renderPanel(); } }, '調整對應') : null),
     progEl,
     volsBox,
     // Options live in the sticky bar so they stay visible next to the button
@@ -734,7 +797,8 @@ function probeChips(p, c) {
       : c.hasIllustrations === false ? h('span', { class: 'chip' }, '無插圖') : null,
     p.imagesDead > 0 ? h('span', { class: 'chip danger', title: '抽查的插圖連結已失效' }, `壞圖 ${p.imagesDead}`) : null,
     p.short ? h('span', { class: 'chip', title: '抽查的第一個正文頁字數很少；可能只是短序章，也可能是缺章或佔位頁' }, '首章很短') : null,
-    p.blocked ? h('span', { class: 'chip danger' }, '已下架') : null,
+    // The cell shows withdrawal itself (cellChips).
+    p.blocked && !c.blocked ? h('span', { class: 'chip danger' }, '已下架') : null,
     p.error ? h('span', { class: 'chip warn', title: p.error }, '探查失敗') : null,
     p.pending ? h('span', { class: 'chip wait' }, '確認中…') : null,
   ];
@@ -754,16 +818,28 @@ async function pollProbe(session, start) {
     return;
   }
   if (bk !== session) return;
+  // The server forgot the work (restart or deploy) while it was probing:
+  // ask once to start again.
+  if (!start && !res.running && !res.total && session.probe?.running && !session.probeRestarted) {
+    session.probeRestarted = true;
+    return pollProbe(session, true);
+  }
   session.probe = res;
   for (const row of session.data.rows) {
     for (const [src, cell] of Object.entries(row.cells)) {
+      // The response covers every volume the server knows anything about;
+      // a missing one has nothing to show (and is no longer queued).
       const p = res.cells?.[src]?.[cell.name];
-      if (p) cell.probe = p;
+      cell.probe = p || null;
+      // A probe can find a single volume withdrawn.
+      if (p?.blocked) cell.blocked = true;
     }
+    if (!rowAvailable(row)) session.selected.delete(row.key);
     const rec = res.recommended?.[row.key];
     if (rec) {
       row.recommended = rec;
-      if (!session.userPicked.has(row.key) && row.cells[rec.source]) session.choice.set(row.key, rec.source);
+      const mine = row.cells[session.choice.get(row.key)];
+      if ((!session.userPicked.has(row.key) || mine?.blocked) && row.cells[rec.source]) session.choice.set(row.key, rec.source);
     }
   }
   session.redraw?.();
@@ -1305,14 +1381,17 @@ function libBook(b, autoOpen, rerender, tile = false) {
     h('a', { class: 'btn small', href: bookHref(b.source, b.bookId) }, '開啟書籍'),
     h('button', { type: 'button', class: 'btn small danger', onclick: () => deleteFiles(ids, `刪除「${b.bookTitle}」的 ${ids.length} 個檔案？`) }, '刪除這本'),
   ];
+  // The title opens the book; a link inside <summary> does not toggle it, so
+  // the rest of the summary still expands the file list.
+  const titleLink = h('a', { class: 't', href: bookHref(b.source, b.bookId), title: '開啟書籍' }, b.bookTitle);
   const summary = tile
     ? h('summary', {},
         h('div', { class: 'tile-cover' }, coverImg(b, ''), bookCb, newVolumesBadge(b)),
         h('div', { class: 'tile-text' },
-          h('span', { class: 't' }, b.bookTitle),
+          titleLink,
           b.author ? h('span', { class: 'tile-author' }, b.author) : null,
           tileMeta(b)))
-    : h('summary', {}, bookCb, h('span', { class: 't' }, b.bookTitle), bookSources, sizeChip, actions);
+    : h('summary', {}, bookCb, titleLink, bookSources, sizeChip, actions);
   const details = h('details', { class: tile ? 'lib tile' : 'lib', open: autoOpen || state.libOpen.has(b.key) },
     summary,
     tile ? h('div', { class: 'tile-actions' }, sizeChip, actions) : null,
@@ -1369,11 +1448,15 @@ async function loadFollows(silent) {
   try {
     const res = await api('/api/follows', { quiet: true });
     state.follows = res.follows || [];
+    state.followCheck = res.checking ? { done: res.checkDone || 0, total: res.checkTotal || 0 } : null;
   } catch (e) {
     if (!silent && state.tab === 'follows') clear($('#view-follows'), h('div', { class: 'empty' }, e.message));
     return;
   }
   renderFollows();
+  // Rows update one by one while a check runs, so keep reading until it ends.
+  clearTimeout(state.followPoll);
+  if (state.followCheck && state.tab === 'follows') state.followPoll = setTimeout(() => loadFollows(true), 2000);
 }
 
 function fmtAgo(iso) {
@@ -1451,12 +1534,16 @@ function followRow(w) {
 function renderFollows() {
   if (state.tab !== 'follows') return;
   const view = $('#view-follows');
-  const check = h('button', { type: 'button', class: 'btn small', onclick: async (e) => {
+  const run = state.followCheck;
+  const check = h('button', { type: 'button', class: 'btn small', disabled: !!run, onclick: async (e) => {
     e.currentTarget.disabled = true;
-    try { await api('/api/follows/check', { method: 'POST' }); toast('已開始檢查更新'); setTimeout(() => loadFollows(true), 3000); } catch { /* toasted */ }
-    e.currentTarget.disabled = false;
-  } }, icon('retry'), ' 立即檢查');
-  const bar = h('div', { class: 'toolbar' }, h('span', { class: 'muted small' }, '每天自動檢查一次所有來源。'), h('span', { class: 'spacer' }), check);
+    try { await api('/api/follows/check', { method: 'POST' }); loadFollows(true); } catch { e.currentTarget.disabled = false; }
+  } }, icon('retry'), run ? ' 檢查中' : ' 立即檢查');
+  const note = run
+    ? h('div', { class: 'probe-prog follow-prog' }, h('span', {}, `檢查中 ${run.done} / ${run.total} 本`),
+      h('span', { class: 'prog-bar' }, h('i', { style: `width:${run.total ? Math.round((run.done / run.total) * 100) : 0}%` })))
+    : h('span', { class: 'muted small' }, '每天自動檢查一次所有來源。');
+  const bar = h('div', { class: 'toolbar' }, note, h('span', { class: 'spacer' }), check);
   if (!state.follows.length) {
     return clear(view, bar, h('div', { class: 'empty' }, '還沒有追蹤任何作品。在書籍頁勾選「追蹤作品」即可加入。'));
   }
@@ -1555,10 +1642,13 @@ function setLang(lang) {
 async function init() {
   if (new URLSearchParams(location.search).has('mock')) await import('./dev/mock.js');
   await applyLang();
-  const langBtn = $('#btn-lang');
-  langBtn.textContent = state.lang === 'cn' ? '繁' : '簡';
-  langBtn.title = state.lang === 'cn' ? '切換成繁體中文' : '切換成簡體中文';
-  langBtn.addEventListener('click', () => setLang(state.lang === 'cn' ? 'tw' : 'cn'));
+  // Both scripts are shown with the current one marked, so the control reads
+  // as a state rather than as the action of switching away from it.
+  clear($('#lang-seg'), [['tw', '繁', '繁體中文'], ['cn', '简', '简体中文']].map(([lang, label, name]) => {
+    const on = (state.lang === 'cn' ? 'cn' : 'tw') === lang;
+    return h('button', { type: 'button', class: on ? 'on' : '', 'aria-pressed': String(on), title: name,
+      onclick: () => { if (!on) setLang(lang); } }, label);
+  }));
 
   const input = $('#q');
   const typed = debounce(() => {

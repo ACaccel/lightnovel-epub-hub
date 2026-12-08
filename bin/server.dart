@@ -15,11 +15,11 @@ import 'package:lightnovel_epub_hub/probe/probe_store.dart';
 import 'package:lightnovel_epub_hub/sources/sources.dart';
 import 'package:lightnovel_epub_hub/update/upstream_check.dart';
 import 'package:lightnovel_epub_hub/web/api.dart';
+import 'package:lightnovel_epub_hub/web/static_files.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart';
 import 'package:shelf/shelf_io.dart' as shelf_io;
-import 'package:shelf_static/shelf_static.dart';
 
 const _listingUrl =
     'https://www.bilinovel.com/wenku/lastupdate_0_0_0_0_0_0_0_{page}_0.html';
@@ -180,12 +180,7 @@ Future<void> main() async {
   final handler = const Pipeline()
       .addMiddleware(_errorBoundary)
       .addHandler(
-        Cascade()
-            .add(api.router.call)
-            .add(
-              createStaticHandler(config.webDir, defaultDocument: 'index.html'),
-            )
-            .handler,
+        Cascade().add(api.router.call).add(webUiHandler(config.webDir)).handler,
       );
   final server = await shelf_io.serve(handler, config.host, config.port);
   server.autoCompress = true;

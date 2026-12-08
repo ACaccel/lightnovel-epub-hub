@@ -29,10 +29,11 @@ import '../text/display_text.dart';
 import '../text/script.dart';
 import '../update/upstream_check.dart';
 
-/// Tie-break between sources of equal probed quality: wenku8 when it has an
-/// illustration chapter, since its scans are larger. The probe decides
-/// everything else, so this is no longer a user setting.
-const sourcePreference = 'wenku8-when-illustrated';
+/// Tie-break between sources of equal probed quality: bilinovel, which puts
+/// illustrations back at their place in the text, while wenku8 keeps all of
+/// them in the volume's illustration chapter. The probe decides everything
+/// else, so this is not a user setting.
+const sourcePreference = 'bilinovel';
 
 const _boolSettings = {'defaultMerge': false};
 
@@ -83,6 +84,7 @@ class Api {
       )
       ..get('/api/books/$_src/$_id', _book)
       ..post('/api/books/$_src/$_id/link', _linkBook)
+      ..post('/api/books/$_src/$_id/volume-link', _linkVolumes)
       ..post('/api/books/$_src/$_id/probe', _startProbe)
       ..get('/api/books/$_src/$_id/probe', _probeStatus)
       ..post('/api/jobs', _createJob)
@@ -205,17 +207,24 @@ class Api {
     if (q.isEmpty) return _json({'type': 'results', 'items': []});
     final normalized = (await normalizeAll([q])).single;
     final rows = searchBooks(db, normalized, limit: 100);
-    // One result per work, listing every source that has it; the first row
-    // of a work (best tier) supplies the shown metadata, preferring the
-    // source with richer listings.
-    final works = <String, List<Map<String, Object?>>>{};
+    // One result per work, listing every source that has it, as the book
+    // page pairs them (manual links included), even when the other source's
+    // title did not match the query. The work's best row supplies the shown
+    // metadata, preferring the source with richer listings.
+    final groups = <List<Map<String, Object?>>>[];
+    final seen = <String>{};
     for (final b in rows) {
-      final key = (b['workKey'] as String?)?.isNotEmpty == true
-          ? 'w:${b['workKey']}'
-          : 'b:${b['source']}:${b['id']}';
-      (works[key] ??= []).add(b);
+      if (groups.length == 50) break;
+      final source = b['source'] as String, id = b['id'] as int;
+      if (!seen.add('$source:$id')) continue;
+      final group = [b];
+      final others = [
+        for (final m in findMatches(db, source, id).values)
+          if (seen.add('${m.book.source}:${m.book.id}')) m.book,
+      ];
+      group.addAll(booksByRef(db, others));
+      groups.add(group);
     }
-    final groups = works.values.take(50).toList();
     Map<String, Object?> lead(List<Map<String, Object?>> g) =>
         g.firstWhere((b) => b['source'] == bilinovel, orElse: () => g.first);
     final tw = await display.lookup([
@@ -284,14 +293,7 @@ class Api {
         ),
     ]);
     final all = {source: info, ...others};
-    final aligned = await alignVolumes(
-      primary: source,
-      volumes: {
-        for (final e in all.entries)
-          e.key: [for (final v in e.value.volumes) v.name],
-      },
-      titles: {for (final e in all.entries) e.key: e.value.title},
-    );
+    final aligned = await _align(source, all);
     final states = {
       for (final e in all.entries)
         e.key: volumeStates(db, e.key, e.value.id, e.value.volumes),
@@ -317,9 +319,10 @@ class Api {
       [source, bookId],
     );
     final serial = indexed.isEmpty ? '' : indexed.first['status'] as String;
-    final status = serial.isEmpty ? info.status : serial;
+    final status = serialStatus(serial.isEmpty ? info.status : serial);
     final badges = [
-      if (status != info.status && info.status.isNotEmpty) info.status,
+      if (serialStatus(info.status) != status && info.status.isNotEmpty)
+        info.status,
     ];
     final tw = await display.lookup([
       info.title,
@@ -340,6 +343,8 @@ class Api {
       final st = states[s]![name]!;
       return {
         'name': v.name,
+        // Withdrawn text: the page offers nothing to download here.
+        'blocked': _volumeBlocked(all, probeViews, s, name),
         // Position in the source's own volume list.
         'index': all[s]!.volumes.indexOf(v),
         'label': tw(v.name),
@@ -374,11 +379,16 @@ class Api {
             if (others[m.book.source] == null) 'id': m.book.id,
           },
       ],
+      // Manual volume corrections of this work, so the page can undo them.
+      'volumeLinks': loadVolumeLinks(db, {
+        for (final e in all.entries) e.key: e.value.id,
+      }).length,
       'rows': [
         for (final row in aligned)
           {
             'key': row.key,
             'byPosition': row.byPosition,
+            'manual': row.manual,
             'cells': {
               for (final e in row.names.entries) e.key: cell(e.key, e.value),
             },
@@ -386,7 +396,7 @@ class Api {
               for (final e in row.names.entries)
                 e.key: (
                   hasIllustrations: byName[e.key]![e.value]!.hasIllustrations,
-                  blocked: all[e.key]!.blocked,
+                  blocked: _volumeBlocked(all, probeViews, e.key, e.value),
                 ),
             }, primary: source),
             'recommended': _recommend(
@@ -448,14 +458,7 @@ class Api {
       return _error(502, '無法取得書籍資料：${_short(e)}');
     }
     if (start) probes.request(workId, all);
-    final aligned = await alignVolumes(
-      primary: source,
-      volumes: {
-        for (final e in all.entries)
-          e.key: [for (final v in e.value.volumes) v.name],
-      },
-      titles: {for (final e in all.entries) e.key: e.value.title},
-    );
+    final aligned = await _align(source, all);
     final views = _probeViews(all);
     const preference = sourcePreference;
     final status = probes.status(workId);
@@ -464,6 +467,7 @@ class Api {
       'done': status.done,
       'total': status.total,
       'etaSeconds': status.etaSeconds,
+      'pausedSeconds': status.pausedSeconds,
       'cells': {
         for (final e in views.entries)
           e.key: {for (final v in e.value.entries) v.key: v.value.toJson()},
@@ -479,6 +483,57 @@ class Api {
           ).toJson(),
       },
     });
+  }
+
+  /// The volume table of a work, with its manual volume links applied.
+  Future<List<AlignedVolume>> _align(
+    String primary,
+    Map<String, NovelInfo> books,
+  ) => alignVolumes(
+    primary: primary,
+    volumes: {
+      for (final e in books.entries)
+        e.key: [for (final v in e.value.volumes) v.name],
+    },
+    titles: {for (final e in books.entries) e.key: e.value.title},
+    links: loadVolumeLinks(db, {
+      for (final e in books.entries) e.key: e.value.id,
+    }),
+  );
+
+  /// Book ids of a work in every source, from the catalog alone.
+  Map<String, int> _workIds(String source, int bookId) => {
+    source: bookId,
+    for (final m in findMatches(db, source, bookId).values)
+      m.book.source: m.book.id,
+  };
+
+  /// Manually pairs two volumes, splits them (`linked: false`), or with
+  /// `clear: true` drops the work's manual volume links.
+  Future<Response> _linkVolumes(Request req, String source, String id) async {
+    final body = await _body(req);
+    final ids = _workIds(source, int.parse(id));
+    if (body['clear'] == true) {
+      return _json({'cleared': clearVolumeLinks(db, ids)});
+    }
+    BookVolume? ref(Object? v) {
+      if (v is! Map) return null;
+      final s = v['source'];
+      final name = v['name'];
+      final bookId = ids[s];
+      if (s is! String || name is! String || name.isEmpty || bookId == null) {
+        return null;
+      }
+      return (source: s, id: bookId, name: name);
+    }
+
+    final a = ref(body['a']);
+    final b = ref(body['b']);
+    if (a == null || b == null || a.source == b.source) {
+      return _error(400, '請指定兩個不同來源的分卷');
+    }
+    setVolumeLink(db, a, b, linked: body['linked'] != false);
+    return _json({'ok': true});
   }
 
   /// The book and the same work in every other source whose engine
@@ -524,9 +579,18 @@ class Api {
                 .firstOrNull
                 ?.hasIllustrations ??
             false,
-        blocked: books[e.key]!.blocked,
+        blocked: _volumeBlocked(books, views, e.key, e.value),
       ),
   }, primary: primary);
+
+  /// A volume is withdrawn when its whole book is, or when its probe found
+  /// the site's copyright notice in place of the text.
+  static bool _volumeBlocked(
+    Map<String, NovelInfo> books,
+    Map<String, Map<String, ProbeView>> views,
+    String source,
+    String volume,
+  ) => books[source]!.blocked || (views[source]?[volume]?.blocked ?? false);
 
   Map<String, Object?> _sourceJson(
     String source,
@@ -623,14 +687,18 @@ class Api {
     if (bookId == null || volumes == null || volumes.isEmpty) {
       return _error(400, '請選擇至少一卷');
     }
-    var title = body['bookTitle'] as String?;
-    if (title == null || title.isEmpty) {
-      try {
-        title = (await novel(source, bookId)).title;
-      } catch (_) {
-        title = '書號 $bookId';
-      }
+    NovelInfo? info;
+    try {
+      info = await novel(source, bookId);
+    } catch (_) {
+      // The job reports a site that cannot be reached; it may recover.
     }
+    if (info?.blocked ?? false) {
+      final label = sources[source]?.label ?? source;
+      return _error(400, '這本書在$label已下架，沒有內容可以下載');
+    }
+    var title = body['bookTitle'] as String?;
+    if (title == null || title.isEmpty) title = info?.title ?? '書號 $bookId';
     final id = runner.enqueue(
       NewJob(
         source: source,
@@ -982,6 +1050,8 @@ class Api {
     ]);
     return _json({
       'checking': follows.isRunning,
+      'checkDone': follows.progress.done,
+      'checkTotal': follows.progress.total,
       'follows': [
         for (final (i, r) in rows.indexed)
           {

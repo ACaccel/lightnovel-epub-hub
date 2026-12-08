@@ -53,9 +53,9 @@
     if (inWenku(b)) {
       bili.forEach((v, i) => {
         rows[i].cells.wenku8 = { ...v, index: i, name: `第${'一二三四五六七八九十'[i] || i + 1}卷`, chapterCount: v.chapterCount + 1, hasIllustrations: true,
-          downloaded: { original: false, tw: false }, updated: false, quality: null };
+          downloaded: { original: false, tw: false }, updated: false, quality: null, blocked: b.id === books[4].id };
       });
-      rows.push({ key: 'n99', cells: { wenku8: { index: bili.length, name: '短篇集', chapterCount: 6, hasIllustrations: false, downloaded: { original: false, tw: false }, updated: false, quality: null } } });
+      rows.push({ key: 'n99', cells: { wenku8: { index: bili.length, name: '短篇集', chapterCount: 6, hasIllustrations: false, downloaded: { original: false, tw: false }, updated: false, quality: null, blocked: b.id === books[4].id } } });
     }
     for (const r of rows) {
       const w = r.cells.wenku8;
@@ -64,12 +64,13 @@
     return rows;
   };
 
+  let followCheckAt = null;
   const follows = new Map([
     [books[0].id, { source: 'bilinovel', sourceLabel: LABELS.bilinovel, bookId: books[0].id, rawTitle: books[0].title, bookTitle: books[0].title, cover: books[0].cover, autoDownload: false, traditional: true, hasUpdate: true, newVolumes: ['第5卷', '第6卷', '短篇集'], changedVolumes: ['第2卷'], error: null, lastCheckedAt: iso(now() - 3600e3) }],
     [books[2].id, { source: 'bilinovel', sourceLabel: LABELS.bilinovel, bookId: books[2].id, rawTitle: books[2].title, bookTitle: books[2].title, cover: books[2].cover, autoDownload: true, traditional: true, hasUpdate: false, newVolumes: [], changedVolumes: [], error: null, lastCheckedAt: iso(now() - 7200e3) }],
     [books[3].id, { source: 'wenku8', sourceLabel: LABELS.wenku8, bookId: books[3].id + 5, rawTitle: books[3].title, bookTitle: books[3].title, cover: books[3].cover, autoDownload: false, traditional: true, hasUpdate: false, newVolumes: [], changedVolumes: [], error: 'HTTP 503', lastCheckedAt: iso(now() - 86400e3 * 2) }],
   ]);
-  let settings = { defaultMerge: false, sourcePreference: 'wenku8-when-illustrated' };
+  let settings = { defaultMerge: false, sourcePreference: 'bilinovel' };
   const t0 = now();
   const index = { label: '嗶哩輕小說', state: 'building', pagesDone: 0, pagesTotal: 40, bookCount: 0 };
   const wenkuIndex = { label: '輕小說文庫', state: 'building', pagesDone: 1200, pagesTotal: 4400, bookCount: 1100 };
@@ -137,6 +138,7 @@
       return json({ type: 'results', items });
     }
     if ((m = p.match(/^\/api\/books\/([a-z0-9]+)\/(\d+)\/link$/)) && method === 'POST') return json({ ok: true });
+    if ((m = p.match(/^\/api\/books\/([a-z0-9]+)\/(\d+)\/volume-link$/)) && method === 'POST') return json(body?.clear ? { cleared: 0 } : { ok: true });
     if ((m = p.match(/^\/api\/books\/([a-z0-9]+)\/(\d+)$/))) {
       await sleep(1200);
       const id = m[1] === 'wenku8' ? Number(m[2]) - 5 : Number(m[2]);
@@ -164,13 +166,13 @@
         const ed = src === 'wenku8' ? (i % 3 === 1 ? 'fan' : 'tw') : 'tw';
         (cells[src] ??= {})[c.name] = {
           editions: fin || i % 4 !== 0 ? [ed] : [], groups: fin ? ['輕之國度'] : [], illustrations: fin && c.hasIllustrations !== false ? 8 + i : null,
-          illustrationsPartial: src === 'bilinovel', imagesDead: fin && i === 3 ? 1 : 0, blocked: false, inferred: !fin, fromDownload: false,
+          illustrationsPartial: src === 'bilinovel', imagesDead: fin && i === 3 ? 1 : 0, blocked: !!c.blocked, inferred: !fin, fromDownload: false,
           short: false, error: null, pending: !fin,
         };
       });
       const recommended = {};
       for (const r of rows) {
-        const src = r.cells.wenku8 && r.cells.bilinovel ? 'wenku8' : Object.keys(r.cells)[0];
+        const src = r.cells.wenku8 && r.cells.bilinovel && !r.cells.wenku8.blocked ? 'wenku8' : Object.keys(r.cells)[0];
         recommended[r.key] = { source: src, reason: src === 'wenku8' ? '台版、插圖 14 張；嗶哩只數到第一頁' : '只有嗶哩有這卷' };
       }
       return json({ running: done < all.length, done, total: all.length, etaSeconds: Math.round((all.length - done) * 1.5), cells, recommended });
@@ -251,8 +253,16 @@
       if (i >= 0) files.splice(i, 1);
       return json({});
     }
-    if (p === '/api/follows/check' && method === 'POST') { for (const f of follows.values()) f.lastCheckedAt = iso(now()); return json({}); }
-    if (p === '/api/follows') return json({ follows: [...follows.values()] });
+    if (p === '/api/follows/check' && method === 'POST') { followCheckAt = Date.now(); return json({}); }
+    if (p === '/api/follows') {
+      // One book a second, so the progress line can be seen.
+      const list = [...follows.values()];
+      const done = followCheckAt ? Math.min(list.length, Math.floor((Date.now() - followCheckAt) / 1000)) : 0;
+      list.slice(0, done).forEach((f) => { f.lastCheckedAt = iso(now()); });
+      const checking = followCheckAt != null && done < list.length;
+      if (!checking) followCheckAt = null;
+      return json({ checking, checkDone: done, checkTotal: list.length, follows: list });
+    }
     if ((m = p.match(/^\/api\/follows\/[a-z0-9]+\/(\d+)\/ack$/))) { const f = follows.get(Number(m[1])); if (f) { f.hasUpdate = false; f.newVolumes = []; f.changedVolumes = []; } return json(f || {}); }
     if ((m = p.match(/^\/api\/follows\/[a-z0-9]+\/(\d+)$/))) {
       const id = Number(m[1]);
