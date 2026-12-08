@@ -403,9 +403,9 @@ function syncPanel() {
   }
   if (bk && bk.id === id) return;
   if (panel.hidden) lastFocus = document.activeElement;
-  if (bk) clearTimeout(bk.probeTimer);
+  if (bk) { clearTimeout(bk.probeTimer); clearTimeout(bk.pendingTimer); }
   bk = { id, data: null, selected: new Set(), choice: new Map(), userPicked: new Set(), touched: false, opts: null, error: null,
-    introOpen: false, linkOpen: false, view: 'all', probe: null, probeTimer: null, redraw: null };
+    introOpen: false, linkOpen: false, view: 'all', probe: null, probeTimer: null, pendingTimer: null, pendingTries: 0, redraw: null };
   panel.hidden = false;
   document.body.classList.add('has-panel');
   document.body.style.overflow = window.matchMedia('(min-width: 900px)').matches ? '' : 'hidden';
@@ -418,13 +418,19 @@ function closePanel() {
   location.hash = tabHash();
 }
 
+const fetchBook = (session) => {
+  const [source, id] = session.id.split('/');
+  return api(`/api/books/${encodeURIComponent(source)}/${encodeURIComponent(id)}`, { quiet: true });
+};
+
 async function loadBook() {
   const session = bk;
+  clearTimeout(session.pendingTimer);
+  session.pendingTries = 0;
   renderPanel();
   panel.focus({ preventScroll: true });
   try {
-    const [source, id] = session.id.split('/');
-    const data = await api(`/api/books/${encodeURIComponent(source)}/${encodeURIComponent(id)}`, { quiet: true });
+    const data = await fetchBook(session);
     if (bk !== session) return;
     session.data = data;
     const s = settings();
@@ -432,10 +438,57 @@ async function loadBook() {
     session.choice = new Map(data.rows.map((r) => [r.key, r.recommended?.source || r.preferred]));
     applyDefaultSelection();
     pollProbe(session, true);
+    refetchPending(session);
   } catch (e) {
     if (bk !== session) return;
     session.error = e.message;
   }
+  renderPanel();
+}
+
+// The server answers without a source it is still looking up (marked pending)
+// rather than hold the page; ask again until it arrives. Repeated requests
+// share the server's one lookup, so they add no requests to the site.
+const PENDING_RETRY_MS = 3000;
+const PENDING_MAX_TRIES = 60;
+
+function refetchPending(session) {
+  clearTimeout(session.pendingTimer);
+  if (!session.data?.sources.some((x) => x.pending) || session.pendingTries >= PENDING_MAX_TRIES) return;
+  session.pendingTimer = setTimeout(async () => {
+    if (bk !== session) return;
+    session.pendingTries++;
+    try {
+      const data = await fetchBook(session);
+      if (bk !== session) return;
+      adoptBookUpdate(session, data);
+    } catch { /* keep what is shown and try again */ }
+    refetchPending(session);
+  }, PENDING_RETRY_MS);
+}
+
+const pendingSources = (data) => data.sources.filter((x) => x.pending).map((x) => x.source).join();
+
+// Takes a newer answer for the open book once a pending source has settled,
+// keeping what the user already picked. Rebuilding the panel for nothing new
+// would throw away input in progress.
+function adoptBookUpdate(session, data) {
+  if (pendingSources(data) === pendingSources(session.data)) return;
+  session.data = data;
+  for (const row of data.rows) {
+    const mine = session.choice.get(row.key);
+    if (!session.userPicked.has(row.key) || !row.cells[mine]) {
+      session.userPicked.delete(row.key);
+      session.choice.set(row.key, row.recommended?.source || row.preferred);
+    }
+  }
+  if (session.touched) {
+    const keys = new Set(data.rows.filter(rowAvailable).map((r) => r.key));
+    session.selected = new Set([...session.selected].filter((k) => keys.has(k)));
+  } else {
+    applyDefaultSelection();
+  }
+  // Rows are rebuilt, so a probe still running fills them again on its next poll.
   renderPanel();
 }
 
@@ -642,7 +695,7 @@ function renderPanel() {
   bk.redraw = () => { drawVols(); drawProgress(); refresh(); };
 
   const viewSeg = h('div', { class: 'seg', role: 'group', 'aria-label': '顯示來源' },
-    [['all', '全部'], ...srcs.map((x) => [x, `${sourceShort(x)} ${d.rows.filter((r) => r.cells[x]).length}`])].map(([key, label]) =>
+    [['all', '全部'], ...srcs.map((x) => [x, `${sourceShort(x)} ${sourceInfo[x].pending ? '…' : d.rows.filter((r) => r.cells[x]).length}`])].map(([key, label]) =>
       h('button', { type: 'button', class: bk.view === key ? 'on' : '', 'aria-pressed': String(bk.view === key), 'data-src': key === 'all' ? null : key,
         onclick: () => { bk.view = key; renderPanel(); } }, label)));
 
@@ -690,7 +743,8 @@ function renderPanel() {
     d.sources.map((x) => h('span', { class: 'src-item', 'data-src': x.source },
       x.url ? h('a', { class: 'ext', href: x.url, target: '_blank', rel: 'noopener', title: `在新分頁開啟${x.label}` }, x.label, ' ↗') : x.label,
       x.blocked ? h('span', { class: 'chip danger' }, '已下架') : null,
-      x.error ? h('span', { class: 'chip warn', title: x.error }, '讀取失敗') : null)),
+      x.error ? h('span', { class: 'chip warn', title: x.error }, '讀取失敗') : null,
+      x.pending ? h('span', { class: 'chip', title: '這個來源回應較慢，讀到後會自動補上' }, '讀取中') : null)),
     h('button', { type: 'button', class: 'btn link small muted', 'aria-expanded': String(bk.linkOpen), onclick: () => { bk.linkOpen = !bk.linkOpen; renderPanel(); } },
       d.sources.length > 1 ? '對應有誤？' : '其他來源也有這本？'),
     bk.linkOpen ? h('div', { class: 'link-box' },

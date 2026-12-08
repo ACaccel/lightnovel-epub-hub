@@ -28,6 +28,7 @@ import '../sources/sources.dart';
 import '../text/display_text.dart';
 import '../text/script.dart';
 import '../update/upstream_check.dart';
+import 'settle.dart';
 
 /// Tie-break between sources of equal probed quality: bilinovel, which puts
 /// illustrations back at their place in the text, while wenku8 keeps all of
@@ -36,6 +37,10 @@ import '../update/upstream_check.dart';
 const sourcePreference = 'bilinovel';
 
 const _boolSettings = {'defaultMerge': false};
+
+/// How long a book page waits for the work's other sources. One still being
+/// looked up after this is sent as pending, and the page asks again.
+const otherSourceWait = Duration(seconds: 3);
 
 /// JSON API consumed by web/app.js.
 class Api {
@@ -111,8 +116,15 @@ class Api {
     return r;
   }
 
+  Future<NovelInfo> _lookup(String source, int id) {
+    final lookup = Future(() => engines.require(source).info(id));
+    probes.holdDuring(source, lookup);
+    return lookup;
+  }
+
   /// Book metadata through the source's engine, cached for an hour;
-  /// concurrent requests share one fetch.
+  /// concurrent requests share one fetch. Someone is waiting for it, so the
+  /// source's background probing holds while it runs.
   Future<NovelInfo> novel(String source, int id, {bool fresh = false}) {
     final key = '$source:$id';
     final cached = _novelCache[key];
@@ -121,7 +133,7 @@ class Api {
         DateTime.now().difference(cached.$1) < const Duration(hours: 1)) {
       return Future.value(cached.$2);
     }
-    return _inflight[key] ??= Future(() => engines.require(source).info(id))
+    return _inflight[key] ??= _lookup(source, id)
         .then((info) {
           _novelCache[key] = (DateTime.now(), info);
           return info;
@@ -274,24 +286,20 @@ class Api {
       return _error(502, '無法取得書籍資料：${_short(e)}');
     }
 
-    // The same work in other sources; one failing source only hides itself.
+    // The same work in other sources; one failing source only hides itself,
+    // and one slow to answer is sent as pending rather than holding the page.
     final matches = {
       for (final e in findMatches(db, source, bookId).entries)
         if (engines.forSource(e.key) != null) e.key: e.value,
     };
-    final others = <String, NovelInfo>{};
-    final otherErrors = <String, String>{};
-    await Future.wait([
+    final settled = await settleWithin({
       for (final m in matches.values)
-        novel(m.book.source, m.book.id, fresh: fresh).then<void>(
-          (i) {
-            others[m.book.source] = i;
-          },
-          onError: (Object e) {
-            otherErrors[m.book.source] = _short(e);
-          },
-        ),
-    ]);
+        m.book.source: novel(m.book.source, m.book.id, fresh: fresh),
+    }, otherSourceWait);
+    final others = settled.values;
+    final otherErrors = {
+      for (final e in settled.errors.entries) e.key: _short(e.value),
+    };
     final all = {source: info, ...others};
     final aligned = await _align(source, all);
     final states = {
@@ -376,7 +384,13 @@ class Api {
           {
             ..._sourceJson(m.book.source, others[m.book.source], tw, m),
             'error': ?otherErrors[m.book.source],
-            if (others[m.book.source] == null) 'id': m.book.id,
+            if (others[m.book.source] == null) ...{
+              'id': m.book.id,
+              'url': sources[m.book.source]?.bookUrl(m.book.id),
+            },
+            if (others[m.book.source] == null &&
+                otherErrors[m.book.source] == null)
+              'pending': true,
           },
       ],
       // Manual volume corrections of this work, so the page can undo them.
@@ -414,16 +428,20 @@ class Api {
               'autoDownload': follow.first['auto_download'] == 1,
               'traditional': follow.first['traditional'] == 1,
             },
-      // Follow state of every source of the work; the page follows works.
+      // Follow state of every source of the work, including those still
+      // loading; the page follows works.
       'follows': {
-        for (final e in all.entries)
+        for (final (s, id) in [
+          (source, bookId),
+          for (final m in matches.values) (m.book.source, m.book.id),
+        ])
           for (final f in db.select(
             'SELECT auto_download, traditional FROM follows '
             'WHERE source = ? AND book_id = ?',
-            [e.key, e.value.id],
+            [s, id],
           ))
-            e.key: {
-              'id': e.value.id,
+            s: {
+              'id': id,
               'autoDownload': f['auto_download'] == 1,
               'traditional': f['traditional'] == 1,
             },

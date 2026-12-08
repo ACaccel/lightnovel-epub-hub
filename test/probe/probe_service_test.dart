@@ -120,6 +120,31 @@ void main() {
     expect(engine.calls, hasLength(3));
   });
 
+  test('a book lookup holds new batches of its source until it ends', () async {
+    engine.gate = Completer();
+    probes.request('a:1', {'a': _book(1, 5), 'b': _book(2, 4)});
+    await _settle();
+    expect(engine.calls, hasLength(2));
+
+    // The running batch finishes; the next one of 'a' waits for the lookup.
+    final lookup = Completer<void>();
+    probes.holdDuring('a', lookup.future);
+    final failing = Completer<void>();
+    probes.holdDuring('a', failing.future);
+    engine.gate!.complete();
+    for (var i = 0; i < 20; i++) {
+      await _settle();
+    }
+    expect(engine.calls.where((c) => c.$1 == 'a'), hasLength(1));
+    // Other sources are not held.
+    expect(engine.calls.where((c) => c.$1 == 'b'), hasLength(2));
+
+    lookup.complete();
+    failing.completeError(Exception('site down'));
+    await _idle(probes, 'a:1');
+    expect(engine.calls.where((c) => c.$1 == 'a'), hasLength(3));
+  });
+
   test('followed books are probed without a lease', () async {
     now = now.add(const Duration(hours: 1));
     probes.requestFollowed('a', _book(3, 4), ['卷3', '卷4']);

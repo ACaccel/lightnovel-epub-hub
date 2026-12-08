@@ -36,7 +36,8 @@ class ProbeStatus {
 /// One engine `inspect` process per source at a time, sources in parallel,
 /// a few volumes per process so new requests and pauses apply quickly.
 /// Volumes requested from a book page are probed only while that page keeps
-/// polling (a lease); followed works are probed without one.
+/// polling (a lease); followed works are probed without one. A book lookup
+/// someone is waiting for holds its source's probing (see [holdDuring]).
 class ProbeService {
   final ProbeStore store;
   final Inspector inspect;
@@ -67,6 +68,9 @@ class ProbeService {
   final Set<String> _busy = {};
   final Set<String> _runningBooks = {};
   final Map<String, DateTime> _restUntil = {};
+
+  /// Book lookups in flight per source; no batch starts while any runs.
+  final Map<String, int> _holds = {};
 
   /// Rate limits in a row per source; each one doubles the rest.
   final Map<String, int> _strikes = {};
@@ -133,6 +137,23 @@ class ProbeService {
     final names = volumes.toSet();
     _plan(source, info, needsLease: false, only: (v) => names.contains(v.name));
     _pump(source);
+  }
+
+  /// Starts no new batch of [source] until [lookup] completes.
+  ///
+  /// Sites limit requests per address, so background sampling would make a
+  /// person's book lookup wait out a rate limit (wenku8 answers with HTTP 429
+  /// and its engine sleeps 15 s or more). A batch already running finishes.
+  void holdDuring(String source, Future<Object?> lookup) {
+    _holds.update(source, (n) => n + 1, ifAbsent: () => 1);
+    void release() {
+      final left = _holds.update(source, (n) => n - 1);
+      if (left > 0) return;
+      _holds.remove(source);
+      _pump(source);
+    }
+
+    lookup.then((_) => release(), onError: (Object _) => release());
   }
 
   /// Volume names of a book still waiting for (or in) a probe.
@@ -219,7 +240,7 @@ class ProbeService {
 
   /// Starts the next batch of [source] unless one is running.
   void _pump(String source) {
-    if (_busy.contains(source)) return;
+    if (_busy.contains(source) || _holds.containsKey(source)) return;
     final now = _now();
     final rest = _restUntil[source];
     if (rest != null && rest.isAfter(now)) return;
