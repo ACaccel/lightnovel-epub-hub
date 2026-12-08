@@ -58,7 +58,8 @@ class Recommendation {
 /// Blocked sources are excluded. Then, in order: the better edition
 /// (台版 > 網譯 > web版 > unknown; an inferred edition loses to a confirmed
 /// one of the same rank), illustrations over none, working illustrations
-/// over dead ones. Remaining ties follow [preferredSource].
+/// over dead ones, a probed volume over one whose probe failed. Remaining
+/// ties follow [preferredSource].
 Recommendation recommendSource(
   String preference,
   Map<String, QualityOffer> offers, {
@@ -112,6 +113,9 @@ class _Score implements Comparable<_Score> {
   final bool hasIllustrations;
   final bool dead;
 
+  /// The probe of this volume failed, so nothing about it was confirmed.
+  final bool failed;
+
   factory _Score(QualityOffer offer) {
     final p = offer.probe;
     final sampled = p?.sampled ?? false;
@@ -128,8 +132,9 @@ class _Score implements Comparable<_Score> {
       sampled,
       count,
       sampled && p!.illustrationsPartial,
-      sampled ? (count ?? 0) > 0 : offer.hasIllustrations,
+      sampled ? (count ?? 0) > 0 || p!.imagesDead > 0 : offer.hasIllustrations,
       sampled && p!.imagesDead > 0,
+      p?.error != null,
     );
   }
 
@@ -141,6 +146,7 @@ class _Score implements Comparable<_Score> {
     this.partial,
     this.hasIllustrations,
     this.dead,
+    this.failed,
   );
 
   static int _rank(Edition? e) => switch (e) {
@@ -160,6 +166,7 @@ class _Score implements Comparable<_Score> {
       (_editionRank, o._editionRank),
       (_confirmed, o._confirmed),
       (_pictures, o._pictures),
+      (failed ? 0 : 1, o.failed ? 0 : 1),
     ]) {
       if (a != b) return a.compareTo(b);
     }
@@ -173,6 +180,7 @@ class _Score implements Comparable<_Score> {
       : edition!.label;
 
   String get summary => [
+    if (failed) '探查失敗',
     _editionText,
     if (!hasIllustrations)
       '沒有插圖'
@@ -194,6 +202,7 @@ class _Score implements Comparable<_Score> {
     if (_pictures != o._pictures) {
       return o._pictures == 0 ? '$name沒有插圖' : '$name插圖連結失效';
     }
-    return '條件相同，依來源偏好';
+    if (failed != o.failed) return '$name探查失敗';
+    return source == wenku8 ? '條件相同，嗶哩把插圖放在內文' : '條件相同，依來源偏好';
   }
 }

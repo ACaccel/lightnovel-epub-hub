@@ -150,12 +150,36 @@ void main() {
       }, primary: 'bilinovel');
       expect(r.source, 'wenku8');
       expect(r.reason, '版本不明、有插圖；條件相同，依來源偏好');
+      // The service's tie-break: bilinovel, for its in-text illustrations.
+      final tie = recommendSource('bilinovel', {
+        'bilinovel': offer(sampled(Edition.taiwan, pictures: 12)),
+        'wenku8': offer(sampled(Edition.taiwan, pictures: 14)),
+      }, primary: 'wenku8');
+      expect(tie.source, 'bilinovel');
+      expect(tie.reason, '台版、插圖 12 張；條件相同，嗶哩把插圖放在內文');
       expect(
         recommendSource(pref, {
           'bilinovel': offer(sampled(Edition.taiwan, pictures: 1)),
         }, primary: 'bilinovel').toJson(),
         {'source': 'bilinovel', 'reason': '台版、插圖 1 張；只有嗶哩有這一卷'},
       );
+    });
+
+    test('a failed probe loses a tie, and so do dead-only pictures', () {
+      final r = recommendSource('bilinovel', {
+        'bilinovel': offer(const ProbeView(error: '連線逾時')),
+        'wenku8': offer(null),
+      }, primary: 'bilinovel');
+      expect(r.source, 'wenku8');
+      expect(r.reason, '版本不明、有插圖；嗶哩探查失敗');
+
+      // Every picture failed to download: still illustrated, but dead.
+      final dead = recommendSource('bilinovel', {
+        'bilinovel': offer(sampled(Edition.taiwan, pictures: 0, dead: 3)),
+        'wenku8': offer(sampled(Edition.taiwan)),
+      }, primary: 'bilinovel');
+      expect(dead.source, 'bilinovel');
+      expect(dead.reason, '台版、插圖連結失效；輕庫沒有插圖');
     });
   });
 }

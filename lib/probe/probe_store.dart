@@ -146,24 +146,36 @@ class ProbeStore {
     }
   }
 
-  /// Volumes that have an analysed single-volume download; their file
-  /// tells more than a probe could.
-  Map<String, ProbeView> downloaded(String source, int bookId) {
+  /// Volumes of [volumes] that have an analysed single-volume download of
+  /// their current chapter list; such a file tells more than a probe could.
+  /// A download of an older chapter list (the volume grew or changed since)
+  /// no longer describes the volume.
+  Map<String, ProbeView> downloaded(
+    String source,
+    int bookId,
+    List<VolumeInfo> volumes,
+  ) {
+    final current = {for (final v in volumes) v.name: v.key};
     final result = <String, ProbeView>{};
     for (final r in db.select(
-      'SELECT volume_name, editions, sources, images, missing_images '
-      'FROM downloads WHERE source = ? AND book_id = ? AND merged = 0 '
-      'AND images IS NOT NULL ORDER BY created_at DESC, id DESC',
+      'SELECT volume_name, volume_key, editions, sources, images, '
+      'missing_images FROM downloads WHERE source = ? AND book_id = ? '
+      'AND merged = 0 AND images IS NOT NULL '
+      'ORDER BY created_at DESC, id DESC',
       [source, bookId],
     )) {
+      final name = r['volume_name'] as String;
+      if (current[name] != r['volume_key']) continue;
       final images = r['images'] as int;
+      final missing = r['missing_images'] as int? ?? 0;
       result.putIfAbsent(
-        r['volume_name'] as String,
+        name,
         () => ProbeView(
           editions: parseEditions(r['editions'] as String),
           groups: decodeSources(r['sources'] as String?),
-          illustrations: images > 0 ? images : null,
-          imagesDead: r['missing_images'] as int? ?? 0,
+          // Pictures that all failed to download are still pictures.
+          illustrations: images > 0 || missing > 0 ? images : null,
+          imagesDead: missing,
           fromDownload: true,
           sampled: true,
         ),
@@ -181,7 +193,7 @@ class ProbeStore {
     DateTime? now,
   }) {
     final at = (now ?? DateTime.now()).toUtc();
-    final done = downloaded(source, bookId).keys.toSet();
+    final done = downloaded(source, bookId, volumes).keys.toSet();
     final fresh = <String>{};
     for (final r in db.select(
       'SELECT volume_key, error, probed_at FROM probes '
@@ -211,7 +223,7 @@ class ProbeStore {
     bool bookBlocked = false,
     Set<String> pending = const {},
   }) {
-    final fromDownloads = downloaded(source, bookId);
+    final fromDownloads = downloaded(source, bookId, volumes);
     final rows = {
       for (final r in db.select(
         'SELECT * FROM probes WHERE source = ? AND book_id = ?',

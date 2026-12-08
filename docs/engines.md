@@ -84,8 +84,8 @@ Reads the catalog once, then per volume the illustration chapter's first page an
 | Field | Meaning |
 |---|---|
 | `creditLines` | Raw lines naming a repost source (`转自`); the server reads editions and groups from them. |
-| `illustrations` | Images on the illustration chapter's first page; null when the volume has none. |
-| `illustrationsPartial` | The illustration chapter has more pages, so `illustrations` is a lower bound. |
+| `illustrations` | Images on the illustration chapter's first page. Without an illustration chapter: images on the sampled text page, or null when there are none. |
+| `illustrationsPartial` | `illustrations` is a lower bound: the illustration chapter has more pages, or the count comes from one text page. |
 | `sampleChars` | Text characters on the sampled text page; null when no text page was read. |
 | `blocked` | The text page shows a withdrawal notice. |
 

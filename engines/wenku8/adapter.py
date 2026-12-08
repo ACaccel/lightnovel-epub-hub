@@ -214,6 +214,17 @@ def text_sample(blocks: list[tuple[str, str]]) -> dict:
     }
 
 
+def inline_pictures(result: dict, blocks: list[tuple[str, str]]) -> list[str]:
+    """Records pictures inside the sampled text chapter of a volume without
+    an illustration chapter. Only that chapter is read, so the count is a
+    lower bound."""
+    images = [v for kind, v in blocks if kind == "img"]
+    if images:
+        result["illustrations"] = len(images)
+        result["illustrationsPartial"] = True
+    return images
+
+
 def image_alive(url: str) -> bool:
     try:
         r = gen_epub._img_session.head(url, timeout=20, allow_redirects=True)
@@ -252,7 +263,10 @@ def inspect_volume(
         images = [v for kind, v in chapter_blocks(fetcher, illustration) if kind == "img"]
         result["illustrations"] = len(images)
     if text is not None:
-        result.update(text_sample(chapter_blocks(fetcher, text)))
+        blocks = chapter_blocks(fetcher, text)
+        result.update(text_sample(blocks))
+        if illustration is None:
+            images = inline_pictures(result, blocks)
     for url in images[:check_images]:
         wait = IMAGE_CHECK_GAP - (time.time() - last_image[0])
         if wait > 0:
@@ -494,6 +508,11 @@ def cmd_selftest() -> None:
     sample = text_sample(gen_epub.parse_chapter(read_fixture("chapter_text.html")))
     assert sample["creditLines"] == ["台版 转自 天使动漫论坛"], sample
     assert sample["sampleChars"] > 300 and not sample["blocked"], sample
+    inline = {"illustrations": None, "illustrationsPartial": False}
+    assert inline_pictures(inline, [("p", "x"), ("img", "a"), ("img", "b")]) == ["a", "b"]
+    assert inline == {"illustrations": 2, "illustrationsPartial": True}, inline
+    none = {"illustrations": None, "illustrationsPartial": False}
+    assert inline_pictures(none, [("p", "x")]) == [] and none["illustrations"] is None
     withdrawn = text_sample([("p", gen_epub.COPYRIGHT_NOTICE)])
     assert withdrawn["blocked"] and withdrawn["sampleChars"] < 300, withdrawn
 

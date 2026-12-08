@@ -68,6 +68,7 @@ void main() {
       supports: (s) => s != 'nope',
       now: () => now,
       backoff: const Duration(milliseconds: 1),
+      batchGap: Duration.zero,
     );
   });
   tearDown(() => db.close());
@@ -140,13 +141,32 @@ void main() {
   });
 
   test('an engine failure is recorded for the whole book', () async {
-    engine.failWith = StateError('HTTP 429');
+    engine.failWith = StateError('目錄讀取失敗');
     probes.request('a:1', {'a': _book(1, 3)});
     await _idle(probes, 'a:1');
     expect(engine.calls, hasLength(1));
     final errors = db.select('SELECT error FROM probes');
     expect(errors, hasLength(3));
-    expect(errors.first['error'], contains('HTTP 429'));
+    // People see the message, not Dart's "Bad state:" prefix.
+    expect(errors.first['error'], '目錄讀取失敗');
     expect(probes.status('a:1').done, 3);
+  });
+
+  test('a rate limit keeps every volume queued until the rest ends', () async {
+    engine.failWith = StateError('HTTP 429');
+    probes.request('a:1', {'a': _book(1, 3)});
+    await _settle();
+    await _settle();
+    expect(db.select('SELECT 1 FROM probes'), isEmpty);
+    expect(probes.status('a:1').running, isTrue);
+
+    engine.failWith = null;
+    now = now.add(const Duration(seconds: 1));
+    probes.touch('a:1');
+    for (var i = 0; i < 50 && probes.status('a:1').running; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(probes.status('a:1').running, isFalse);
+    expect(db.select('SELECT 1 FROM probes WHERE error IS NULL'), hasLength(3));
   });
 }

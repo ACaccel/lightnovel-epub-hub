@@ -220,3 +220,12 @@ class VolumeInspection {
 const engineEventPrefix = '@@ENGINE ';
 
 String? _nonEmpty(Object? v) => v is String && v.isNotEmpty ? v : null;
+
+/// An error's message for people, without Dart's type prefix ("Bad state:",
+/// "FormatException:"), which means nothing to them.
+String errorText(Object e) => switch (e) {
+  StateError(:final message) => message,
+  FormatException(:final message) => message,
+  ArgumentError(:final message?) => '$message',
+  _ => '$e'.replaceFirst(RegExp(r'^Exception: '), ''),
+};

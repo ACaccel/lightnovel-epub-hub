@@ -47,22 +47,34 @@ class FollowChecker {
   final Database db;
   final Future<NovelInfo> Function(String source, int bookId) fetchNovel;
   final JobRunner runner;
+
+  /// Pause between two books of one source. Sources are checked side by
+  /// side, since each site limits its own request rate.
   final Duration spacing;
+
+  /// Pause while a download of that source shares its request budget.
+  final Duration busySpacing;
 
   /// Told about volumes that are not downloaded yet (e.g. to probe them).
   final void Function(String source, NovelInfo info, List<String> volumes)?
   onNotDownloaded;
   bool _running = false;
+  int _done = 0;
+  int _total = 0;
 
   FollowChecker(
     this.db, {
     required this.fetchNovel,
     required this.runner,
-    this.spacing = const Duration(seconds: 20),
+    this.spacing = const Duration(seconds: 5),
+    this.busySpacing = const Duration(seconds: 20),
     this.onNotDownloaded,
   });
 
   bool get isRunning => _running;
+
+  /// Books checked and to check in the current pass.
+  ({int done, int total}) get progress => (done: _done, total: _total);
 
   /// Checks when the last full pass is older than [maxAge].
   Future<void> checkIfDue({Duration maxAge = const Duration(hours: 24)}) async {
@@ -80,13 +92,28 @@ class FollowChecker {
     if (_running) return;
     _running = true;
     try {
-      final follows = db.select(
+      final bySource = <String, List<Row>>{};
+      for (final r in db.select(
         'SELECT * FROM follows ORDER BY source, book_id',
-      );
-      for (var i = 0; i < follows.length; i++) {
-        if (i > 0) await Future<void>.delayed(spacing);
-        await _checkOne(follows[i]);
+      )) {
+        bySource.putIfAbsent(r['source'] as String, () => []).add(r);
       }
+      _done = 0;
+      _total = bySource.values.fold(0, (n, rows) => n + rows.length);
+      await Future.wait([
+        for (final MapEntry(key: source, value: rows) in bySource.entries)
+          () async {
+            for (var i = 0; i < rows.length; i++) {
+              if (i > 0) {
+                await Future<void>.delayed(
+                  runner.isBusy(source) ? busySpacing : spacing,
+                );
+              }
+              await _checkOne(rows[i]);
+              _done++;
+            }
+          }(),
+      ]);
       db.execute(
         "INSERT OR REPLACE INTO kv (key, value) VALUES ('follow.checked_at', ?)",
         [nowIso()],
@@ -108,6 +135,16 @@ class FollowChecker {
         'UPDATE follows SET update_summary = ?, check_error = ?, '
         'last_checked_at = ? WHERE source = ? AND book_id = ?',
         ['檢查失敗：$e', '$e', nowIso(), source, bookId],
+      );
+      return;
+    }
+    if (info.blocked) {
+      // Withdrawn text: nothing to download, so nothing to report as new.
+      db.execute(
+        "UPDATE follows SET has_update = 0, update_summary = '此來源已下架', "
+        "new_volumes = '[]', changed_volumes = '[]', check_error = '', "
+        'last_checked_at = ? WHERE source = ? AND book_id = ?',
+        [nowIso(), source, bookId],
       );
       return;
     }

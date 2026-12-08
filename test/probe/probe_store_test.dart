@@ -29,14 +29,26 @@ void main() {
   });
   tearDown(() => db.close());
 
-  void download(String volume, {String editions = 'fan', int images = 3}) =>
-      db.execute(
-        'INSERT INTO downloads (source, book_id, book_title, volume_name, '
-        'volume_key, chapter_count, variant, file_path, created_at, editions, '
-        "sources, images, missing_images) VALUES ('s', 1, 'b', ?, 'old', 5, "
-        "'tw', ?, 'x', ?, '百度貼吧', ?, 1)",
-        [volume, '$volume.epub', editions, images],
-      );
+  void download(
+    String volume, {
+    String editions = 'fan',
+    int images = 3,
+    int missing = 1,
+    String? key,
+  }) => db.execute(
+    'INSERT INTO downloads (source, book_id, book_title, volume_name, '
+    'volume_key, chapter_count, variant, file_path, created_at, editions, '
+    "sources, images, missing_images) VALUES ('s', 1, 'b', ?, ?, 5, "
+    "'tw', ?, 'x', ?, '百度貼吧', ?, ?)",
+    [
+      volume,
+      key ?? _volumes.firstWhere((v) => v.name == volume).key,
+      '$volume.epub',
+      editions,
+      images,
+      missing,
+    ],
+  );
 
   test('stores parsed credits and reports them per volume', () {
     store.save(
@@ -130,5 +142,18 @@ void main() {
     expect(second.error, 'x');
     expect(second.inferred, isTrue);
     expect(second.blocked, isTrue);
+  });
+
+  test('a download of an older chapter list does not describe the volume', () {
+    download('第一卷', editions: 'tw', key: 'k1-before');
+    expect(store.stale('s', 1, _volumes), [_v1, _v2, _v3]);
+    expect(store.views('s', 1, _volumes), isEmpty);
+  });
+
+  test('a download whose pictures all failed still has illustrations', () {
+    download('第一卷', images: 0, missing: 4);
+    final view = store.views('s', 1, _volumes)['第一卷']!;
+    expect(view.illustrations, 0);
+    expect(view.imagesDead, 4);
   });
 }

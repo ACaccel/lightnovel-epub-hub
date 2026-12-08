@@ -86,8 +86,8 @@ engines/<id>/
 | 欄位 | 意義 |
 |---|---|
 | `creditLines` | 標明轉載來源（`转自`）的原始文字行；伺服器從中讀出版本與組別。 |
-| `illustrations` | 插圖章節第一頁的圖片數；該卷沒有插圖章節時為 null。 |
-| `illustrationsPartial` | 插圖章節還有其他頁，`illustrations` 只是下限。 |
+| `illustrations` | 插圖章節第一頁的圖片數。沒有插圖章節時，改計抽樣正文頁的圖片數，沒有圖片則為 null。 |
+| `illustrationsPartial` | `illustrations` 只是下限：插圖章節還有其他頁，或數字來自單一正文頁。 |
 | `sampleChars` | 抽樣正文頁的字數；沒有讀正文頁時為 null。 |
 | `blocked` | 正文頁顯示下架公告。 |
 

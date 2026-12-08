@@ -86,8 +86,8 @@ engines/<id>/
 | 字段 | 意义 |
 |---|---|
 | `creditLines` | 标明转载来源（`转自`）的原始文字行；服务器从中读出版本与组别。 |
-| `illustrations` | 插图章节第一页的图片数；该卷没有插图章节时为 null。 |
-| `illustrationsPartial` | 插图章节还有其他页，`illustrations` 只是下限。 |
+| `illustrations` | 插图章节第一页的图片数。没有插图章节时，改计抽样正文页的图片数，没有图片则为 null。 |
+| `illustrationsPartial` | `illustrations` 只是下限：插图章节还有其他页，或数字来自单一正文页。 |
 | `sampleChars` | 抽样正文页的字数；没有读正文页时为 null。 |
 | `blocked` | 正文页显示下架公告。 |
 

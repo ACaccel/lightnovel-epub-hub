@@ -18,7 +18,17 @@ class ProbeStatus {
   final int done;
   final int total;
   final int etaSeconds;
-  const ProbeStatus(this.running, this.done, this.total, this.etaSeconds);
+
+  /// Seconds until a source the work waits on may be asked again after it
+  /// limited the request rate; 0 when nothing is paused.
+  final int pausedSeconds;
+  const ProbeStatus(
+    this.running,
+    this.done,
+    this.total,
+    this.etaSeconds, {
+    this.pausedSeconds = 0,
+  });
 }
 
 /// Samples volumes before they are downloaded (spec: pre-download probe).
@@ -40,6 +50,11 @@ class ProbeService {
   /// How long a source rests after its engine failed (e.g. rate limited).
   final Duration backoff;
 
+  /// Pause between two engine processes of one source. Each process starts
+  /// with a catalog request, which would otherwise follow the previous
+  /// process's last request without the site's usual gap.
+  final Duration batchGap;
+
   /// Seconds per volume assumed until a source has been measured (live:
   /// about 6 for bilinovel, 4 to 5 for wenku8).
   final double defaultSecondsPerVolume;
@@ -52,6 +67,9 @@ class ProbeService {
   final Set<String> _busy = {};
   final Set<String> _runningBooks = {};
   final Map<String, DateTime> _restUntil = {};
+
+  /// Rate limits in a row per source; each one doubles the rest.
+  final Map<String, int> _strikes = {};
   final Map<String, double> _secondsPerVolume = {};
 
   ProbeService({
@@ -61,6 +79,7 @@ class ProbeService {
     this.lease = const Duration(seconds: 30),
     this.batchSize = 2,
     this.backoff = const Duration(minutes: 2),
+    this.batchGap = const Duration(seconds: 4),
     this.defaultSecondsPerVolume = 6,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now;
@@ -135,9 +154,14 @@ class ProbeService {
       }
     }
     var eta = 0.0;
+    var paused = Duration.zero;
+    final now = _now();
     for (final e in remaining.entries) {
       final perVolume = _secondsPerVolume[e.key] ?? defaultSecondsPerVolume;
-      final seconds = e.value * perVolume;
+      final rest = _restUntil[e.key]?.difference(now) ?? Duration.zero;
+      if (rest > paused) paused = rest;
+      final seconds =
+          e.value * perVolume + (rest.isNegative ? 0 : rest.inSeconds);
       if (seconds > eta) eta = seconds;
     }
     return ProbeStatus(
@@ -145,6 +169,7 @@ class ProbeService {
       work.finished.length,
       work.planned.length,
       eta.ceil(),
+      pausedSeconds: paused.inSeconds,
     );
   }
 
@@ -213,7 +238,8 @@ class ProbeService {
     _busy.add(source);
     _runningBooks.add(_bookKey(source, book.bookId));
     unawaited(
-      _run(book, batch).whenComplete(() {
+      _run(book, batch).whenComplete(() async {
+        await Future<void>.delayed(batchGap);
         _busy.remove(source);
         _runningBooks.remove(_bookKey(source, book.bookId));
         _cleanUp();
@@ -238,25 +264,28 @@ class ProbeService {
         _finish(book, task);
         count++;
       }
-      if (byName.isNotEmpty) {
-        throw StateError('引擎沒有回報：${byName.keys.join('、')}');
+      // A volume the engine skipped is its own problem, not the book's.
+      for (final task in byName.values) {
+        _fail(book, task, '引擎沒有回報這一卷');
       }
+      _strikes.remove(book.source);
     } catch (e) {
-      // An engine-level failure (catalog, rate limit) would repeat for the
-      // rest of the book: record it once for every queued volume and let
-      // the source rest.
       stderr.writeln('probe ${book.source}/${book.bookId} failed: $e');
-      for (final task in [...book.tasks]) {
-        store.save(
-          book.source,
-          book.bookId,
-          task.volume,
-          VolumeInspection(volume: task.volume.name, error: '$e'),
-        );
-        _finish(book, task);
+      final limited = _isRateLimit(e);
+      if (!limited) {
+        // An engine-level failure (catalog, site down) would repeat for the
+        // rest of the book: record it once for every queued volume.
+        for (final task in [...book.tasks]) {
+          _fail(book, task, errorText(e));
+        }
       }
-      _restUntil[book.source] = _now().add(backoff);
-      Timer(backoff, () => _pump(book.source));
+      // A rate limit leaves everything queued for after the rest, which
+      // doubles with each limit in a row (up to 16 times).
+      final strikes = limited ? (_strikes[book.source] ?? 0) + 1 : 1;
+      if (limited) _strikes[book.source] = strikes;
+      final rest = backoff * (1 << (strikes - 1).clamp(0, 4));
+      _restUntil[book.source] = _now().add(rest);
+      Timer(rest, () => _pump(book.source));
     }
     if (count > 0) {
       final seconds =
@@ -266,6 +295,18 @@ class ProbeService {
           ? seconds
           : previous * 0.7 + seconds * 0.3;
     }
+  }
+
+  static bool _isRateLimit(Object e) => '$e'.contains('429');
+
+  void _fail(_Book book, _Task task, String error) {
+    store.save(
+      book.source,
+      book.bookId,
+      task.volume,
+      VolumeInspection(volume: task.volume.name, error: error),
+    );
+    _finish(book, task);
   }
 
   void _finish(_Book book, _Task task) {
