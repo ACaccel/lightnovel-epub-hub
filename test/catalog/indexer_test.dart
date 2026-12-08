@@ -129,6 +129,34 @@ void main() {
     );
   });
 
+  test('updateIncremental resumes past pages read before a failure', () async {
+    final db = openMemoryDatabase();
+    final calls = <int>[];
+    // Empty index: every page is new, and page 3 fails.
+    await _indexer(db, calls, failPage: 3).updateIncremental();
+    expect(calls.where((p) => p < 3), [1, 2]);
+    calls.clear();
+    // Pages 1 and 2 are now unchanged, but the crawl must reach page 3.
+    await _indexer(db, calls).updateIncremental();
+    expect(calls, [1, 2, 3]);
+    calls.clear();
+    await _indexer(db, calls).updateIncremental();
+    expect(calls, [1]);
+  });
+
+  test('ensureFresh reads the whole listing again after fullEvery', () async {
+    final db = openMemoryDatabase();
+    final calls = <int>[];
+    await _indexer(db, calls).buildFull();
+    db.execute(
+      "UPDATE kv SET value = '2026-01-01T00:00:00Z' "
+      "WHERE key = 'catalog.bilinovel.full.done_at'",
+    );
+    calls.clear();
+    await _indexer(db, calls).ensureFresh();
+    expect(calls, [1, 2, 3]);
+  });
+
   test('updateIncremental honours incrementalMaxPages', () async {
     final db = openMemoryDatabase();
     final calls = <int>[];
@@ -166,5 +194,66 @@ void main() {
     final ix = _indexer(db, calls);
     await Future.wait([ix.buildFull(), ix.buildFull(), ix.ensureFresh()]);
     expect(calls, [1, 2, 3]);
+  });
+
+  group('markWeb', () {
+    // The web listing serves the fixture's first page under its own ids.
+    Future<String> Function(int) webPages(List<int> calls, {int? failPage}) {
+      final fake = _fake(<int>[], failPage: failPage);
+      return (page) async {
+        calls.add(page);
+        return fake(page);
+      };
+    }
+
+    CatalogIndexer withWeb(Database db, List<int> webCalls, {int? failPage}) =>
+        CatalogIndexer(
+          db,
+          fetchPage: _fake(<int>[]),
+          fetchWebPage: webPages(webCalls, failPage: failPage),
+          pageDelay: Duration.zero,
+          retryBaseDelay: Duration.zero,
+        );
+
+    int webCount(Database db) =>
+        db.select('SELECT COUNT(*) FROM books WHERE web = 1').first.columnAt(0)
+            as int;
+
+    test('marks exactly the listed books and replaces old marks', () async {
+      final db = openMemoryDatabase();
+      final webCalls = <int>[];
+      final ix = withWeb(db, webCalls);
+      await ix.buildFull();
+      // A book that left the web listing.
+      db.execute(
+        'INSERT INTO books (source, id, title, title_norm, author, '
+        'author_norm, work_key, indexed_at, web) '
+        "VALUES ('bilinovel', 1, 'x', 'x', '', '', 'x', 'x', 1)",
+      );
+      await ix.markWeb();
+      expect(webCalls, [1, 2, 3]);
+      expect(webCount(db), 64);
+      expect(ix.status.state, IndexState.idle);
+    });
+
+    test('a failed walk keeps the previous marks', () async {
+      final db = openMemoryDatabase();
+      await withWeb(db, <int>[]).buildFull();
+      db.execute('UPDATE books SET web = 1 WHERE id = 205600');
+      final ix = withWeb(db, <int>[], failPage: 2);
+      await ix.markWeb();
+      expect(ix.status.state, IndexState.error);
+      expect(webCount(db), 1);
+    });
+
+    test('ensureFresh marks once per staleAfter', () async {
+      final db = openMemoryDatabase();
+      final webCalls = <int>[];
+      await withWeb(db, webCalls).ensureFresh();
+      expect(webCalls, [1, 2, 3]);
+      webCalls.clear();
+      await withWeb(db, webCalls).ensureFresh();
+      expect(webCalls, isEmpty);
+    });
   });
 }

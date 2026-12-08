@@ -34,7 +34,10 @@ class ListingPage {
 }
 
 final _bookHref = RegExp(r'/novel/(\d+)\.html');
-final _pageLink = RegExp(r'lastupdate_0_0_0_0_0_0_0_(\d+)_0\.html');
+// lastupdate_{tags}_{full}_{anime}_{region}_{sort}_{type}_{words}_{page}_{update}
+final _pageLink = RegExp(
+  r'lastupdate_[\d-]+_\d+_\d+_\d+_\d+_\d+_\d+_(\d+)_\d+\.html',
+);
 
 /// Parses a listing page; cards without a usable book link are skipped and
 /// missing fields default to empty strings.

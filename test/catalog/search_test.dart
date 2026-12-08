@@ -9,6 +9,31 @@ void main() {
     expect(out[0], '在怪异管理局当文职人员');
     expect(out[1], 'reゼロabc');
     expect(out[2], '');
+    // Japanese kanji forms meet their Chinese counterparts.
+    expect(await normalizeAll(['平坂読', '平坂讀']), ['平坂读', '平坂读']);
+    expect(await normalizeAll(['无限的 𝓲', '𝐁𝐨𝐥𝐝 𝟏𝟐', '𝚤']), [
+      '无限的i',
+      'bold12',
+      'i',
+    ]);
+  });
+
+  test('each source keeps its place among equally good results', () async {
+    final db = openMemoryDatabase();
+    // bilinovel ranks by listing position, wenku8 by a large date value.
+    for (final (source, id, rank) in [
+      ('bilinovel', 1, 5),
+      ('bilinovel', 2, 900),
+      ('wenku8', 3, 79738790),
+      ('wenku8', 4, 79900000),
+    ]) {
+      db.execute(
+        'INSERT INTO books (source, id, title, title_norm, update_rank, '
+        "indexed_at) VALUES (?, ?, '魔女', '魔女的书', ?, 'x')",
+        [source, id, rank],
+      );
+    }
+    expect([for (final b in searchBooks(db, '魔女')) b['id']], [1, 3, 2, 4]);
   });
 
   test('search ranking', () async {
@@ -55,5 +80,14 @@ void main() {
     expect(searchBooks(db, '100'), hasLength(1));
     expect(searchBooks(db, '_'), isEmpty);
     expect(searchBooks(db, q).last['tags'], ['魔王', '战斗']);
+  });
+
+  test('serial statuses of both sources read the same', () {
+    expect(serialStatus('连载中'), '连载');
+    expect(serialStatus('连载'), '连载');
+    expect(serialStatus('已完结'), '完结');
+    expect(serialStatus('完结'), '完结');
+    expect(serialStatus('已动画化'), '已动画化');
+    expect(serialStatus(''), '');
   });
 }

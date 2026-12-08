@@ -52,7 +52,24 @@ void main() {
       "INSERT INTO books (source, id, title, title_norm, indexed_at) "
       "VALUES ('wenku8', 7, '书', '书', 'x')",
     );
-    expect(db.select('PRAGMA user_version').single.columnAt(0), 7);
+    expect(db.select('PRAGMA user_version').single.columnAt(0), 11);
     expect(db.select('SELECT * FROM probes'), isEmpty);
+  });
+
+  test('v8 drops bilinovel probes measured on part of the page', () {
+    final db = sqlite3.openInMemory();
+    addTearDown(db.close);
+    migrate(db, target: 7);
+    for (final source in ['bilinovel', 'wenku8']) {
+      db.execute(
+        'INSERT INTO probes (source, book_id, volume_key, volume_name, '
+        "probed_at) VALUES (?, 1, 'k', 'v', 'x')",
+        [source],
+      );
+    }
+    migrate(db);
+    expect(db.select('SELECT source FROM probes').map((r) => r['source']), [
+      'wenku8',
+    ]);
   });
 }

@@ -19,7 +19,7 @@ Database openMemoryDatabase() {
   return db;
 }
 
-const _schemaVersion = 7;
+const _schemaVersion = 11;
 
 /// Applies schema steps up to [target]; tests pass a lower target to build
 /// an older schema and then migrate it.
@@ -70,6 +70,42 @@ void migrate(Database db, {int target = _schemaVersion}) {
     db.execute(
       "ALTER TABLE follows ADD COLUMN check_error TEXT NOT NULL DEFAULT ''",
     );
+  }
+  if (current < 8 && target >= 8) {
+    // bilinovel probes before this counted only the visible part of the
+    // illustration page; they are a cache, so drop them to be measured again.
+    db.execute("DELETE FROM probes WHERE source = 'bilinovel'");
+  }
+  if (current < 9 && target >= 9) {
+    // Manual corrections of the cross-source volume table; the side with
+    // the smaller source name is stored first.
+    db.execute('''
+      CREATE TABLE volume_links (
+        source       TEXT NOT NULL,
+        book_id      INTEGER NOT NULL,
+        volume       TEXT NOT NULL,
+        other_source TEXT NOT NULL,
+        other_id     INTEGER NOT NULL,
+        other_volume TEXT NOT NULL,
+        linked       INTEGER NOT NULL,
+        PRIMARY KEY (source, book_id, volume, other_source, other_id,
+          other_volume)
+      )
+    ''');
+    // bilinovel answered most probe requests with a cut-off page (the probe
+    // sent no Accept header), which read as volumes without illustrations.
+    db.execute("DELETE FROM probes WHERE source = 'bilinovel'");
+  }
+  if (current < 10 && target >= 10) {
+    // When a catalog walk last found the book missing; the book is deleted
+    // only when a later walk finds it missing again (a site error page can
+    // look like a missing book).
+    db.execute('ALTER TABLE books ADD COLUMN missing_at TEXT');
+  }
+  if (current < 11 && target >= 11) {
+    // 1 when the source files the book under its web novels, set by a walk
+    // of that listing; matching prefers the 文庫 book of the same work.
+    db.execute('ALTER TABLE books ADD COLUMN web INTEGER NOT NULL DEFAULT 0');
   }
   db.execute('PRAGMA user_version = $target');
 }

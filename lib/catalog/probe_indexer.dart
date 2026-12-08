@@ -26,6 +26,10 @@ class ProbeIndexer implements SourceIndexer {
   final Duration fullEvery;
   final Duration newEvery;
 
+  /// How long a book found missing is kept before a walk that finds it
+  /// missing again deletes it.
+  final Duration missingGrace;
+
   IndexState _state = IndexState.idle;
   int _done = 0;
   int _total = 0;
@@ -40,6 +44,7 @@ class ProbeIndexer implements SourceIndexer {
     this.missStop = 50,
     this.fullEvery = const Duration(days: 7),
     this.newEvery = const Duration(hours: 24),
+    this.missingGrace = const Duration(days: 1),
   });
 
   String get _kvNext => 'catalog.$source.full.next_id';
@@ -92,20 +97,31 @@ class ProbeIndexer implements SourceIndexer {
   });
 
   /// Probes batches from [start] until [missStop] consecutive ids past the
-  /// highest known id are missing.
+  /// highest known id are missing. Gives up (keeping the saved position)
+  /// after [missStop] consecutive ids that failed to load: the site is down,
+  /// and walking on would never meet a run of missing ids.
   Future<void> _walk(int start, {void Function(int next)? onBatch}) async {
     var id = start;
     var misses = 0;
+    var failures = 0;
     while (true) {
       final to = id + batchSize - 1;
       final entries = await probe(id, to).toList();
       final known = _maxId();
       for (final e in entries) {
+        if (e.error != null) {
+          failures++;
+          continue;
+        }
+        failures = 0;
         if (e.missing && e.id > known) {
           misses++;
-        } else if (!e.missing && e.error == null) {
+        } else if (!e.missing) {
           misses = 0;
         }
+      }
+      if (failures >= missStop) {
+        throw StateError('連續 $failures 本書讀取失敗，網站可能暫時無法連線');
       }
       await _store(entries);
       _done += entries.length;
@@ -147,7 +163,8 @@ class ProbeIndexer implements SourceIndexer {
           status = excluded.status, words = excluded.words,
           intro = excluded.intro, cover_url = excluded.cover_url,
           update_rank = excluded.update_rank, blocked = excluded.blocked,
-          work_key = excluded.work_key, indexed_at = excluded.indexed_at
+          work_key = excluded.work_key, indexed_at = excluded.indexed_at,
+          missing_at = NULL
       ''');
       try {
         for (var i = 0; i < n; i++) {
@@ -174,11 +191,24 @@ class ProbeIndexer implements SourceIndexer {
       } finally {
         upsert.close();
       }
+      // A book seen missing is kept until a later walk (at least
+      // [missingGrace] on) finds it missing again: one error page that looks
+      // like a missing book must not drop it from search.
+      final graceStart = DateTime.now()
+          .toUtc()
+          .subtract(missingGrace)
+          .toIso8601String();
       for (final id in gone) {
-        db.execute('DELETE FROM books WHERE source = ? AND id = ?', [
-          source,
-          id,
-        ]);
+        db.execute(
+          'DELETE FROM books WHERE source = ? AND id = ? '
+          'AND missing_at IS NOT NULL AND missing_at < ?',
+          [source, id, graceStart],
+        );
+        db.execute(
+          'UPDATE books SET missing_at = ? '
+          'WHERE source = ? AND id = ? AND missing_at IS NULL',
+          [now, source, id],
+        );
       }
       db.execute('COMMIT');
     } catch (_) {
@@ -197,7 +227,7 @@ class ProbeIndexer implements SourceIndexer {
       _state = IndexState.idle;
     } catch (e) {
       _state = IndexState.error;
-      _error = '$e';
+      _error = errorText(e);
     } finally {
       _running = false;
     }

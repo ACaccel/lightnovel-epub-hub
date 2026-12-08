@@ -52,6 +52,78 @@ void main() {
     expect(calls.first.$1, 13);
   });
 
+  test('a site that stops answering ends the walk with an error', () async {
+    final db = openMemoryDatabase();
+    var probed = 0;
+    final ix = ProbeIndexer(
+      db,
+      source: 'wenku8',
+      probe: (a, b) async* {
+        for (var id = a; id <= b; id++) {
+          probed++;
+          yield id <= 3
+              ? ProbeEntry(id: id, title: '书$id', author: '作者')
+              : ProbeEntry(id: id, error: 'connection refused');
+        }
+      },
+      batchSize: 5,
+      missStop: 6,
+    );
+    await ix.ensureFresh();
+    expect(ix.status.state, IndexState.error);
+    expect(ix.status.error, contains('連續'));
+    expect(probed, lessThanOrEqualTo(10));
+    expect(ix.status.bookCount, 3);
+  });
+
+  test(
+    'a book found missing is deleted only when found missing again',
+    () async {
+      final db = openMemoryDatabase();
+      var gone = false;
+      final ix = ProbeIndexer(
+        db,
+        source: 'wenku8',
+        probe: (a, b) async* {
+          for (var id = a; id <= b; id++) {
+            yield id > 6 || (gone && id == 5)
+                ? ProbeEntry(id: id, missing: true)
+                : ProbeEntry(id: id, title: '书$id', author: '作者');
+          }
+        },
+        batchSize: 5,
+        missStop: 6,
+        missingGrace: Duration.zero,
+      );
+      await ix.buildFull();
+      gone = true;
+      await ix.buildFull();
+      // The first miss only marks the book; search still finds it.
+      expect(
+        db
+            .select('SELECT missing_at FROM books WHERE id = 5')
+            .single['missing_at'],
+        isNotNull,
+      );
+      await ix.buildFull();
+      expect(db.select('SELECT 1 FROM books WHERE id = 5'), isEmpty);
+
+      // A book that comes back is no longer marked.
+      gone = false;
+      await ix.buildFull();
+      gone = true;
+      await ix.buildFull();
+      gone = false;
+      await ix.buildFull();
+      expect(
+        db
+            .select('SELECT missing_at FROM books WHERE id = 5')
+            .single['missing_at'],
+        isNull,
+      );
+    },
+  );
+
   test('updateRank orders newer dates first', () {
     expect(updateRank('2026-11-25'), lessThan(updateRank('2025-01-01')));
     expect(updateRank(''), 100000000);

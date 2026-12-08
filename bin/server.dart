@@ -23,6 +23,9 @@ import 'package:shelf_static/shelf_static.dart';
 
 const _listingUrl =
     'https://www.bilinovel.com/wenku/lastupdate_0_0_0_0_0_0_0_{page}_0.html';
+// The same listing filtered to region 3, "Web轻小说".
+const _webListingUrl =
+    'https://www.bilinovel.com/wenku/lastupdate_0_0_0_3_0_0_0_{page}_0.html';
 const _userAgent =
     'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 '
     '(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
@@ -112,20 +115,22 @@ Future<void> main() async {
   final engines = EngineRegistry.load(config.enginesDir);
   final httpClient = http.Client();
 
+  Future<String> Function(int page) listing(String url) => (page) async {
+    final res = await httpClient
+        .get(
+          Uri.parse(url.replaceFirst('{page}', '$page')),
+          headers: {'User-Agent': _userAgent, 'Accept-Language': 'zh-CN'},
+        )
+        .timeout(const Duration(seconds: 30));
+    if (res.statusCode != 200) {
+      throw HttpException('listing page $page: HTTP ${res.statusCode}');
+    }
+    return res.body;
+  };
   final indexer = CatalogIndexer(
     db,
-    fetchPage: (page) async {
-      final res = await httpClient
-          .get(
-            Uri.parse(_listingUrl.replaceFirst('{page}', '$page')),
-            headers: {'User-Agent': _userAgent, 'Accept-Language': 'zh-CN'},
-          )
-          .timeout(const Duration(seconds: 30));
-      if (res.statusCode != 200) {
-        throw HttpException('listing page $page: HTTP ${res.statusCode}');
-      }
-      return res.body;
-    },
+    fetchPage: listing(_listingUrl),
+    fetchWebPage: listing(_webListingUrl),
   );
   final indexers = <String, SourceIndexer>{
     bilinovel: indexer,
@@ -196,9 +201,9 @@ Future<void> main() async {
   }
 
   unawaited(
-    backfillWorkKeys(db).then(
+    refreshCatalogKeys(db).then(
       (_) => tick(),
-      onError: (Object e) => stderr.writeln('work key backfill failed: $e'),
+      onError: (Object e) => stderr.writeln('catalog key refresh failed: $e'),
     ),
   );
   unawaited(
