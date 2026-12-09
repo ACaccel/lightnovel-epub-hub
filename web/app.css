@@ -217,6 +217,8 @@ dialog h2 { font-size: 17px; margin-bottom: 6px; }
 dialog form { display: block; }
 .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .dlg-sec { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.opds-row { display: flex; gap: 8px; align-items: center; margin: 4px 0 8px; }
+.opds-row code { flex: 1; min-width: 0; overflow-wrap: anywhere; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; background: var(--bg); }
 .transfer-btns { display: flex; gap: 8px; margin: 4px 0 8px; }
 #export-size { margin-left: 6px; font-size: 13px; }
 #import-progress { width: 100%; height: 6px; accent-color: var(--accent); }

@@ -1843,6 +1843,22 @@ function showImport(summary) {
   $('#dlg-import').showModal();
 }
 
+function initOpds() {
+  // The 简体 UI points at the 简体 catalog; each reader gets one script.
+  const url = `${location.origin}/opds/${state.lang === 'cn' ? 'cn' : 'tw'}`;
+  $('#opds-url').textContent = url;
+  $('#btn-opds-copy').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      toast('已複製');
+    } catch {
+      // Clipboard access needs HTTPS or localhost; select the text instead.
+      getSelection().selectAllChildren($('#opds-url'));
+      toast('請手動複製選取的網址');
+    }
+  });
+}
+
 function initTransfer() {
   const files = $('#export-files');
   const link = $('#btn-export');
@@ -2001,6 +2017,7 @@ async function init() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) schedulePoll(); });
 
   initSettings();
+  initOpds();
   initTransfer();
   await Promise.all([loadStatus(), loadJobs()]);
   const r = parseHash();

@@ -8,7 +8,7 @@ lightnovel-epub-hub is one Dart server process with a SQLite database, a static 
 
 | Component | Where | Role |
 |---|---|---|
-| Server | `bin/server.dart`, `lib/web/` | JSON API, static files, hourly scheduler. One isolate, one SQLite connection (`lib/db.dart`). |
+| Server | `bin/server.dart`, `lib/web/` | JSON API, OPDS catalog (`opds.dart`, one per script root), static files, hourly scheduler. One isolate, one SQLite connection (`lib/db.dart`). |
 | Job process | `bin/job.dart`, `lib/jobs/` | One download. The server starts it per job and talks to it through a JSON input file and tagged stdout lines (`job_protocol.dart`). |
 | Engines | `engines/<id>/`, `lib/engines/` | One upstream tool each, behind a CLI protocol ([engines.md](engines.md)). `lib/engines/` holds the manifest, registry and subprocess client. |
 | Upstream adapters | `lib/upstream/adapter.dart`, `engines/wenku8/adapter.py` | The only code that touches upstream tools. |

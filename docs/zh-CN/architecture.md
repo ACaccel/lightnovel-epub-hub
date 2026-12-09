@@ -8,7 +8,7 @@ lightnovel-epub-hub 是一个 Dart 服务器进程，搭配 SQLite 数据库、�
 
 | 组件 | 位置 | 职责 |
 |---|---|---|
-| 服务器 | `bin/server.dart`、`lib/web/` | JSON API、静态文件、每小时调度。单一 isolate、单一 SQLite 连接（`lib/db.dart`）。 |
+| 服务器 | `bin/server.dart`、`lib/web/` | JSON API、OPDS 书目（`opds.dart`，每个字体根目录一份）、静态文件、每小时调度。单一 isolate、单一 SQLite 连接（`lib/db.dart`）。 |
 | 下载进程 | `bin/job.dart`、`lib/jobs/` | 一次下载。服务器为每个工作启动一个，通过 JSON 输入文件和 stdout 标记行沟通（`job_protocol.dart`）。 |
 | 引擎 | `engines/<id>/`、`lib/engines/` | 每个引擎包装一个上游工具，使用命令行协议（[engines.md](engines.md)）。`lib/engines/` 放设置文件解析、注册表和子进程客户端。 |
 | 上游适配器 | `lib/upstream/adapter.dart`、`engines/wenku8/adapter.py` | 唯一接触上游工具的代码。 |

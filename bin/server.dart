@@ -17,6 +17,7 @@ import 'package:lightnovel_epub_hub/sources/sources.dart';
 import 'package:lightnovel_epub_hub/transfer/transfer.dart';
 import 'package:lightnovel_epub_hub/update/upstream_check.dart';
 import 'package:lightnovel_epub_hub/web/api.dart';
+import 'package:lightnovel_epub_hub/web/opds.dart';
 import 'package:lightnovel_epub_hub/web/static_files.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
@@ -207,10 +208,21 @@ Future<void> main() async {
     health: health,
   );
 
+  final opds = Opds(
+    library: api.libraryBooks,
+    sourceLabels: {
+      for (final s in engines.sources)
+        if (sources[s] != null) s: sources[s]!.label,
+    },
+  );
   final handler = const Pipeline()
       .addMiddleware(_errorBoundary)
       .addHandler(
-        Cascade().add(api.handler).add(webUiHandler(config.webDir)).handler,
+        Cascade()
+            .add(api.handler)
+            .add(opds.handler)
+            .add(webUiHandler(config.webDir))
+            .handler,
       );
   final server = await shelf_io.serve(handler, config.host, config.port);
   server.autoCompress = true;

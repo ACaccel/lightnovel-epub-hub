@@ -13,7 +13,7 @@ docker compose up -d --build
 sudo tailscale serve --bg --https=8445 http://127.0.0.1:8445
 ```
 
-介面網址是 `https://<host>.<tailnet>.ts.net:8445`。沒有登入機制：服務只綁定本機回環位址，存取控制交給 tailnet。
+介面網址是 `https://<host>.<tailnet>.ts.net:8445`，OPDS 書目是同一位址的 `/opds/tw` 和 `/opds/cn`。沒有登入機制：服務只綁定本機回環位址，存取控制交給 tailnet。
 
 部署新版本、降低出錯風險的步驟：
 

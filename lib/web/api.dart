@@ -868,7 +868,16 @@ class Api {
 
   // ---- library ----
 
-  Future<Response> _library(Request _) async {
+  Future<Response> _library(Request _) async =>
+      _json({'books': await libraryBooks()});
+
+  /// The library as one entry per book folder, newest files first. Names
+  /// read from the sites are shown in Traditional script unless
+  /// [traditional] is false, which keeps them as the sites wrote them
+  /// (Simplified) for the 简体 library.
+  Future<List<Map<String, Object?>>> libraryBooks({
+    bool traditional = true,
+  }) async {
     final rows = db.select(
       'SELECT MIN(id) id, source, book_id, book_title, file_path, variant, '
       'merged, file_size, MAX(created_at) created_at, MAX(editions) editions, '
@@ -885,13 +894,15 @@ class Api {
       ))
         '${r['source']}:${r['id']}': r['author'] as String,
     };
-    final tw = await display.lookup([
-      ...authors.values,
-      for (final r in rows) ...[
-        r['book_title'] as String?,
-        ...(r['volumes'] as String).split('\u0001'),
-      ],
-    ]);
+    final tw = traditional
+        ? await display.lookup([
+            ...authors.values,
+            for (final r in rows) ...[
+              r['book_title'] as String?,
+              ...(r['volumes'] as String).split('\u0001'),
+            ],
+          ])
+        : (String s) => s;
     // One entry per book folder of a script root: volumes of one work
     // downloaded from different sources share it.
     final books = <String, Map<String, Object?>>{};
@@ -927,10 +938,11 @@ class Api {
         'size': r['file_size'],
         'createdAt': r['created_at'],
         'quality': _qualityJson(r),
+        'name': p.basenameWithoutExtension(r['file_path'] as String),
         'url': '/files/${r['id']}',
       });
     }
-    return _json({'books': books.values.toList()});
+    return books.values.toList();
   }
 
   /// Quality of the newest analysed single-volume file of each volume; a

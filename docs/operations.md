@@ -13,7 +13,7 @@ docker compose up -d --build
 sudo tailscale serve --bg --https=8445 http://127.0.0.1:8445
 ```
 
-The UI is at `https://<host>.<tailnet>.ts.net:8445`. There is no login: the service binds to loopback and the tailnet controls access.
+The UI is at `https://<host>.<tailnet>.ts.net:8445`, the OPDS catalog at `/opds/tw` and `/opds/cn` on the same address. There is no login: the service binds to loopback and the tailnet controls access.
 
 Deploying a new version without downtime risk:
 

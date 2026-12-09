@@ -63,3 +63,11 @@ def test_a_wrong_file_is_refused(desktop):
     expect(page.locator(".toast.error")).to_contain_text("不是匯出的 ZIP")
     expect(page.locator("#dlg-import")).to_be_hidden()
     ui.assert_clean()
+
+
+def test_settings_show_the_opds_address(desktop):
+    ui, page = desktop, desktop.page
+    ui.open()
+    open_settings(page)
+    expect(page.locator("#opds-url")).to_have_text("http://127.0.0.1:8765/opds/tw")
+    ui.assert_clean()

@@ -30,7 +30,7 @@ docker run --rm -v "$PWD":/repo zricethezav/gitleaks:v8.24.2 git /repo --gitleak
 - `lib/text/`: `script.dart` (the two scripts and their OpenCC configs), `opencc.dart` (OpenCC CLI wrapper), `display_text.dart` (cached display conversion).
 - `lib/health/`: source health (daily known-book check plus outcome reports from jobs, probes, indexers).
 - `lib/jobs/`: queue and child-process protocol. `lib/follow/`: update detection. `lib/update/`: upstream tag check.
-- `lib/web/`: `api.dart` (JSON API), `settle.dart` (time-limited parallel lookups), `static_files.dart` (cache headers for `web/`).
+- `lib/web/`: `api.dart` (JSON API), `opds.dart` (OPDS 1.2 catalog per script root), `settle.dart` (time-limited parallel lookups), `static_files.dart` (cache headers for `web/`).
 - `web/`: static UI, plain JS with no build step; `web/dev/mock.js` runs with `?mock`; `web/vendor/` holds opencc-js (MIT) for the 简体 UI. The book panel never reflows the page (`body.has-panel` in `web/app.css`).
 
 ## Docs
