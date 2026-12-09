@@ -87,8 +87,13 @@ C:\ProgramData\lightnovel-epub-hub 放一份憑證檔，移除時可以一併刪
 如果防毒軟體隔離了資料夾裡的檔案（常見的是 engines\wenku8\python 裡的檔案），
 請把整個資料夾加入防毒軟體的排除清單。
 
+【免責聲明】
+本程式是非官方工具，與 bilinovel、wenku8 及其他讀取的網站沒有任何關係，也未經其授權或背書。
+下載的作品屬於作者、出版社與譯者。請只用於個人閱讀與備份，不要散布下載的檔案，
+並遵守所在地的法律與各網站的使用條款；使用方式由使用者自行負責。本程式依現狀提供，不附任何保證。
+
 【授權】
-本程式以 MIT 授權發布，見 LICENSE。內含的第三方元件：
+本程式以 MIT 授權發布，見 LICENSE。內含的第三方元件如下，完整的授權條款見 THIRD_PARTY_NOTICES：
 - OpenCC（Apache-2.0）：opencc\
 - Microsoft Visual C++ 執行階段（Microsoft 可轉散發授權）：opencc\bin\ 裡的 msvcp140、vcruntime140 檔案
 - Microsoft Edge WebView2 SDK（BSD 式授權，見 bin\WebView2-LICENSE.txt）：bin\ 裡的 WebView2 檔案

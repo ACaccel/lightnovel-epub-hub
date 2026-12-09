@@ -45,4 +45,8 @@ No Dart on the host; [AGENTS.md](AGENTS.md) lists the toolchain image and checks
 
 ## License
 
-MIT ([LICENSE](LICENSE)). The image and the Windows zip also contain third-party software, among it the engines' upstream tools (bili_novel_packer is compiled into the binaries); their licenses are in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES). Downloaded content belongs to its rights holders; this project is for personal use.
+MIT ([LICENSE](LICENSE)). The image and the Windows zip also contain third-party software, among it the engines' upstream tools (bili_novel_packer is compiled into the binaries); their licenses are in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
+
+## Disclaimer
+
+This is an unofficial tool. It is not affiliated with or endorsed by bilinovel, wenku8 or any other site it reads. The works it downloads belong to their authors, publishers and translators. Use it only for personal reading and backup, do not redistribute downloaded files, and follow the law where you live and the terms of the sites you use; how you use it is your responsibility. The software is provided as is, without warranty ([LICENSE](LICENSE)).

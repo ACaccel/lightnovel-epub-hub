@@ -45,4 +45,8 @@ Windows 上从[最新版本](https://github.com/ACaccel/lightnovel-epub-hub/rele
 
 ## 授权
 
-MIT（[LICENSE](LICENSE)）。镜像和 Windows zip 另含第三方软件，包括引擎的上游工具（bili_novel_packer 已编译进可执行文件），许可见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)。下载的内容属于各自的权利人；本项目仅供个人使用。
+MIT（[LICENSE](LICENSE)）。镜像和 Windows zip 另含第三方软件，包括引擎的上游工具（bili_novel_packer 已编译进可执行文件），许可见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)。
+
+## 免责声明
+
+本项目是非官方工具，与 bilinovel、wenku8 及其他读取的网站没有任何关系，也未经其授权或背书。下载的作品属于作者、出版社与译者。请只用于个人阅读与备份，不要传播下载的文件，并遵守所在地的法律与各网站的使用条款；如何使用由用户自行负责。本软件按现状提供，不附任何保证（[LICENSE](LICENSE)）。
