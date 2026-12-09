@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:lightnovel_epub_hub/db.dart';
 import 'package:lightnovel_epub_hub/jobs/job_runner.dart';
+import 'package:lightnovel_epub_hub/library/location.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
@@ -258,6 +259,31 @@ void main() {
       expect(job(id)['status'], 'done');
     },
   );
+
+  test('holds the queue while the library folder is away', () async {
+    final away = p.join(dataDir.path, 'unplugged');
+    File(
+      p.join(dataDir.path, 'library.json'),
+    ).writeAsStringSync(jsonEncode({'dir': away}));
+    final id = addJob('queued', ['v1']);
+    addDownload(id, 'v1');
+    runner = JobRunner(
+      db,
+      dataDir: dataDir.path,
+      command: const JobCommand('false'),
+      engineDir: (_) => dataDir.path,
+      library: LibraryLocation(dataDir.path, configurable: true),
+      libraryRetry: const Duration(milliseconds: 20),
+    )..start();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(job(id)['status'], 'queued');
+    // Plugged back in: the queue goes on by itself.
+    Directory(away).createSync();
+    for (var i = 0; i < 100 && job(id)['status'] != 'done'; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(job(id)['status'], 'done');
+  });
 
   test('retryOf returns null for done jobs or nothing left', () {
     expect(runner.retryOf(addJob('done', ['v1'])), isNull);

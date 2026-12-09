@@ -2,6 +2,10 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
@@ -18,6 +22,9 @@ internal sealed class MainForm : Form
 {
     private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(10);
     private const string RuntimeUrl = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
+    private const string OpenPrefix = "shell:open:";
+    private const string RevealPrefix = "shell:reveal:";
+    private const int ErrorNoAssociation = 1155;
 
     private readonly AppPaths paths;
     private readonly WindowSettings settings;
@@ -170,9 +177,11 @@ internal sealed class MainForm : Form
     }
 
     /// <summary>
-    /// The settings dialog talks to the window in plain strings:
-    /// <c>shell:get</c> and <c>shell:closeExits:0|1</c>; the window answers
-    /// with <c>{"shell":{"closeExits":bool}}</c>.
+    /// The page talks to the window in plain strings: <c>shell:get</c>,
+    /// <c>shell:closeExits:0|1</c>, <c>shell:open:&lt;path&gt;</c>,
+    /// <c>shell:reveal:&lt;path&gt;</c> and <c>shell:pickFolder</c>. The window
+    /// answers with JSON under <c>shell</c>: <c>closeExits</c>,
+    /// <c>pickedFolder</c> (null when cancelled) or <c>error</c>.
     /// </summary>
     private void OnWebMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
@@ -186,16 +195,143 @@ internal sealed class MainForm : Form
         {
             return;
         }
-        if (message.StartsWith("shell:closeExits:", StringComparison.Ordinal))
+        if (message.StartsWith(OpenPrefix, StringComparison.Ordinal))
+        {
+            OpenFile(message.Substring(OpenPrefix.Length));
+        }
+        else if (message.StartsWith(RevealPrefix, StringComparison.Ordinal))
+        {
+            Reveal(message.Substring(RevealPrefix.Length));
+        }
+        else if (message == "shell:pickFolder")
+        {
+            // A modal dialog inside a WebView2 event handler re-enters it;
+            // show it once the handler has returned.
+            BeginInvoke(new Action(PickFolder));
+        }
+        else if (message.StartsWith("shell:closeExits:", StringComparison.Ordinal))
         {
             settings.CloseExits = message.EndsWith("1", StringComparison.Ordinal);
             settings.Save(paths.WindowSettings);
+            ReplyWindowSettings();
         }
-        else if (message != "shell:get")
+        else if (message == "shell:get")
         {
+            ReplyWindowSettings();
+        }
+    }
+
+    private void ReplyWindowSettings() =>
+        Reply($"{{\"closeExits\":{(settings.CloseExits ? "true" : "false")}}}");
+
+    private void Reply(string shellJson) =>
+        web?.CoreWebView2.PostWebMessageAsJson($"{{\"shell\":{shellJson}}}");
+
+    private void ReplyError(string text) => Reply($"{{\"error\":{JsonString(text)}}}");
+
+    /// <summary>
+    /// Opens a library file in the user's reader. EPUB only, so the page can
+    /// never have the window start a program.
+    /// </summary>
+    private void OpenFile(string path)
+    {
+        if (!IsExistingFile(path) || !path.EndsWith(".epub", StringComparison.OrdinalIgnoreCase))
+        {
+            ReplyError("找不到這個檔案，可能已被移動或刪除");
             return;
         }
-        web?.CoreWebView2.PostWebMessageAsJson($"{{\"shell\":{{\"closeExits\":{(settings.CloseExits ? "true" : "false")}}}}}");
+        try
+        {
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })?.Dispose();
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == ErrorNoAssociation)
+        {
+            // No reader is set for EPUB yet (Windows has none built in): let
+            // Windows ask which app to use. It takes the path unquoted.
+            Start("rundll32.exe", "shell32.dll,OpenAs_RunDLL " + path);
+        }
+        catch (Win32Exception ex)
+        {
+            ReplyError($"無法開啟檔案：{ex.Message}");
+        }
+    }
+
+    /// <summary>Shows a file selected in Explorer, or opens a folder.</summary>
+    private void Reveal(string path)
+    {
+        if (IsExistingFile(path))
+        {
+            Start("explorer.exe", $"/select,\"{path}\"");
+        }
+        else if (Directory.Exists(path))
+        {
+            Start("explorer.exe", $"\"{path}\"");
+        }
+        else
+        {
+            ReplyError("找不到這個檔案，可能已被移動或刪除");
+        }
+    }
+
+    private void PickFolder()
+    {
+        string? folder;
+        try
+        {
+            folder = FolderPicker.Pick(Handle, "選擇書庫位置");
+        }
+        catch (COMException ex)
+        {
+            ReplyError($"無法開啟選擇資料夾的視窗：{ex.Message}");
+            return;
+        }
+        Reply($"{{\"pickedFolder\":{(folder == null ? "null" : JsonString(folder))}}}");
+    }
+
+    private void Start(string program, string arguments)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(program, arguments) { UseShellExecute = true })?.Dispose();
+        }
+        catch (Win32Exception ex)
+        {
+            ReplyError($"無法開啟：{ex.Message}");
+        }
+    }
+
+    private static bool IsExistingFile(string path)
+    {
+        try
+        {
+            return Path.IsPathRooted(path) && File.Exists(path);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    private static string JsonString(string text)
+    {
+        var json = new StringBuilder("\"", text.Length + 2);
+        foreach (var c in text)
+        {
+            switch (c)
+            {
+                case '"':
+                    json.Append("\\\"");
+                    break;
+                case '\\':
+                    json.Append("\\\\");
+                    break;
+                default:
+                    if (c < ' ') json.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+                    else json.Append(c);
+                    break;
+            }
+        }
+        return json.Append('"').ToString();
     }
 
     private void OnServerExited(int code)

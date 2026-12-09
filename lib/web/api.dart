@@ -23,6 +23,7 @@ import '../follow/follow_checker.dart';
 import '../health/source_health.dart';
 import '../jobs/job_runner.dart';
 import '../library/convert.dart';
+import '../library/location.dart';
 import '../library/zip_names.dart';
 import '../probe/probe_service.dart';
 import '../probe/probe_store.dart';
@@ -58,6 +59,10 @@ class Api {
   final ProbeService probes;
   final Transfer transfer;
   final SourceHealth health;
+
+  /// Running as the Windows build, which serves this computer only: the UI
+  /// hides the reader catalog and may move the library.
+  final bool bundle;
   final DisplayText display;
   final http.Client _http = http.Client();
 
@@ -75,6 +80,7 @@ class Api {
     required this.probes,
     required this.transfer,
     required this.health,
+    this.bundle = false,
     DisplayText? display,
   }) : display = display ?? DisplayText();
 
@@ -126,6 +132,8 @@ class Api {
       ..post('/api/library/delete', _deleteDownloads)
       ..post('/api/library/convert', _convertDownloads)
       ..get('/api/library/zip', _zipDownloads)
+      ..get('/api/library/location', _libraryLocation)
+      ..post('/api/library/location', _moveLibrary)
       ..get('/files/<id|\\d+>', _file)
       ..get('/files/<id|\\d+>/cover', _fileCover)
       ..get('/api/export', _export)
@@ -216,6 +224,8 @@ class Api {
       'health': health.toJson(),
       'settings': settings(),
       'counts': {'activeJobs': activeJobs, 'followUpdates': followUpdates},
+      'bundle': bundle,
+      if (bundle) 'library': runner.library.toJson(),
     });
   }
 
@@ -942,6 +952,7 @@ class Api {
         'createdAt': r['created_at'],
         'quality': _qualityJson(r),
         'name': p.posix.basenameWithoutExtension(r['file_path'] as String),
+        'path': r['file_path'],
         'url': '/files/${r['id']}',
       });
     }
@@ -984,7 +995,36 @@ class Api {
     return rows.isEmpty ? null : rows.first['file_path'] as String;
   }
 
+  /// Deleting or converting while the files move, or while their drive is
+  /// away, would leave records and files apart.
+  Response? _libraryNotReady() {
+    final library = runner.library;
+    if (library.moving) return _error(409, '書庫正在搬移，請等它完成後再試');
+    if (!library.available) return _error(409, '書庫位置無法使用，請先接上它所在的磁碟');
+    return null;
+  }
+
+  Response _libraryLocation(Request _) =>
+      bundle ? _json(runner.library.toJson()) : _error(404, '找不到這個 API');
+
+  Future<Response> _moveLibrary(Request req) async {
+    if (!bundle) return _error(404, '找不到這個 API');
+    final dir = (await _body(req))['dir'];
+    if (dir is! String) return _error(400, '請選擇資料夾');
+    try {
+      runner.library.moveTo(
+        dir,
+        db: db,
+        busy: () => runner.busy || transfer.working,
+      );
+    } on LibraryMoveException catch (e) {
+      return _error(e.conflict ? 409 : 400, e.message);
+    }
+    return _json(runner.library.toJson());
+  }
+
   Response _deleteDownload(Request _, String id) {
+    if (_libraryNotReady() case final refused?) return refused;
     final rel = _downloadPath(int.parse(id));
     if (rel == null) return _error(404, '找不到這個檔案');
     _removeDownload(rel);
@@ -992,6 +1032,7 @@ class Api {
   }
 
   Future<Response> _deleteDownloads(Request req) async {
+    if (_libraryNotReady() case final refused?) return refused;
     final ids = _ids((await _body(req))['ids']);
     if (ids.isEmpty) return _error(400, '請選擇要刪除的檔案');
     var deleted = 0;
@@ -1006,6 +1047,7 @@ class Api {
 
   /// Creates copies of the selected files in the other script.
   Future<Response> _convertDownloads(Request req) async {
+    if (_libraryNotReady() case final refused?) return refused;
     final body = await _body(req);
     final ids = _ids(body['ids']);
     final script = Script.fromVariant('${body['variant']}');

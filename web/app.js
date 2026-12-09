@@ -76,6 +76,7 @@ const ICONS = {
   disk: 'M22 12H2M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1zM6 16h.01',
   calendar: 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z',
   download: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3',
+  folder: 'M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z',
   log: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8',
   trash: 'M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2',
   done: 'M22 11.1V12a10 10 0 1 1-5.9-9.1M22 4 12 14l-3-3',
@@ -271,6 +272,7 @@ function renderStatus() {
   line.textContent = notes.join('　');
 
   renderHealth(s);
+  renderLibraryLocation(s);
 
   const up = s.upstream;
   const banner = $('#banner');
@@ -302,6 +304,20 @@ function renderHealth(s) {
   clear(el,
     h('span', {}, lines.join('；') + '。搜尋本機書目不受影響，下載和探查可能失敗；恢復後這則提示會自動消失。'),
     h('button', { type: 'button', 'aria-label': '關閉提示', onclick: () => { lsSet('dismissedHealth', key); el.hidden = true; updateTopHeight(); } }, '×'));
+}
+
+// The Windows build: its reader catalog serves this computer only, so it is
+// not offered (roadmap D16), and its library folder can be moved (D15).
+function renderLibraryLocation(s) {
+  $('#opds-sec').hidden = !!s.bundle;
+  $('#library-sec').hidden = !s.library;
+  const lib = s.library;
+  const el = $('#library-banner');
+  el.hidden = !lib || lib.available;
+  if (!el.hidden) {
+    clear(el, h('span', {}, `書庫位置 ${lib.dir} 無法使用，可能是外接硬碟沒有接上。接上後，等待中的下載會自動繼續；也可以在設定裡更改書庫位置。`));
+  }
+  if (lib && $('#dlg-settings').open) drawLibraryLocation();
 }
 
 function updateTopHeight() {
@@ -576,7 +592,9 @@ function panelFiles() {
   return h('section', { class: 'panel-files' },
     h('div', { class: 'sec-head' },
       h('h3', {}, `已下載 ${files.length} 個檔案 · ${fmtSize(size)}`),
-      files.length > 1 ? h('a', { class: 'btn link small', href: `/api/library/zip?ids=${ids.join(',')}`, download: '' }, '打包 ZIP') : null,
+      files.length > 1 ? (opensInPlace()
+        ? h('button', { type: 'button', class: 'btn link small', title: '在檔案總管中顯示', onclick: () => shellFile('reveal', files[0]) }, '開啟資料夾')
+        : h('a', { class: 'btn link small', href: `/api/library/zip?ids=${ids.join(',')}`, download: '' }, '打包 ZIP')) : null,
       h('button', { type: 'button', class: 'btn link small danger', onclick: () => deleteFiles(ids, `刪除「${title}」的 ${ids.length} 個檔案？`) }, '全部刪除')),
     shown.map((f) => libFileRow(f, { scriptChip: bothScripts })),
     files.length > shown.length ? h('button', { type: 'button', class: 'btn link small more-files',
@@ -1227,7 +1245,12 @@ function endedJob(j) {
   const took = j.status === 'done' && j.startedAt && j.finishedAt ? (new Date(j.finishedAt) - new Date(j.startedAt)) / 1000 : 0;
 
   let main = null;
-  if (j.status === 'done' && files.length) {
+  if (j.status === 'done' && files.length && opensInPlace()) {
+    main = files.length === 1
+      ? h('button', { type: 'button', class: 'btn small primary', title: '開啟檔案', onclick: () => shellFile('open', files[0]) }, icon('book'))
+      : h('button', { type: 'button', class: 'btn small primary', title: `在檔案總管中顯示（${files.length} 個檔案）`, onclick: () => shellFile('reveal', files[0]) },
+        icon('folder'), ` ${files.length}`);
+  } else if (j.status === 'done' && files.length) {
     const href = files.length === 1 ? files[0].url : `/api/library/zip?ids=${files.map((f) => f.id).join(',')}`;
     main = h('a', { class: 'btn small primary', href, download: '', title: files.length === 1 ? '下載檔案' : `打包下載 ${files.length} 個檔案` },
       icon('download'), files.length > 1 ? ` ${files.length}` : '');
@@ -1408,7 +1431,9 @@ function renderLibrary() {
       h('span', { class: 'spacer' }),
       h('button', { type: 'button', class: 'btn small', onclick: () => { state.libSel.clear(); renderList(); } }, '取消選取'),
       h('button', { type: 'button', class: 'btn small danger', onclick: () => deleteFiles(ids, `刪除選取的 ${ids.length} 個檔案？`) }, '刪除'),
-      h('a', { class: 'btn small primary', href, download: '' }, ids.length === 1 ? '下載' : '打包下載 (ZIP)'));
+      ids.length === 1 && opensInPlace()
+        ? h('button', { type: 'button', class: 'btn small primary', onclick: () => shellFile('open', files[0]) }, '開啟')
+        : h('a', { class: 'btn small primary', href, download: '' }, ids.length === 1 ? '下載' : '打包下載 (ZIP)'));
   };
 
   const renderList = () => {
@@ -1530,6 +1555,24 @@ function newVolumesBadge(b) {
   return n ? h('span', { class: 'tile-new', title: `追蹤中，有 ${n} 卷還沒下載` }, `+${n}`) : null;
 }
 
+// The Windows app window opens library files where they are, since the
+// library sits on the same computer and a download would only copy them
+// (roadmap D14). A browser, including the app's fallback, downloads them.
+const opensInPlace = () => !!(appHost && state.status?.library);
+
+function libraryFilePath(f) {
+  const dir = state.status.library.dir.replace(/[\\/]+$/, '');
+  return `${dir}\\${f.path.split('/').join('\\')}`;
+}
+
+function shellFile(action, f) {
+  if (!state.status.library.available) {
+    toast('書庫位置無法使用，請先接上它所在的磁碟', 'error');
+    return;
+  }
+  appHost.postMessage(`shell:${action}:${libraryFilePath(f)}`);
+}
+
 // One downloaded file: name and facts, then save and delete. [pick] is the
 // selection checkbox, which only the library list has.
 function libFileRow(f, { pick = null, scriptChip = false } = {}) {
@@ -1541,7 +1584,10 @@ function libFileRow(f, { pick = null, scriptChip = false } = {}) {
     sourceChip(f.source, f.sourceLabel),
     scriptChip ? h('span', { class: 'chip' }, f.variant === 'tw' ? '繁體' : '简体') : null,
     qualityChips(f.quality),
-    h('a', { class: 'btn small primary f-dl', href: f.url, download: '' }, '下載'),
+    opensInPlace() ? [
+      h('button', { type: 'button', class: 'btn small primary f-dl', onclick: () => shellFile('open', f) }, '開啟'),
+      h('button', { type: 'button', class: 'btn small', title: '在檔案總管中顯示', onclick: () => shellFile('reveal', f) }, '資料夾'),
+    ] : h('a', { class: 'btn small primary f-dl', href: f.url, download: '' }, '下載'),
     h('button', { type: 'button', class: 'btn small danger', onclick: () => deleteFiles([f.id], `刪除「${f.volumes.join('、')}」的${f.variant === 'tw' ? '' : '簡體'}檔案？`) }, '刪除'));
 }
 
@@ -1746,6 +1792,7 @@ function initSettings() {
     for (const [sel, key] of Object.entries(map)) $(sel).checked = !!s[key];
     dlg.showModal();
     loadTransfer();
+    if (state.status?.library) drawLibraryLocation();
   });
   for (const [sel, key] of Object.entries(map)) {
     $(sel).addEventListener('change', async (e) => {
@@ -1845,22 +1892,96 @@ function showImport(summary) {
 
 // The Windows app shows this page in WebView2. Its window preferences live in
 // the app, not the server, so they travel over postMessage, and the section
-// stays hidden in a browser.
+// stays hidden in a browser. The app also opens files and picks folders.
+const appHost = window.chrome?.webview || null;
+const shellReplies = { pickedFolder: null };
+
 function initAppWindow() {
-  const host = window.chrome?.webview;
-  if (!host) return;
+  if (!appHost) return;
   const box = $('#set-close-to-tray');
-  host.addEventListener('message', (e) => {
+  appHost.addEventListener('message', (e) => {
     const shell = e.data?.shell;
     if (!shell) return;
-    box.checked = !shell.closeExits;
-    $('#app-window').hidden = false;
+    if ('closeExits' in shell) {
+      box.checked = !shell.closeExits;
+      $('#app-window').hidden = false;
+    }
+    if ('pickedFolder' in shell) shellReplies.pickedFolder?.(shell.pickedFolder);
+    if (shell.error) toast(shell.error, 'error');
   });
   box.addEventListener('change', () => {
-    host.postMessage(`shell:closeExits:${box.checked ? 0 : 1}`);
+    appHost.postMessage(`shell:closeExits:${box.checked ? 0 : 1}`);
     toast('已儲存');
   });
-  host.postMessage('shell:get');
+  appHost.postMessage('shell:get');
+}
+
+// ---------- library location (Windows build) ----------
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function drawLibraryLocation() {
+  const lib = state.status?.library;
+  if (!lib) return;
+  const moving = lib.moving;
+  $('#library-dir').textContent = lib.dir;
+  $('#library-input').hidden = !!appHost;
+  $('#btn-library-pick').hidden = !appHost;
+  $('#btn-library-move').hidden = !!appHost;
+  $('#btn-library-default').hidden = lib.dir === lib.defaultDir;
+  for (const b of document.querySelectorAll('.library-move button, #library-input')) b.disabled = !!moving;
+  const bar = $('#library-progress');
+  bar.hidden = !moving;
+  if (moving) bar.value = moving.total ? moving.done / moving.total : 0;
+  const msg = $('#library-msg');
+  const text = moving
+    ? `正在搬到 ${moving.to}：${moving.done.toLocaleString()} / ${moving.total.toLocaleString()} 個檔案`
+    : lib.error || (!lib.available ? '目前的位置無法使用。' : '');
+  msg.hidden = !text;
+  msg.textContent = text;
+  msg.classList.toggle('warn', !moving && !!text);
+}
+
+function pickFolder() {
+  return new Promise((resolve) => {
+    shellReplies.pickedFolder = (dir) => { shellReplies.pickedFolder = null; resolve(dir); };
+    appHost.postMessage('shell:pickFolder');
+  });
+}
+
+async function moveLibrary(dir) {
+  dir = (dir || '').trim();
+  if (!dir) return;
+  const n = state.library ? state.library.reduce((sum, b) => sum + b.files.length, 0) : null;
+  const what = n == null ? '書庫的檔案' : `書庫的 ${n.toLocaleString()} 個檔案`;
+  if (!confirm(`把${what}搬到 ${dir}？\n\n搬移期間不會開始新的下載。`)) return;
+  try {
+    state.status.library = await api('/api/library/location', { method: 'POST', body: { dir } });
+  } catch { return; }
+  drawLibraryLocation();
+  while (state.status.library.moving) {
+    await sleep(500);
+    try {
+      state.status.library = await api('/api/library/location', { quiet: true });
+    } catch { continue; }
+    drawLibraryLocation();
+  }
+  if (state.status.library.error) {
+    toast(state.status.library.error, 'error');
+  } else {
+    toast('書庫已搬到新位置');
+    $('#library-input').value = '';
+  }
+  await loadStatus();
+}
+
+function initLibraryLocation() {
+  $('#btn-library-pick').addEventListener('click', async () => moveLibrary(await pickFolder()));
+  $('#btn-library-move').addEventListener('click', () => moveLibrary($('#library-input').value));
+  $('#library-input').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); moveLibrary(e.target.value); }
+  });
+  $('#btn-library-default').addEventListener('click', () => moveLibrary(state.status.library.defaultDir));
 }
 
 function initOpds() {
@@ -2038,6 +2159,7 @@ async function init() {
 
   initSettings();
   initAppWindow();
+  initLibraryLocation();
   initOpds();
   initTransfer();
   await Promise.all([loadStatus(), loadJobs()]);

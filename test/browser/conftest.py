@@ -25,12 +25,13 @@ class Ui:
             lambda m: self.errors.append(f"console: {m.text}") if m.type == "error" else None,
         )
 
-    def open(self, route="library", *, view=None):
+    def open(self, route="library", *, view=None, query=""):
+        """Opens the UI on mock data; [query] adds mock options such as "&bundle"."""
         if view:
             self.page.add_init_script(
                 f"try {{ localStorage.setItem('libView', '{view}') }} catch (e) {{}}"
             )
-        self.page.goto(f"{BASE}/index.html?mock#/{route}")
+        self.page.goto(f"{BASE}/index.html?mock{query}#/{route}")
         if route == "library":
             self.page.wait_for_selector(".lib", state="attached")
 

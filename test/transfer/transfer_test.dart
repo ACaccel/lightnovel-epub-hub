@@ -172,6 +172,20 @@ void main() {
     );
   });
 
+  test('exports only the files the database records', () async {
+    source.file('繁體/甲/甲 第1卷.epub', 'ours');
+    File(p.join(source.library, 'mine.epub')).writeAsStringSync('the user\'s');
+    final zip = await source.transfer.export(files: true);
+    final names = ZipDecoder()
+        .decodeBytes(zip.readAsBytesSync())
+        .files
+        .map((f) => f.name)
+        .where((n) => n.endsWith('.epub'))
+        .toList();
+    expect(names, ['library/繁體/甲/甲 第1卷.epub']);
+    expect(source.transfer.state()['library'], {'count': 1, 'bytes': 4});
+  });
+
   test('an export without files leaves the library alone', () async {
     source.file('繁體/甲/甲 第1卷.epub', 'from source');
     final zip = await source.transfer.export(files: false);

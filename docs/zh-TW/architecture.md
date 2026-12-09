@@ -15,11 +15,11 @@ lightnovel-epub-hub 是一個 Dart 伺服器程序，搭配 SQLite 資料庫、�
 | 書目 | `lib/catalog/` | 各來源的索引器、正規化、搜尋、跨來源作品比對和分卷對齊。 |
 | 探查 | `lib/probe/` | 下載前透過引擎的 `inspect` 指令抽查分卷，並有快取。 |
 | 後處理 | `lib/epub/` | 把引擎產出的原始 EPUB 變成最終檔案，所有來源都走這裡。 |
-| 書庫 | `lib/library/` | 依字體的資料夾配置、檔案位置、字體轉換。 |
+| 書庫 | `lib/library/` | 依字體的資料夾配置、檔案位置、字體轉換，以及書庫資料夾的位置（Windows 版可以搬移）。 |
 | 匯出與匯入 | `lib/transfer/` | 一個 ZIP 裝資料庫快照，可選擇加上書庫檔案；匯入時取代資料列並合併檔案。 |
 | 追蹤與更新檢查 | `lib/follow/`、`lib/update/` | 追蹤作品的新卷或變動；上游版本檢查。 |
 | 網頁介面 | `web/` | 純 JS，無建置步驟。加上 `?mock` 可不啟動後端。 |
-| Windows 版 | `lib/bundle.dart`、`scripts/build-windows.ps1`、`packaging/windows/` | 免安裝資料夾，內含編譯好的執行檔、wenku8 用的內嵌 Python 和 OpenCC。伺服器旁邊有 `bin\job.exe` 時，路徑預設在資料夾內，並強制綁定回環位址。應用程式視窗（`packaging/windows/app/`，C#）以 `bin\server.exe --shell` 在背景啟動伺服器，用 WebView2 顯示介面，並放一個通知區域圖示；關閉 stdin 會停止伺服器，視窗意外結束時，job object 會結束伺服器和它的下載程序。 |
+| Windows 版 | `lib/bundle.dart`、`scripts/build-windows.ps1`、`packaging/windows/` | 免安裝資料夾，內含編譯好的執行檔、wenku8 用的內嵌 Python 和 OpenCC。伺服器旁邊有 `bin\job.exe` 時，路徑預設在資料夾內，並強制綁定回環位址。應用程式視窗（`packaging/windows/app/`，C#）以 `bin\server.exe --shell` 在背景啟動伺服器，用 WebView2 顯示介面，並放一個通知區域圖示；關閉 stdin 會停止伺服器，視窗意外結束時，job object 會結束伺服器和它的下載程序。`/api/status` 回報 `bundle`，介面在這個版本隱藏閱讀器書目；在視窗裡，書庫檔案直接開啟，設定可以選擇書庫資料夾。 |
 
 ## 資料流
 
@@ -78,6 +78,12 @@ lightnovel-epub-hub 是一個 Dart 伺服器程序，搭配 SQLite 資料庫、�
 
 **Windows 視窗是包住同一套網頁介面的小型 WebView2 程式。**
 使用者預期有自己圖示的應用程式視窗，而且能縮到通知區域繼續下載；介面仍維持 Docker 和 Windows 共用一套程式碼。外殼以 Windows 10、11 內建的 .NET Framework 4.8 為目標，使用者不用另外安裝；視窗偏好存在 `data\window.json`，透過 WebView2 訊息傳到設定對話框。放棄的方案：Edge 應用程式模式（圖示是 Edge 的、沒有通知區域圖示、伺服器和視窗的生命週期分開），以及重寫原生介面。
+
+**開啟檔案和選擇資料夾透過視窗程式，不做成 HTTP 端點。**
+伺服器沒有登入，使用者瀏覽器裡開著的任何網站都能對 `127.0.0.1` 送出請求，開檔的端點會讓它們能啟動程式。所以網頁改請 WebView2 外殼處理，外殼只回應來自伺服器網址的頁面，也只開啟存在的 `.epub` 檔案。放棄的方案：`/api/files/<id>/open`。
+
+**Windows 版的書庫位置存在資料庫旁邊，只搬有記錄的檔案。**
+使用者選的資料夾記在 `data\library.json`，不放進 `app.db`，所以匯出檔帶到另一台電腦時，不會指向只存在這台電腦的資料夾。選的資料夾裡可能有使用者自己的書，因此搬移、匯出和清理空資料夾都只處理 `downloads` 有記錄的檔案；目標已有內容不同的同名檔案時不搬，搬移失敗時把檔案全部放回原處。放棄的方案：存在 `kv` 的設定，以及搬移或列出整個資料夾。
 
 **綁定回環位址加 tailnet，不做應用程式登入。**
 服務綁定 `127.0.0.1`（compose 只在回環位址發布連接埠），由 `tailscale serve` 提供給 tailnet，所以存取控制交給網路。放棄的方案：帳號與 session，對單人工具只會增加攻擊面和狀態。把連接埠開到回環位址以外，就失去所有保護。

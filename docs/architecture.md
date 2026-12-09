@@ -15,11 +15,11 @@ lightnovel-epub-hub is one Dart server process with a SQLite database, a static 
 | Catalog | `lib/catalog/` | Per-source indexers, normalization, search, cross-source matching and volume alignment. |
 | Probe | `lib/probe/` | Samples volumes before download through the engines' `inspect` command, with a cache. |
 | Post-processing | `lib/epub/` | Turns raw engine EPUBs into the final file, for every source. |
-| Library | `lib/library/` | Folder layout per script, file placement, script conversion. |
+| Library | `lib/library/` | Folder layout per script, file placement, script conversion, and the library folder's location (movable in the Windows build). |
 | Export and import | `lib/transfer/` | One ZIP with a database snapshot and optionally the library files; an import replaces the rows and merges the files. |
 | Follow and update checks | `lib/follow/`, `lib/update/` | New or changed volumes of followed works; upstream tag check. |
 | Web UI | `web/` | Plain JS, no build step. `?mock` runs it without a backend. |
-| Windows bundle | `lib/bundle.dart`, `scripts/build-windows.ps1`, `packaging/windows/` | A portable folder with compiled executables, an embedded Python for wenku8 and OpenCC. When `bin\job.exe` sits beside the server, paths default to the folder and the bind is forced to loopback. The app window (`packaging/windows/app/`, C#) starts `bin\server.exe --shell` without a console, shows the UI in WebView2 and keeps a tray icon; closing stdin stops the server, and a job object ends the server and its downloads if the window dies. |
+| Windows bundle | `lib/bundle.dart`, `scripts/build-windows.ps1`, `packaging/windows/` | A portable folder with compiled executables, an embedded Python for wenku8 and OpenCC. When `bin\job.exe` sits beside the server, paths default to the folder and the bind is forced to loopback. The app window (`packaging/windows/app/`, C#) starts `bin\server.exe --shell` without a console, shows the UI in WebView2 and keeps a tray icon; closing stdin stops the server, and a job object ends the server and its downloads if the window dies. `/api/status` reports `bundle`, and the UI hides the reader catalog there; in the window, library files open in place and the settings pick the library folder. |
 
 ## Data flow
 
@@ -78,6 +78,12 @@ Unzipping is the whole install: data stays in `data\` beside the program, nothin
 
 **The Windows window is a small WebView2 host around the same web UI.**
 Users expect an app window with its own icon that can keep downloading in the tray, while the UI stays one code base for Docker and Windows. The host targets .NET Framework 4.8, which Windows 10 and 11 include, so users install nothing; its window preferences live in `data\window.json` and reach the settings dialog over WebView2 messages. Rejected: Edge app mode (Edge's icon, no tray, the server's lifetime separate from the window) and a native UI rewrite.
+
+**Opening files and picking folders go through the window, never an HTTP endpoint.**
+The server has no login, and any website open in the user's browser can send requests to `127.0.0.1`, so an endpoint that opens files would let it start programs. The page asks the WebView2 host instead, which only answers pages from the server's address and opens only existing `.epub` files. Rejected: `/api/files/<id>/open`.
+
+**The Windows library folder is stored beside the database, and only recorded files move.**
+`data\library.json` names a folder the user chose; it is not in `app.db`, so an export taken to another computer never points at a folder that exists only on this one. A chosen folder may hold the user's other books, so moving, exporting and pruning touch only the files `downloads` records, a different file already at the target stops the move, and a failed move puts every file back. Rejected: a setting row in `kv`, and moving or listing the whole folder tree.
 
 **Loopback bind plus tailnet instead of an app login.**
 The service binds to `127.0.0.1` (compose publishes the port on loopback only) and `tailscale serve` exposes it to the tailnet, so access control is the network's. Rejected: accounts and sessions, which add attack surface and state for a single-user tool. Exposing the port beyond loopback removes all protection.

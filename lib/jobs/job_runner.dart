@@ -7,6 +7,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import '../db.dart';
 import '../epub/quality.dart';
+import '../library/location.dart';
 import '../library/placement.dart';
 import '../sources/sources.dart';
 import 'job_protocol.dart';
@@ -66,7 +67,14 @@ class JobRunner {
   /// cancelled jobs say nothing about the site.
   final void Function(String source, String? error)? onFinished;
 
+  /// Where finished files go; jobs wait while it is unavailable or moving.
+  final LibraryLocation library;
+
+  /// How often a queue held for an unavailable library looks again.
+  final Duration libraryRetry;
+
   final Map<String, _Running> _running = {};
+  Timer? _waitForLibrary;
 
   JobRunner(
     this.db, {
@@ -75,9 +83,11 @@ class JobRunner {
     required this.engineDir,
     this.keepJobDirs = const Duration(days: 7),
     this.onFinished,
-  });
+    LibraryLocation? library,
+    this.libraryRetry = const Duration(seconds: 30),
+  }) : library = library ?? LibraryLocation(dataDir);
 
-  String get libraryDir => p.join(dataDir, 'library');
+  String get libraryDir => library.dir;
   String jobDir(int id) => p.join(dataDir, 'jobs', '$id');
   String logPath(int id) => p.join(jobDir(id), 'job.log');
 
@@ -254,10 +264,25 @@ class JobRunner {
   }
 
   /// Starts the next queued job of every source that has none running.
+  /// Starts queued jobs that can run now.
+  void resume() => _pump();
+
   void _pump() {
     final queued = db.select(
       "SELECT * FROM jobs WHERE status = 'queued' ORDER BY queue_pos, id",
     );
+    if (queued.isEmpty) return;
+    // A library on a drive that is not plugged in: keep the queue and look
+    // again shortly. A move ends with resume().
+    if (!library.ready) {
+      if (!library.moving) {
+        _waitForLibrary ??= Timer(libraryRetry, () {
+          _waitForLibrary = null;
+          _pump();
+        });
+      }
+      return;
+    }
     for (final row in queued) {
       final source = row['source'] as String;
       if (_running.containsKey(source)) continue;

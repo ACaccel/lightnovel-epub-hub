@@ -17,6 +17,7 @@ import 'package:lightnovel_epub_hub/probe/probe_service.dart';
 import 'package:lightnovel_epub_hub/probe/probe_store.dart';
 import 'package:lightnovel_epub_hub/text/display_text.dart';
 import 'package:lightnovel_epub_hub/transfer/transfer.dart';
+import 'package:lightnovel_epub_hub/library/location.dart';
 import 'package:lightnovel_epub_hub/update/upstream_check.dart';
 import 'package:lightnovel_epub_hub/web/api.dart';
 import 'package:path/path.dart' as p;
@@ -1376,5 +1377,137 @@ void main() {
     );
     final s = await json('GET', '/api/status');
     expect((s['upstream'] as Map)['updateAvailable'], true);
+  });
+
+  test('the service has a fixed library folder', () async {
+    final s = await json('GET', '/api/status');
+    expect(s['bundle'], false);
+    expect(s.containsKey('library'), isFalse);
+    await json('GET', '/api/library/location', status: 404);
+    await json(
+      'POST',
+      '/api/library/location',
+      body: {'dir': p.join(tmp.path, 'x')},
+      status: 404,
+    );
+  });
+
+  group('Windows build', () {
+    late LibraryLocation library;
+
+    setUp(() {
+      library = LibraryLocation(tmp.path, configurable: true);
+      runner = JobRunner(
+        db,
+        dataDir: tmp.path,
+        command: const JobCommand('false'),
+        engineDir: (_) => null,
+        library: library,
+      );
+      api = Api(
+        db: db,
+        dataDir: tmp.path,
+        indexers: api.indexers,
+        engines: api.engines,
+        runner: runner,
+        follows: api.follows,
+        upstream: api.upstream,
+        probes: api.probes,
+        transfer: Transfer(
+          db,
+          dataDir: tmp.path,
+          busy: () => runner.busy,
+          afterImport: () async {},
+          library: library,
+        ),
+        health: api.health,
+        display: api.display,
+        bundle: true,
+      );
+    });
+
+    test('status reports the library folder', () async {
+      final s = await json('GET', '/api/status');
+      expect(s['bundle'], true);
+      expect(s['library'], {
+        'dir': p.join(tmp.path, 'library'),
+        'defaultDir': p.join(tmp.path, 'library'),
+        'available': true,
+        'moving': null,
+        'error': null,
+      });
+    });
+
+    test('moves the library to a chosen folder', () async {
+      final id = addDownload();
+      final to = p.join(tmp.path, 'books');
+      final started = await json(
+        'POST',
+        '/api/library/location',
+        body: {'dir': to},
+      );
+      expect(started['moving'], isNotNull);
+      Map<String, Object?> state = started;
+      for (var i = 0; i < 200 && state['moving'] != null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+        state = await json('GET', '/api/library/location');
+      }
+      expect(state['dir'], to);
+      expect(state['error'], isNull);
+      final res = await call('GET', '/files/$id');
+      expect(res.statusCode, 200);
+      expect(await res.readAsString(), 'epub:繁體/书/书 第1卷.epub');
+      final books = (await json('GET', '/api/library'))['books'] as List;
+      expect(
+        ((books.single as Map)['files'] as List).single['path'],
+        '繁體/书/书 第1卷.epub',
+      );
+    });
+
+    test('refuses a relative folder', () async {
+      final r = await json(
+        'POST',
+        '/api/library/location',
+        body: {'dir': 'books'},
+        status: 400,
+      );
+      expect(r['error'], contains('完整'));
+    });
+
+    test('keeps records while the library folder is away', () async {
+      final id = addDownload();
+      File(
+        p.join(tmp.path, 'library.json'),
+      ).writeAsStringSync(jsonEncode({'dir': p.join(tmp.path, 'unplugged')}));
+      final away = LibraryLocation(tmp.path, configurable: true);
+      runner = JobRunner(
+        db,
+        dataDir: tmp.path,
+        command: const JobCommand('false'),
+        engineDir: (_) => null,
+        library: away,
+      );
+      api = Api(
+        db: db,
+        dataDir: tmp.path,
+        indexers: api.indexers,
+        engines: api.engines,
+        runner: runner,
+        follows: api.follows,
+        upstream: api.upstream,
+        probes: api.probes,
+        transfer: api.transfer,
+        health: api.health,
+        display: api.display,
+        bundle: true,
+      );
+      final s = await json('GET', '/api/status');
+      expect((s['library'] as Map)['available'], false);
+      await json('DELETE', '/api/library/$id', status: 409);
+      expect(
+        db.select('SELECT 1 FROM downloads WHERE id = ?', [id]),
+        hasLength(1),
+      );
+    });
   });
 }

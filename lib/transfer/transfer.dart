@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../db.dart';
+import '../library/location.dart';
 
 /// Identifies an export archive; [_version] changes only when the archive
 /// layout does, not with the database schema.
@@ -50,6 +51,10 @@ class Transfer {
   /// its content (the job queue, derived keys, quality analysis).
   final Future<void> Function() afterImport;
 
+  /// Where the library files are; only the files the database records are
+  /// exported, since a chosen folder may hold other books.
+  final LibraryLocation library;
+
   bool _working = false;
 
   Transfer(
@@ -57,9 +62,10 @@ class Transfer {
     required this.dataDir,
     required this.busy,
     required this.afterImport,
-  });
+    LibraryLocation? library,
+  }) : library = library ?? LibraryLocation(dataDir);
 
-  String get libraryDir => p.join(dataDir, 'library');
+  String get libraryDir => library.dir;
   String get _workDir => p.join(dataDir, 'transfer');
   String get _uploadPath => p.join(_workDir, 'upload.zip');
   String get _stagedDbPath => p.join(_workDir, 'staged.db');
@@ -261,7 +267,16 @@ class Transfer {
     if (busy()) {
       throw const TransferException('有下載正在進行，請等它完成或取消後再試', conflict: true);
     }
+    if (library.moving) {
+      throw const TransferException('書庫正在搬移，請等它完成後再試', conflict: true);
+    }
+    if (!library.available) {
+      throw const TransferException('書庫位置無法使用，請先接上它所在的磁碟', conflict: true);
+    }
   }
+
+  /// True while an import is being applied or undone.
+  bool get working => _working;
 
   /// Validates the uploaded archive and extracts its database.
   Map<String, Object?> _inspect() {
@@ -407,7 +422,7 @@ class Transfer {
         removed++;
       }
     }
-    if (paths.isNotEmpty) _pruneEmptyDirs(Directory(libraryDir));
+    _pruneEmptyParents(paths);
     return removed;
   }
 
@@ -501,15 +516,14 @@ class Transfer {
     return p.joinAll(parts);
   }
 
-  List<String> _libraryFiles() {
-    final dir = Directory(libraryDir);
-    if (!dir.existsSync()) return const [];
-    return [
-      for (final f in dir.listSync(recursive: true).whereType<File>())
-        if (f.path.toLowerCase().endsWith('.epub'))
-          p.relative(f.path, from: libraryDir),
-    ]..sort();
-  }
+  /// Recorded library files that exist, as native relative paths.
+  List<String> _libraryFiles() => [
+    for (final r in db.select(
+      'SELECT DISTINCT file_path FROM downloads ORDER BY file_path',
+    ))
+      if (File(p.join(libraryDir, r['file_path'] as String)).existsSync())
+        p.joinAll(p.posix.split(r['file_path'] as String)),
+  ];
 
   Map<String, int> _libraryStats() {
     var count = 0, bytes = 0;
@@ -520,11 +534,17 @@ class Transfer {
     return {'count': count, 'bytes': bytes};
   }
 
-  static void _pruneEmptyDirs(Directory dir) {
-    if (!dir.existsSync()) return;
-    for (final sub in dir.listSync().whereType<Directory>()) {
-      _pruneEmptyDirs(sub);
-      if (sub.listSync().isEmpty) sub.deleteSync();
+  /// Removes the folders of [paths] left empty, never the library root or
+  /// folders the library did not create.
+  void _pruneEmptyParents(List<String> paths) {
+    for (final rel in paths) {
+      var dir = p.dirname(p.join(libraryDir, rel));
+      while (p.isWithin(libraryDir, dir)) {
+        final d = Directory(dir);
+        if (!d.existsSync() || d.listSync().isNotEmpty) break;
+        d.deleteSync();
+        dir = p.dirname(dir);
+      }
     }
   }
 

@@ -119,6 +119,22 @@
   // `?mock&down=wenku8` shows that source as failing, since midnight UTC so
   // a reload keeps the same warning.
   const down = new URLSearchParams(location.search).get('down');
+
+  // `?mock&bundle` answers as the Windows build; `&away` puts its library
+  // folder on a drive that is not plugged in.
+  const params = new URLSearchParams(location.search);
+  const bundle = params.has('bundle');
+  const library = { dir: 'C:\\輕小說 EPUB 匯流站\\data\\library', defaultDir: 'C:\\輕小說 EPUB 匯流站\\data\\library', available: !params.has('away'), moving: null, error: null };
+  let libraryMove = null;
+  function libraryState() {
+    if (libraryMove) {
+      const done = Math.min(libraryMove.total, Math.floor((now() - libraryMove.at) / 100));
+      library.moving = { to: libraryMove.to, done, total: libraryMove.total };
+      if (done >= libraryMove.total) { library.dir = libraryMove.to; library.moving = null; libraryMove = null; }
+    }
+    return library;
+  }
+  const filePath = (f) => `${f.variant === 'tw' ? '繁體' : '简体'}/${f.bookTitle}/${f.bookTitle} ${f.volumes.join('、')}.epub`;
   const mockHealth = () => Object.fromEntries(Object.keys(LABELS).map((src) => [src, src === down
     ? { ok: false, since: iso(Math.floor(t0 / 86400000) * 86400000), reason: 'HTTP 503 Service Unavailable', checkedAt: iso(t0) }
     : { ok: true, since: null, checkedAt: iso(t0) }]));
@@ -142,7 +158,16 @@
       return json({
         indexes: { bilinovel: index, wenku8: wenkuIndex }, sources: LABELS, health: mockHealth(), upstream: { current: 'a1b2c3d', latest: 'e4f5a6b', updateAvailable: true, checkedAt: iso(now()) }, settings,
         counts: { activeJobs: jobs.filter((j) => j.status === 'queued' || j.status === 'running').length, followUpdates: [...follows.values()].filter((f) => f.hasUpdate).length },
+        bundle, ...(bundle ? { library: libraryState() } : {}),
       });
+    }
+    if (p === '/api/library/location') {
+      if (!bundle) return err('找不到這個 API', 404);
+      if (method === 'POST') {
+        if (!/^[A-Za-z]:\\/.test(body.dir || '')) return err('請輸入完整的資料夾路徑，例如 D:\\輕小說');
+        libraryMove = { to: body.dir, total: files.length, at: now() };
+      }
+      return json(libraryState());
     }
     if (p === '/api/settings' && method === 'PUT') { settings = { ...settings, ...body }; return json(settings); }
     if (p === '/api/search') {
@@ -249,7 +274,7 @@
         if (!by.has(key)) by.set(key, { key, script: f.variant, refs: [], source: 'bilinovel', bookId: b?.id, bookTitle: f.bookTitle, author: b?.author ?? null, cover: b?.cover, files: [] });
         const ref = `${f.source}:${f.bookId}`;
         if (!by.get(key).refs.includes(ref)) by.get(key).refs.push(ref);
-        by.get(key).files.push({ id: f.id, source: f.source, sourceLabel: LABELS[f.source], volumes: f.volumes, variant: f.variant, merged: f.merged, size: f.size, createdAt: f.createdAt, url: f.url, quality: f.quality ?? null });
+        by.get(key).files.push({ id: f.id, source: f.source, sourceLabel: LABELS[f.source], volumes: f.volumes, variant: f.variant, merged: f.merged, size: f.size, createdAt: f.createdAt, path: filePath(f), url: f.url, quality: f.quality ?? null });
       }
       return json({ books: [...by.values()] });
     }

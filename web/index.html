@@ -36,6 +36,7 @@
 </header>
 
 <div id="health-banner" class="banner danger" role="alert" hidden></div>
+<div id="library-banner" class="banner danger" role="alert" hidden></div>
 <div id="banner" class="banner" hidden></div>
 
 <main id="main">
@@ -59,9 +60,24 @@
       <label class="switch"><input type="checkbox" id="set-close-to-tray"><span>關閉視窗時縮到通知區域</span></label>
       <p class="muted small">下載會在背景繼續，從通知區域的圖示開啟或結束。取消勾選時，關閉視窗就結束程式。</p>
     </div>
-    <h2 class="dlg-sec">閱讀器書目（OPDS）</h2>
-    <p class="muted small">在 Readest、KOReader 等閱讀器加入這個網址，就能直接瀏覽書庫並下載。</p>
-    <div class="opds-row"><code id="opds-url"></code><button type="button" class="btn small" id="btn-opds-copy">複製</button></div>
+    <div id="library-sec" hidden>
+      <h2 class="dlg-sec">書庫位置</h2>
+      <div class="opds-row"><code id="library-dir"></code></div>
+      <p class="muted small">下載的檔案存在這裡。更改位置時，書庫的檔案會一起搬過去；資料夾裡原有的其他檔案不受影響。</p>
+      <div class="library-move">
+        <input type="text" id="library-input" placeholder="例如 D:\輕小說" spellcheck="false" aria-label="新的書庫位置" hidden>
+        <button type="button" class="btn small" id="btn-library-pick" hidden>選擇資料夾…</button>
+        <button type="button" class="btn small" id="btn-library-move" hidden>搬移</button>
+        <button type="button" class="btn link small" id="btn-library-default" hidden>改回預設位置</button>
+      </div>
+      <progress id="library-progress" max="1" hidden></progress>
+      <p id="library-msg" class="small" hidden></p>
+    </div>
+    <div id="opds-sec">
+      <h2 class="dlg-sec">閱讀器書目（OPDS）</h2>
+      <p class="muted small">在 Readest、KOReader 等閱讀器加入這個網址，就能直接瀏覽書庫並下載。</p>
+      <div class="opds-row"><code id="opds-url"></code><button type="button" class="btn small" id="btn-opds-copy">複製</button></div>
+    </div>
     <h2 class="dlg-sec">搬移資料</h2>
     <p class="muted small">匯出追蹤、手動對應、設定和下載紀錄，到另一台電腦匯入。</p>
     <label class="switch"><input type="checkbox" id="export-files"><span>包含書庫檔案<span id="export-size" class="muted"></span></span></label>

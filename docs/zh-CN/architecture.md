@@ -15,11 +15,11 @@ lightnovel-epub-hub 是一个 Dart 服务器进程，搭配 SQLite 数据库、�
 | 书目 | `lib/catalog/` | 各来源的索引器、规范化、搜索、跨来源作品比对和分卷对齐。 |
 | 探查 | `lib/probe/` | 下载前通过引擎的 `inspect` 命令抽查分卷，并有缓存。 |
 | 后处理 | `lib/epub/` | 把引擎产出的原始 EPUB 变成最终文件，所有来源都走这里。 |
-| 书库 | `lib/library/` | 依字体的文件夹配置、文件位置、字体转换。 |
+| 书库 | `lib/library/` | 依字体的文件夹配置、文件位置、字体转换，以及书库文件夹的位置（Windows 版可以搬移）。 |
 | 导出与导入 | `lib/transfer/` | 一个 ZIP 装数据库快照，可选择加上书库文件；导入时替换数据行并合并文件。 |
 | 追踪与更新检查 | `lib/follow/`、`lib/update/` | 追踪作品的新卷或变动；上游版本检查。 |
 | 网页界面 | `web/` | 纯 JS，无构建步骤。加上 `?mock` 可不启动后端。 |
-| Windows 版 | `lib/bundle.dart`、`scripts/build-windows.ps1`、`packaging/windows/` | 免安装文件夹，内含编译好的可执行文件、wenku8 用的内嵌 Python 和 OpenCC。服务器旁边有 `bin\job.exe` 时，路径默认在文件夹内，并强制绑定回环地址。应用程序窗口（`packaging/windows/app/`，C#）以 `bin\server.exe --shell` 在后台启动服务器，用 WebView2 显示界面，并放一个通知区域图标；关闭 stdin 会停止服务器，窗口意外结束时，job object 会结束服务器和它的下载进程。 |
+| Windows 版 | `lib/bundle.dart`、`scripts/build-windows.ps1`、`packaging/windows/` | 免安装文件夹，内含编译好的可执行文件、wenku8 用的内嵌 Python 和 OpenCC。服务器旁边有 `bin\job.exe` 时，路径默认在文件夹内，并强制绑定回环地址。应用程序窗口（`packaging/windows/app/`，C#）以 `bin\server.exe --shell` 在后台启动服务器，用 WebView2 显示界面，并放一个通知区域图标；关闭 stdin 会停止服务器，窗口意外结束时，job object 会结束服务器和它的下载进程。`/api/status` 报告 `bundle`，界面在这个版本隐藏阅读器书目；在窗口里，书库文件直接打开，设置可以选择书库文件夹。 |
 
 ## 数据流
 
@@ -78,6 +78,12 @@ lightnovel-epub-hub 是一个 Dart 服务器进程，搭配 SQLite 数据库、�
 
 **Windows 窗口是包住同一套网页界面的小型 WebView2 程序。**
 用户预期有自己图标的应用程序窗口，而且能缩到通知区域继续下载；界面仍维持 Docker 和 Windows 共用一套代码。外壳以 Windows 10、11 内置的 .NET Framework 4.8 为目标，用户不用另外安装；窗口偏好设置存在 `data\window.json`，通过 WebView2 消息传到设置对话框。放弃的方案：Edge 应用程序模式（图标是 Edge 的、没有通知区域图标、服务器和窗口的生命周期分开），以及重写原生界面。
+
+**打开文件和选择文件夹通过窗口程序，不做成 HTTP 端点。**
+服务器没有登录，用户浏览器里开着的任何网站都能对 `127.0.0.1` 发出请求，打开文件的端点会让它们能启动程序。所以网页改请 WebView2 外壳处理，外壳只响应来自服务器网址的页面，也只打开存在的 `.epub` 文件。放弃的方案：`/api/files/<id>/open`。
+
+**Windows 版的书库位置存在数据库旁边，只搬有记录的文件。**
+用户选的文件夹记在 `data\library.json`，不放进 `app.db`，所以导出文件带到另一台电脑时，不会指向只存在这台电脑的文件夹。选的文件夹里可能有用户自己的书，因此搬移、导出和清理空文件夹都只处理 `downloads` 有记录的文件；目标已有内容不同的同名文件时不搬，搬移失败时把文件全部放回原处。放弃的方案：存在 `kv` 的设置，以及搬移或列出整个文件夹。
 
 **绑定回环地址加 tailnet，不做应用程序登录。**
 服务绑定 `127.0.0.1`（compose 只在回环地址发布端口），由 `tailscale serve` 提供给 tailnet，所以访问控制交给网络。放弃的方案：帐号与 session，对单人工具只会增加攻击面和状态。把端口开到回环地址以外，就失去所有保护。

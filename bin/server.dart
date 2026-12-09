@@ -10,6 +10,7 @@ import 'package:lightnovel_epub_hub/engines/engine.dart';
 import 'package:lightnovel_epub_hub/follow/follow_checker.dart';
 import 'package:lightnovel_epub_hub/health/source_health.dart';
 import 'package:lightnovel_epub_hub/jobs/job_runner.dart';
+import 'package:lightnovel_epub_hub/library/location.dart';
 import 'package:lightnovel_epub_hub/library/quality_backfill.dart';
 import 'package:lightnovel_epub_hub/library/script_layout.dart';
 import 'package:lightnovel_epub_hub/probe/probe_service.dart';
@@ -126,12 +127,19 @@ Future<void> main(List<String> args) async {
   Directory.current = p.join(config.dataDir, 'logs');
 
   final db = openAppDatabase(p.join(config.dataDir, 'app.db'));
-  // Before any job starts, so new files and old ones share one layout.
-  final moved = await migrateLibraryLayout(
-    db,
-    p.join(config.dataDir, 'library'),
+  final library = LibraryLocation(
+    config.dataDir,
+    configurable: windowsBundleRoot != null,
   );
-  if (moved > 0) stdout.writeln('Moved $moved library files into 繁體/ and 简体/');
+  if (!library.available) {
+    stderr.writeln('Library folder ${library.dir} is unavailable');
+  } else {
+    // Before any job starts, so new files and old ones share one layout.
+    final moved = await migrateLibraryLayout(db, library.dir);
+    if (moved > 0) {
+      stdout.writeln('Moved $moved library files into 繁體/ and 简体/');
+    }
+  }
   final engines = EngineRegistry.load(config.enginesDir);
   final httpClient = http.Client();
 
@@ -180,7 +188,9 @@ Future<void> main(List<String> args) async {
     command: config.jobCommand,
     engineDir: (source) => engines.forSource(source)?.dir,
     onFinished: (source, error) => health.report(source, error: error),
+    library: library,
   )..start();
+  library.onMoveEnded = runner.resume;
   final probes = ProbeService(
     store: ProbeStore(db),
     inspect: (source, id, volumes) =>
@@ -206,6 +216,7 @@ Future<void> main(List<String> args) async {
     db,
     dataDir: config.dataDir,
     busy: () => runner.busy,
+    library: library,
     afterImport: () async {
       runner.start();
       await refreshCatalogKeys(db);
@@ -223,6 +234,7 @@ Future<void> main(List<String> args) async {
     probes: probes,
     transfer: transfer,
     health: health,
+    bundle: windowsBundleRoot != null,
   );
 
   final opds = Opds(
