@@ -25,6 +25,8 @@ sudo tailscale serve --bg --https=8445 http://127.0.0.1:8445
 
 CI（`.github/workflows/ci.yml`）在每次 push 時執行 [AGENTS.md](../../AGENTS.md) 列出的檢查並建置映像檔，但 smoke test 加上 `--offline`：網站可能封鎖 GitHub 代管的執行環境，所以實際查書只在這裡跑。
 
+compose 服務以丟棄所有 capabilities、`no-new-privileges`、2 GB 記憶體上限、最多 512 個行程的方式執行；大型工作被終止時，到 `compose.yaml` 調高 `mem_limit`。健康檢查用映像檔裡的 `python3` 呼叫 `/api/status`（映像檔沒有 curl），伺服器有回應時 `docker ps` 顯示 `healthy`；與 LCM 的判斷一致，來源失效不會讓它變成 unhealthy。設定在下次 `docker compose up -d` 生效。
+
 重啟會中斷執行中的下載。服務回來後，下載會從第一個未完成的卷繼續；合併成單一檔案的工作則整本重下。需要的話，請在佇列閒置時部署，或先全部暫停下載（暫停在重啟後仍然有效）。
 
 ## 資料
@@ -109,7 +111,7 @@ scripts/update.sh bilinovel v0.2.53   # 或：scripts/update.sh wenku8 <commit>
 git push
 ```
 
-`update.sh` 會鎖定新版本、建置候選映像檔、跑 smoke test，通過後才切換執行中的服務（上述步驟 3 到 5）並 commit 鎖定結果。任何一步失敗，就還原鎖定並保持服務不動。上游改了介面時，只改該引擎的轉接程式（[engines.md](engines.md)）。
+Python 引擎的 ref 必須是完整的 40 位十六進位 commit。`update.sh` 會鎖定新版本、建置候選映像檔、跑 smoke test，通過後才切換執行中的服務（上述步驟 3 到 5）並 commit 鎖定結果。Dart 引擎升級時，還會先在工具鏈映像檔裡執行 `dart analyze` 和 `dart test`。切換會重啟服務，所以 `/api/jobs` 列出執行中的下載時，腳本會停下來（排隊和暫停的下載重啟後會保留）；請等它完成，或加上 `--force`（`scripts/update.sh --force <engine> <ref>`）。`JOBS_URL` 可指定其他檢查位址。任何一步失敗，就還原鎖定並保持服務不動。上游改了介面時，只改該引擎的轉接程式（[engines.md](engines.md)）。
 
 ## 復原
 

@@ -25,6 +25,8 @@ Deploying a new version without downtime risk:
 
 CI (`.github/workflows/ci.yml`) runs the checks in [AGENTS.md](../AGENTS.md) on every push and builds the image, but smoke-tests it with `--offline`: the sites may block hosted runners, so the live lookups only run here.
 
+The compose service runs with all capabilities dropped, `no-new-privileges`, a 2 GB memory limit and 512 processes at most; raise `mem_limit` in `compose.yaml` if a large job is killed. Its health check calls `/api/status` with the image's `python3` (the image has no curl), so `docker ps` shows `healthy` once the server answers; as with LCM, a failing source does not make it unhealthy. The settings apply at the next `docker compose up -d`.
+
 A restart interrupts running downloads. They resume at the first unfinished volume when the service is back; a job that merges volumes into one file starts over. Deploy when the queue is idle if that matters, or pause all downloads first (the pause outlasts the restart).
 
 ## Data
@@ -109,7 +111,7 @@ scripts/update.sh bilinovel v0.2.53   # or: scripts/update.sh wenku8 <commit>
 git push
 ```
 
-`update.sh` pins the new ref, builds a candidate, runs the smoke test, and only then swaps the running service (steps 3 to 5 above) and commits the pin. If a step fails it restores the pin and leaves the service alone. If upstream changed its API, fix only that engine's adapter ([engines.md](engines.md)).
+The Python engine's ref must be the full 40-hex commit. `update.sh` pins the new ref, builds a candidate, runs the smoke test, and only then swaps the running service (steps 3 to 5 above) and commits the pin. A Dart engine bump also runs `dart analyze` and `dart test` in the toolchain image first. The swap restarts the service, so the script stops while `/api/jobs` lists a running download (queued and paused ones survive the restart); wait for it or pass `--force` (`scripts/update.sh --force <engine> <ref>`). `JOBS_URL` points the check at another address. If a step fails it restores the pin and leaves the service alone. If upstream changed its API, fix only that engine's adapter ([engines.md](engines.md)).
 
 ## Recovery
 

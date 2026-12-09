@@ -1,14 +1,22 @@
 #!/usr/bin/env bash
 # Pins an engine's upstream to a new ref, builds and smoke-tests a candidate
 # image (every engine's selftest and a live lookup), and only then swaps it
-# in and commits the pin. See docs/engines.md.
+# in and commits the pin. A Dart engine bump also has to pass dart analyze and
+# dart test first. The swap restarts the service, so it is refused while
+# downloads are queued, running or paused unless --force is given.
+# See docs/engines.md.
 #   scripts/update.sh bilinovel v0.2.53     # Dart engine: tag in pubspec.yaml
-#   scripts/update.sh wenku8 <commit>       # Python engine: ref in engine.json
+#   scripts/update.sh wenku8 <commit>       # Python engine: 40-hex commit in engine.json
+#   scripts/update.sh --force <engine> <ref>
 set -euo pipefail
 
-engine="${1:?usage: scripts/update.sh <engine> <ref>}"
-ref="${2:?usage: scripts/update.sh <engine> <ref>}"
+usage="usage: scripts/update.sh [--force] <engine> <ref>"
+force=0
+if [[ "${1:-}" == --force ]]; then force=1; shift; fi
+engine="${1:?$usage}"
+ref="${2:?$usage}"
 cd "$(dirname "$(readlink -f "$0")")/.."
+jobs_url="${JOBS_URL:-http://127.0.0.1:8445/api/jobs}"
 
 manifest="engines/$engine/engine.json"
 [[ -f "$manifest" ]] || { echo "error: no engine '$engine' ($manifest missing)" >&2; exit 64; }
@@ -21,7 +29,7 @@ case "$runtime" in
     current="$(sed -n 's/^      ref: \(v[0-9.]*\)$/\1/p' pubspec.yaml)"
     ;;
   python)
-    [[ "$ref" =~ ^[0-9A-Za-z._/-]+$ ]] || { echo "error: invalid ref" >&2; exit 64; }
+    [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || { echo "error: ref must be a full 40-hex commit" >&2; exit 64; }
     pinned=("$manifest")
     current="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["upstream"]["ref"])' "$manifest")"
     ;;
@@ -34,14 +42,43 @@ if [[ -n "$(git status --porcelain -- "${pinned[@]}")" ]]; then
 fi
 [[ "$current" == "$ref" ]] && { echo "$engine already on $ref"; exit 0; }
 
+# The dev image runs the Dart steps below; it must build on the same Dart base
+# as the production image.
+base_of() { sed -n 's/^FROM \(dart:[^ ]*\).*/\1/p' "$1" | head -1; }
+[[ -n "$(base_of Dockerfile)" && "$(base_of Dockerfile)" == "$(base_of docker/dev.Dockerfile)" ]] \
+  || { echo "error: Dockerfile and docker/dev.Dockerfile use different Dart bases" >&2; exit 1; }
+
+# Fails while the running service has queued, running or paused downloads: the
+# swap restarts it. A service that does not answer has nothing to protect.
+check_idle() {
+  (( force )) && return 0
+  local body running
+  # Queued and paused jobs survive a restart; only a running one is cut off.
+  body="$(curl -fsS --max-time 5 "$jobs_url" 2>/dev/null)" || return 0
+  running="$(python3 -c 'import json,sys; print(sum(j["status"] == "running" for j in json.load(sys.stdin)["jobs"]))' <<<"$body")"
+  if [[ "$running" != 0 ]]; then
+    echo "error: a download is running; the restart would interrupt it (--force overrides)" >&2
+    return 1
+  fi
+}
+
+check_idle || exit 1
+
 restore() { git checkout -- "${pinned[@]}"; echo "update aborted; $engine still on $current" >&2; }
 trap restore ERR
 
 echo "==> $engine: $current -> $ref"
 if [[ "$runtime" == dart ]]; then
   sed -i "s/^      ref: $current\$/      ref: $ref/" pubspec.yaml
-  docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e PUB_CACHE=/app/.dart_tool/pub-cache \
-    -v "$PWD":/app -w /app dart:stable dart pub get >/dev/null
+  docker build -q -t lightnovel-epub-hub-dev -f docker/dev.Dockerfile docker >/dev/null
+  dart_run() {
+    docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e PUB_CACHE=/app/.dart_tool/pub-cache \
+      -v "$PWD":/app -w /app lightnovel-epub-hub-dev dart "$@"
+  }
+  dart_run pub get >/dev/null
+  echo "==> analyze and test"
+  dart_run analyze
+  dart_run test
 else
   python3 - "$manifest" "$ref" <<'PY'
 import json, sys
@@ -58,6 +95,7 @@ docker build -q -t lightnovel-epub-hub:candidate . >/dev/null
 echo "==> smoke test"
 docker run --rm --read-only --tmpfs /tmp lightnovel-epub-hub:candidate /app/bin/smoke
 
+check_idle
 echo "==> switching service"
 if docker image inspect lightnovel-epub-hub:current >/dev/null 2>&1; then
   docker tag lightnovel-epub-hub:current lightnovel-epub-hub:previous

@@ -47,8 +47,11 @@ RUN set -e; mkdir -p /app/engines; \
 # Each launcher in bin/ loads its AOT snapshot from ../lib/.
 # Same Debian release as the dart image so the AOT binaries' glibc matches.
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+# The dart sqlite3 package opens the unversioned libsqlite3.so, which only
+# the -dev package ships; the symlink replaces it.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates opencc libsqlite3-dev python3 \
+    && apt-get install -y --no-install-recommends ca-certificates opencc libsqlite3-0 python3 \
+    && ln -s "$(ls /usr/lib/*/libsqlite3.so.0)" "$(dirname "$(ls /usr/lib/*/libsqlite3.so.0)")/libsqlite3.so" \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/ /app/
 COPY --from=engines-python /app/engines/ /app/engines/

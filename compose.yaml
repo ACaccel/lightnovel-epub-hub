@@ -12,3 +12,25 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+    # The service needs no privileges: it listens above 1024 as uid 1000 and
+    # writes only to /data and /tmp.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # Ceilings against a runaway job; normal use stays far below them.
+    mem_limit: 2g
+    pids_limit: 512
+    # The image has no curl; python3 is there for the wenku8 engine. The
+    # endpoint answers 200 even when a source is down (see docs/operations.md,
+    # "Monitoring"), so this only tells whether the server itself responds.
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8445/api/status', timeout=5)
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
