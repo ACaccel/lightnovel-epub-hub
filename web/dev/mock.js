@@ -79,6 +79,7 @@
     { id: 2, source: 'bilinovel', sourceLabel: '嗶哩輕小說', bookId: books[2].id, bookTitle: books[2].title, volumes: ['第1卷', '第2卷'], merge: true, traditional: false, origin: 'follow', status: 'failed', progressDone: 3, progressTotal: 20, currentLabel: '', message: '站台回應逾時（請稍後再試）', createdAt: iso(t0 - 3600e3), startedAt: iso(t0 - 3590e3), finishedAt: iso(t0 - 3500e3) },
   ];
   let nextJob = 3;
+  let queuePaused = false;
   const files = [
     { id: 11, source: 'wenku8', bookId: books[1].id, bookTitle: books[1].title, volumes: ['第1卷'], variant: 'tw', merged: false, size: 3400000, createdAt: iso(t0 - 7100e3), url: '/files/11', quality: { editions: ['fan'], sources: ['百度貼吧'], images: 6, missingImages: 2 } },
     { id: 12, source: 'bilinovel', bookId: books[1].id, bookTitle: books[1].title, volumes: ['第1卷'], variant: 'original', merged: false, size: 3100000, createdAt: iso(t0 - 7100e3), url: '/files/12' },
@@ -101,7 +102,7 @@
 
   // One job runs at a time, in queue order: one chapter per 400 ms after a 1.5 s queue delay.
   function tickJobs() {
-    if (!jobs.some((j) => j.status === 'running')) {
+    if (!queuePaused && !jobs.some((j) => j.status === 'running')) {
       const next = jobs.filter((j) => j.status === 'queued' && now() - Date.parse(j.createdAt) >= 1500).sort(queueOrder)[0];
       if (next) { next.status = 'running'; next.startedAt = iso(now()); }
     }
@@ -157,7 +158,7 @@
       tickJobs();
       return json({
         indexes: { bilinovel: index, wenku8: wenkuIndex }, sources: LABELS, health: mockHealth(), upstream: { current: 'a1b2c3d', latest: 'e4f5a6b', updateAvailable: true, checkedAt: iso(now()) }, settings,
-        counts: { activeJobs: jobs.filter((j) => j.status === 'queued' || j.status === 'running').length, followUpdates: [...follows.values()].filter((f) => f.hasUpdate).length },
+        counts: { activeJobs: jobs.filter((j) => ['queued', 'running', 'paused'].includes(j.status)).length, followUpdates: [...follows.values()].filter((f) => f.hasUpdate).length },
         bundle, ...(bundle ? { library: libraryState() } : {}),
       });
     }
@@ -225,8 +226,8 @@
     }
     if (p === '/api/jobs') {
       tickJobs();
-      const rank = (j) => (j.status === 'running' ? 0 : j.status === 'queued' ? 1 : 2);
-      return json({ jobs: [...jobs].sort((a, b) => rank(a) - rank(b) || (rank(a) < 2 ? queueOrder(a, b) : b.id - a.id)) });
+      const rank = (j) => (j.status === 'running' ? 0 : j.status === 'queued' || j.status === 'paused' ? 1 : 2);
+      return json({ jobs: [...jobs].sort((a, b) => rank(a) - rank(b) || (rank(a) < 2 ? queueOrder(a, b) : b.id - a.id)), queuePaused });
     }
     if (p === '/api/jobs/reorder' && method === 'POST') {
       const queued = jobs.filter((j) => j.status === 'queued').sort(queueOrder);
@@ -241,8 +242,31 @@
       for (let i = jobs.length - 1; i >= 0; i--) if (body.statuses.includes(jobs[i].status)) jobs.splice(i, 1);
       return json({ deleted: before - jobs.length });
     }
+    if (p === '/api/jobs/pause-all' && method === 'POST') {
+      queuePaused = true;
+      for (const j of jobs) if (j.status === 'running') { j.status = 'queued'; j.queuePos = Math.min(...jobs.map((x) => x.queuePos ?? x.id)) - 1; }
+      return json({ queuePaused });
+    }
+    if (p === '/api/jobs/resume-all' && method === 'POST') {
+      const paused = jobs.filter((j) => j.status === 'paused');
+      for (const j of paused) j.status = 'queued';
+      queuePaused = false;
+      return json({ resumed: paused.length, queuePaused });
+    }
+    if ((m = p.match(/^\/api\/jobs\/(\d+)\/pause$/))) {
+      const j = jobs.find((x) => x.id === Number(m[1]) && (x.status === 'queued' || x.status === 'running'));
+      if (!j) return err('只能暫停排隊中或下載中的任務', 409);
+      j.status = 'paused'; j.currentLabel = '';
+      return json({ ok: true });
+    }
+    if ((m = p.match(/^\/api\/jobs\/(\d+)\/resume$/))) {
+      const j = jobs.find((x) => x.id === Number(m[1]) && x.status === 'paused');
+      if (!j) return err('這個任務沒有暫停', 409);
+      j.status = 'queued';
+      return json({ ok: true });
+    }
     if (p === '/api/jobs/cancel-all' && method === 'POST') {
-      const active = jobs.filter((j) => j.status === 'queued' || j.status === 'running');
+      const active = jobs.filter((j) => ['queued', 'running', 'paused'].includes(j.status));
       for (const j of active) { j.status = 'cancelled'; j.finishedAt = iso(now()); j.message = '已由使用者取消'; }
       return json({ cancelled: active.length });
     }

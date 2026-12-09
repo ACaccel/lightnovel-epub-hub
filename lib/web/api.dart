@@ -122,8 +122,12 @@ class Api {
       ..get('/api/jobs', _listJobs)
       ..post('/api/jobs/clear', _clearJobs)
       ..post('/api/jobs/cancel-all', _cancelAllJobs)
+      ..post('/api/jobs/pause-all', _pauseAllJobs)
+      ..post('/api/jobs/resume-all', _resumeAllJobs)
       ..post('/api/jobs/reorder', _reorderJobs)
       ..post('/api/jobs/<id|\\d+>/cancel', _cancelJob)
+      ..post('/api/jobs/<id|\\d+>/pause', _pauseJob)
+      ..post('/api/jobs/<id|\\d+>/resume', _resumeJob)
       ..post('/api/jobs/<id|\\d+>/retry', _retryJob)
       ..delete('/api/jobs/<id|\\d+>', _deleteJob)
       ..get('/api/jobs/<id|\\d+>/log', _jobLog)
@@ -191,7 +195,8 @@ class Api {
   Response _status(Request _) {
     final activeJobs = db
         .select(
-          "SELECT COUNT(*) c FROM jobs WHERE status IN ('queued','running')",
+          'SELECT COUNT(*) c FROM jobs '
+          "WHERE status IN ('queued','running','paused')",
         )
         .first['c'];
     final followUpdates = db
@@ -780,11 +785,11 @@ class Api {
 
   Future<Response> _listJobs(Request _) async {
     final active = db.select(
-      "SELECT * FROM jobs WHERE status IN ('running','queued') "
+      "SELECT * FROM jobs WHERE status IN ('running','queued','paused') "
       "ORDER BY status = 'running' DESC, queue_pos, id",
     );
     final finished = db.select(
-      "SELECT * FROM jobs WHERE status NOT IN ('running','queued') "
+      "SELECT * FROM jobs WHERE status NOT IN ('running','queued','paused') "
       'ORDER BY id DESC LIMIT 50',
     );
     final rows = [...active, ...finished];
@@ -797,6 +802,7 @@ class Api {
     ]);
     return _json({
       'jobs': [for (final r in rows) _jobJson(r, tw)],
+      'queuePaused': runner.queuePaused,
     });
   }
 
@@ -853,6 +859,14 @@ class Api {
   Response _cancelAllJobs(Request _) =>
       _json({'cancelled': runner.cancelAll()});
 
+  Response _pauseAllJobs(Request _) {
+    runner.pauseQueue();
+    return _json({'queuePaused': true});
+  }
+
+  Response _resumeAllJobs(Request _) =>
+      _json({'resumed': runner.resumeAll(), 'queuePaused': false});
+
   Future<Response> _retryJob(Request _, String id) async {
     final job = runner.retryOf(int.parse(id));
     if (job == null) return _error(409, '這個任務沒有需要重試的分卷');
@@ -865,6 +879,14 @@ class Api {
   Response _cancelJob(Request _, String id) => runner.cancel(int.parse(id))
       ? _json({'ok': true})
       : _error(409, '這個任務已經結束');
+
+  Response _pauseJob(Request _, String id) => runner.pause(int.parse(id))
+      ? _json({'ok': true})
+      : _error(409, '只能暫停排隊中或下載中的任務');
+
+  Response _resumeJob(Request _, String id) => runner.resumeJob(int.parse(id))
+      ? _json({'ok': true})
+      : _error(409, '這個任務沒有暫停');
 
   Response _deleteJob(Request _, String id) => runner.delete(int.parse(id))
       ? _json({'ok': true})

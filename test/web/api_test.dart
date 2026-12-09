@@ -924,6 +924,36 @@ void main() {
       await idle();
     });
 
+    test('pause and resume a queued job, then the whole queue', () async {
+      final id = addJob('queued');
+      final done = addJob('done');
+      await json('POST', '/api/jobs/pause-all');
+      await json('POST', '/api/jobs/$id/pause');
+      await json('POST', '/api/jobs/$done/pause', status: 409);
+      await json('POST', '/api/jobs/$done/resume', status: 409);
+      var list = await json('GET', '/api/jobs');
+      expect(list['queuePaused'], isTrue);
+      expect((list['jobs'] as List).first['status'], 'paused');
+      final status = await json('GET', '/api/status');
+      expect((status['counts'] as Map)['activeJobs'], 1);
+      await json('POST', '/api/jobs/$id/resume');
+      await json('POST', '/api/jobs/$id/resume', status: 409);
+      await json('POST', '/api/jobs/$id/pause');
+      final r = await json('POST', '/api/jobs/resume-all');
+      expect(r['resumed'], 1);
+      list = await json('GET', '/api/jobs');
+      expect(list['queuePaused'], isFalse);
+      // The resumed job now runs and fails at once (no engine here).
+      for (var i = 0; i < 100; i++) {
+        final row = db.select('SELECT status FROM jobs WHERE id = ?', [id]);
+        if (row.first['status'] == 'failed') {
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+
     test('cancel-all counts the jobs it stopped', () async {
       addJob('queued');
       addJob('queued');

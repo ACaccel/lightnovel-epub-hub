@@ -432,6 +432,11 @@ body:has(.queue li.dragging) { user-select: none; -webkit-user-select: none; }
 .prog-line .pct { font-size: 13px; font-weight: 600; min-width: 3em; text-align: right; font-variant-numeric: tabular-nums; }
 .qpos { flex: none; font-size: 12px; font-weight: 600; color: var(--muted); border: 1px solid var(--line); border-radius: 9px; padding: 0 6px; line-height: 18px; margin-top: 2px; }
 .card.queued .row-top .title { font-weight: 500; }
+.card.paused { opacity: .75; }
+.card.paused .row-top .title { font-weight: 500; }
+.qpos .ic { width: 11px; height: 11px; vertical-align: -1px; }
+.queue-paused { margin: 0 0 10px; font-size: 13px; color: var(--muted); }
+.queue-paused .ic { vertical-align: -3px; }
 .st { display: inline-flex; flex: none; }
 .st .ic { width: 17px; height: 17px; }
 .st-done { color: var(--ok); }

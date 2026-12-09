@@ -25,7 +25,7 @@ Deploying a new version without downtime risk:
 
 CI (`.github/workflows/ci.yml`) runs the checks in [AGENTS.md](../AGENTS.md) on every push and builds the image, but smoke-tests it with `--offline`: the sites may block hosted runners, so the live lookups only run here.
 
-A restart interrupts running downloads. They resume at the first unfinished volume when the service is back; a job that merges volumes into one file starts over. Deploy when the queue is idle if that matters.
+A restart interrupts running downloads. They resume at the first unfinished volume when the service is back; a job that merges volumes into one file starts over. Deploy when the queue is idle if that matters, or pause all downloads first (the pause outlasts the restart).
 
 ## Data
 

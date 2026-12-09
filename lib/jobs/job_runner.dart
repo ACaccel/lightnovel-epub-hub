@@ -41,11 +41,24 @@ class NewJob {
   });
 }
 
+/// Why a running job is being stopped before its end.
+enum _Stop {
+  /// Ends as cancelled.
+  cancel,
+
+  /// Ends as paused; it waits until resumed.
+  pause,
+
+  /// Goes back to the head of the queue, as after a restart (the whole queue
+  /// was paused).
+  requeue,
+}
+
 /// A started job process.
 class _Running {
   final int id;
   Process? process;
-  bool cancelRequested = false;
+  _Stop? stop;
   _Running(this.id);
 }
 
@@ -54,7 +67,14 @@ class _Running {
 /// One per source is deliberate: engines rate-limit per process and the
 /// sites throttle aggressively, so parallel jobs on one site would only slow
 /// each other down, while different sites do not interfere.
+///
+/// Jobs can be paused one by one (status `paused`, skipped by the queue
+/// until resumed) and the whole queue can be paused (nothing starts). Both
+/// outlast a restart. A stopped job resumes with the volumes it has not
+/// stored yet, so the volume it was downloading starts over.
 class JobRunner {
+  static const _queuePausedKey = 'jobs.paused';
+
   final Database db;
   final String dataDir;
   final JobCommand command;
@@ -94,14 +114,93 @@ class JobRunner {
   /// Re-queues jobs interrupted by a restart and starts processing.
   void start() {
     // The interrupted job resumes before anything the user queued after it.
-    db.execute(
-      "UPDATE jobs SET status = 'queued', progress_done = 0, current_label = '', "
-      "queue_pos = (SELECT COALESCE(MIN(queue_pos), 0) - 1 FROM jobs "
-      "WHERE status = 'queued') "
-      "WHERE status = 'running'",
-    );
+    for (final r in db.select("SELECT id FROM jobs WHERE status = 'running'")) {
+      _settle(r['id'] as int, 'queued');
+    }
     _cleanupOldJobDirs();
     _pump();
+  }
+
+  /// Whether the whole queue is paused.
+  bool get queuePaused =>
+      db.select('SELECT 1 FROM kv WHERE key = ?', [_queuePausedKey]).isNotEmpty;
+
+  /// Pauses the whole queue: running jobs stop and go back to the head of
+  /// the queue, and nothing starts until [resumeQueue].
+  void pauseQueue() {
+    db.execute("INSERT OR REPLACE INTO kv (key, value) VALUES (?, '1')", [
+      _queuePausedKey,
+    ]);
+    for (final r in _running.values) {
+      _stop(r, _Stop.requeue);
+    }
+  }
+
+  /// Lets the queue run again; jobs paused one by one stay paused.
+  void resumeQueue() {
+    db.execute('DELETE FROM kv WHERE key = ?', [_queuePausedKey]);
+    _pump();
+  }
+
+  /// Pauses a queued or running job; returns false when it is neither.
+  bool pause(int id) {
+    for (final r in _running.values) {
+      if (r.id != id) continue;
+      _stop(r, _Stop.pause);
+      return true;
+    }
+    return db.select(
+      "UPDATE jobs SET status = 'paused' "
+      "WHERE id = ? AND status = 'queued' RETURNING id",
+      [id],
+    ).isNotEmpty;
+  }
+
+  /// Puts a paused job back in the queue at its old place; returns false when
+  /// it is not paused.
+  bool resumeJob(int id) {
+    final changed = db.select(
+      "UPDATE jobs SET status = 'queued' "
+      "WHERE id = ? AND status = 'paused' RETURNING id",
+      [id],
+    );
+    if (changed.isEmpty) return false;
+    _pump();
+    return true;
+  }
+
+  /// Resumes the queue and every paused job; returns how many jobs were
+  /// paused.
+  int resumeAll() {
+    final n = db
+        .select(
+          "UPDATE jobs SET status = 'queued' WHERE status = 'paused' "
+          'RETURNING id',
+        )
+        .length;
+    resumeQueue();
+    return n;
+  }
+
+  void _stop(_Running running, _Stop stop) {
+    // A cancel wins over a pause that has not taken effect yet.
+    if (running.stop == _Stop.cancel) return;
+    running.stop = stop;
+    if (running.process case final process?) killTree(process);
+  }
+
+  /// Moves a job that is no longer running to [status] ('queued' puts it at
+  /// the head of the queue). Progress falls back to the stored volumes,
+  /// since the volume it was downloading starts over.
+  void _settle(int id, String status) {
+    final stored = _storedChapters(id);
+    db.execute(
+      "UPDATE jobs SET status = ?, current_label = '', progress_base = ?, "
+      'progress_done = ?, queue_pos = CASE WHEN ? THEN '
+      "(SELECT COALESCE(MIN(queue_pos), 0) - 1 FROM jobs WHERE status = 'queued') "
+      'ELSE queue_pos END WHERE id = ?',
+      [status, stored, stored, status == 'queued' ? 1 : 0, id],
+    );
   }
 
   int enqueue(NewJob job) {
@@ -175,21 +274,20 @@ class JobRunner {
 
   bool hasPendingForBook(String source, int bookId) => db.select(
     'SELECT 1 FROM jobs WHERE source = ? AND book_id = ? '
-    "AND status IN ('queued','running')",
+    "AND status IN ('queued','running','paused')",
     [source, bookId],
   ).isNotEmpty;
 
-  /// Returns false when the job is not queued or running.
+  /// Returns false when the job is not queued, running or paused.
   bool cancel(int id) {
     for (final r in _running.values) {
       if (r.id != id) continue;
-      r.cancelRequested = true;
-      if (r.process case final process?) killTree(process);
+      _stop(r, _Stop.cancel);
       return true;
     }
     final changed = db.select(
       "UPDATE jobs SET status = 'cancelled', finished_at = ? "
-      "WHERE id = ? AND status = 'queued' RETURNING id",
+      "WHERE id = ? AND status IN ('queued','paused') RETURNING id",
       [nowIso(), id],
     );
     return changed.isNotEmpty;
@@ -221,10 +319,13 @@ class JobRunner {
     return ids.where(delete).length;
   }
 
-  /// Cancels the running job and everything queued; returns how many.
+  /// Cancels the running jobs and everything queued or paused; returns how
+  /// many.
   int cancelAll() {
     final ids = db
-        .select("SELECT id FROM jobs WHERE status IN ('queued','running')")
+        .select(
+          "SELECT id FROM jobs WHERE status IN ('queued','running','paused')",
+        )
         .map((r) => r['id'] as int)
         .toList();
     return ids.where(cancel).length;
@@ -271,7 +372,7 @@ class JobRunner {
     final queued = db.select(
       "SELECT * FROM jobs WHERE status = 'queued' ORDER BY queue_pos, id",
     );
-    if (queued.isEmpty) return;
+    if (queued.isEmpty || queuePaused) return;
     // A library on a drive that is not plugged in: keep the queue and look
     // again shortly. A move ends with resume().
     if (!library.ready) {
@@ -354,7 +455,7 @@ class JobRunner {
           specFile.path,
         ]);
         running.process = process;
-        if (running.cancelRequested) killTree(process);
+        if (running.stop != null) killTree(process);
         final stdoutDone = process.stdout
             .transform(utf8.decoder)
             .transform(const LineSplitter())
@@ -395,7 +496,7 @@ class JobRunner {
             .forEach(log.write);
         final exitCode = await process.exitCode;
         await Future.wait([stdoutDone, stderrDone]);
-        if (exitCode != 0 && error == null && !running.cancelRequested) {
+        if (exitCode != 0 && error == null && running.stop == null) {
           error = '下載程序異常結束（exit $exitCode）';
         }
       } catch (e) {
@@ -403,6 +504,13 @@ class JobRunner {
       } finally {
         running.process = null;
       }
+    }
+    if (running.stop case _Stop.pause || _Stop.requeue) {
+      final paused = running.stop == _Stop.pause;
+      log.writeln(paused ? 'paused' : 'stopped: the queue was paused');
+      await log.close();
+      _settle(id, paused ? 'paused' : 'queued');
+      return;
     }
     await log.close();
     final producedFiles =
@@ -412,7 +520,7 @@ class JobRunner {
             ).first['n']
             as int;
 
-    final status = running.cancelRequested
+    final status = running.stop == _Stop.cancel
         ? 'cancelled'
         : error != null
         ? 'failed'
@@ -558,7 +666,7 @@ class JobRunner {
       final id = int.tryParse(p.basename(dir.path));
       if (id == null) continue;
       final active = db.select(
-        "SELECT 1 FROM jobs WHERE id = ? AND status IN ('queued','running')",
+        "SELECT 1 FROM jobs WHERE id = ? AND status IN ('queued','running','paused')",
         [id],
       );
       if (active.isEmpty && dir.statSync().modified.isBefore(cutoff)) {

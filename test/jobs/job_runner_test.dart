@@ -11,13 +11,17 @@ import 'package:test/test.dart';
 import '../support/dart_program.dart';
 
 /// Job stand-in. `emit <event> <spec>` reports the event, `copy <to> <spec>`
-/// keeps the spec it was given; both then report the job done.
+/// keeps the spec it was given; both then report the job done. `hang <spec>`
+/// never ends.
 const _jobProgram = r'''
 import 'dart:convert';
 import 'dart:io';
 
-void main(List<String> args) {
-  if (args[0] == 'emit') {
+Future<void> main(List<String> args) async {
+  if (args[0] == 'hang') {
+    stdout.add(utf8.encode('@@BNS-EVENT {"type":"total","chapters":5,"bookTitle":"书"}\n'));
+    await Future<void>.delayed(const Duration(hours: 1));
+  } else if (args[0] == 'emit') {
     stdout.add(utf8.encode('@@BNS-EVENT ${args[1]}\n'));
   } else {
     File(args.last).copySync(args[1]);
@@ -283,6 +287,103 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
     expect(job(id)['status'], 'done');
+  });
+
+  group('pause', () {
+    Future<void> until(bool Function() done) async {
+      for (var i = 0; i < 200 && !done(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+      expect(done(), isTrue);
+    }
+
+    JobRunner hanging() => JobRunner(
+      db,
+      dataDir: dataDir.path,
+      command: JobCommand(jobProgram.first, [...jobProgram.skip(1), 'hang']),
+      engineDir: (_) => dataDir.path,
+    );
+
+    test('a paused queued job waits until resumed', () async {
+      final id = addJob('queued', ['v1']);
+      addDownload(id, 'v1');
+      expect(runner.pause(id), isTrue);
+      expect(runner.pause(id), isFalse);
+      runner.start();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(job(id)['status'], 'paused');
+      expect(runner.hasPendingForBook('bilinovel', 1), isTrue);
+      expect(runner.resumeJob(id), isTrue);
+      await until(() => job(id)['status'] == 'done');
+      expect(runner.resumeJob(id), isFalse);
+    });
+
+    test(
+      'pausing a running job stops its process and keeps its place',
+      () async {
+        runner = hanging();
+        final id = runner.enqueue(
+          const NewJob(
+            source: 'bilinovel',
+            bookId: 1,
+            bookTitle: '书',
+            volumes: ['v1', 'v2'],
+            merge: false,
+            traditional: true,
+          ),
+        );
+        final later = addJob('queued', ['v1']);
+        await until(() => job(id)['progress_total'] == 5);
+        addDownload(id, 'v1');
+        expect(runner.pause(id), isTrue);
+        await until(() => job(id)['status'] == 'paused');
+        expect(job(id)['current_label'], '');
+        // Progress falls back to the stored volume.
+        expect(job(id)['progress_done'], 1);
+        // The next job runs meanwhile.
+        await until(() => job(later)['status'] == 'running');
+        expect(runner.cancel(later), isTrue);
+        await until(() => job(later)['status'] == 'cancelled');
+        expect(runner.cancel(id), isTrue);
+        expect(job(id)['status'], 'cancelled');
+      },
+    );
+
+    test('pausing the queue requeues the running job at the head', () async {
+      runner = hanging();
+      final first = addJob('queued', ['v1']);
+      final second = addJob('queued', ['v1']);
+      runner.start();
+      await until(() => job(first)['status'] == 'running');
+      runner.pauseQueue();
+      expect(runner.queuePaused, isTrue);
+      await until(() => job(first)['status'] == 'queued');
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(job(second)['status'], 'queued');
+      expect(queueOrder(), [first, second]);
+
+      // A restart keeps the queue paused.
+      runner = hanging()..start();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(job(first)['status'], 'queued');
+
+      runner.pause(second);
+      expect(runner.resumeAll(), 1);
+      expect(runner.queuePaused, isFalse);
+      await until(() => job(first)['status'] == 'running');
+      expect(runner.cancelAll(), 2);
+      await until(() => job(first)['status'] == 'cancelled');
+      expect(job(second)['status'], 'cancelled');
+    });
+
+    test('resumeQueue leaves jobs paused one by one', () {
+      final id = addJob('queued', ['v1']);
+      runner.pauseQueue();
+      runner.pause(id);
+      runner.resumeQueue();
+      expect(runner.queuePaused, isFalse);
+      expect(job(id)['status'], 'paused');
+    });
   });
 
   test('retryOf returns null for done jobs or nothing left', () {

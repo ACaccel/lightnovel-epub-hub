@@ -339,7 +339,9 @@ class Transfer {
             ? null
             : {'count': count, 'bytes': bytes, 'existing': existing},
         'queued': db
-            .select("SELECT COUNT(*) FROM jobs WHERE status = 'queued'")
+            .select(
+              "SELECT COUNT(*) FROM jobs WHERE status IN ('queued','paused')",
+            )
             .first
             .columnAt(0),
       };

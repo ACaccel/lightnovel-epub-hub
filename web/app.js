@@ -85,6 +85,8 @@ const ICONS = {
   alert: 'M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01',
   retry: 'M1 4v6h6M3.5 15a9 9 0 1 0 2.1-9.4L1 10',
   close: 'M18 6 6 18M6 6l12 12',
+  pause: 'M6 4h4v16H6zM14 4h4v16h-4z',
+  play: 'M6 3l14 9-14 9z',
   chapters: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
   grid: 'M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z',
   filter: 'M22 3H2l8 9.5V19l4 2v-8.5z',
@@ -1042,19 +1044,20 @@ let jobTimer = null;
 let jobSig = '';
 let lastDoneIds = '';
 
-const isActive = (j) => j.status === 'queued' || j.status === 'running';
+const isActive = (j) => j.status === 'queued' || j.status === 'running' || j.status === 'paused';
 
 async function loadJobs() {
   try {
     const res = await api('/api/jobs', { quiet: true });
     state.jobs = res.jobs || [];
+    state.queuePaused = !!res.queuePaused;
   } catch { return; }
   renderJobs();
 }
 
 function schedulePoll() {
   clearTimeout(jobTimer);
-  const fast = state.jobs.some(isActive) && !document.hidden;
+  const fast = state.jobs.some((j) => j.status === 'running' || (j.status === 'queued' && !state.queuePaused)) && !document.hidden;
   jobTimer = setTimeout(async () => {
     await Promise.all([loadJobs(), loadStatus()]);
     if (state.tab === 'follows') loadFollows(true);
@@ -1072,7 +1075,7 @@ function renderJobs(force) {
   // Polling must not rebuild the list under a card being dragged.
   if (state.tab !== 'jobs' || queueDrag) return;
   const doneIds = state.jobs.filter((j) => j.status === 'done').map((j) => j.id).join(',');
-  const sig = JSON.stringify([state.jobs.map((j) => [j.id, j.status, j.progressDone, j.progressTotal, j.currentLabel, j.message]), state.library?.length, doneIds]);
+  const sig = JSON.stringify([state.jobs.map((j) => [j.id, j.status, j.progressDone, j.progressTotal, j.currentLabel, j.message]), state.library?.length, doneIds, state.queuePaused]);
   if (!force && sig === jobSig) return;
   jobSig = sig;
   const view = $('#view-jobs');
@@ -1182,14 +1185,23 @@ async function jobPost(url, body, okText) {
   } catch { /* toasted */ }
 }
 
+// Pausing all holds the whole queue; resuming all also resumes jobs paused
+// one by one.
 function activeHead(active) {
-  return h('div', { class: 'sec-title' },
+  const anyPaused = state.queuePaused || active.some((j) => j.status === 'paused');
+  const allPaused = state.queuePaused || active.every((j) => j.status === 'paused');
+  return [h('div', { class: 'sec-title' },
     h('h2', {}, `進行中 ${active.length}`),
+    anyPaused ? h('button', { type: 'button', class: 'btn small', onclick: () => jobPost('/api/jobs/resume-all', undefined, () => '下載已繼續') },
+      icon('play'), ' 全部繼續') : null,
+    !allPaused ? h('button', { type: 'button', class: 'btn small', title: '停止目前的下載，之後的任務也先不開始',
+      onclick: () => jobPost('/api/jobs/pause-all', undefined, () => '下載已全部暫停') }, icon('pause'), ' 全部暫停') : null,
     active.length > 1 ? h('button', { type: 'button', class: 'btn small danger', onclick: async () => {
       if (await ask({ title: `取消全部 ${active.length} 個任務？`, ok: '全部取消', danger: true })) {
         jobPost('/api/jobs/cancel-all', undefined, (r) => `已取消 ${r.cancelled} 個任務`);
       }
-    } }, '全部取消') : null);
+    } }, '全部取消') : null),
+  state.queuePaused ? h('p', { class: 'queue-paused' }, icon('pause'), ' 下載已全部暫停，新加入的任務會排隊等待。') : null];
 }
 
 function endedHead(ended) {
@@ -1242,11 +1254,23 @@ function activeJob(j, active) {
   const movable = j.status === 'queued' && queued.length > 1;
   const cancel = h('button', { type: 'button', class: 'btn small ghost icon-only', title: '取消', 'aria-label': '取消',
     onclick: () => jobPost(`/api/jobs/${j.id}/cancel`) }, icon('close'));
+  const toggle = j.status === 'paused'
+    ? h('button', { type: 'button', class: 'btn small ghost icon-only js-resume', title: '繼續', 'aria-label': '繼續',
+      onclick: () => jobPost(`/api/jobs/${j.id}/resume`) }, icon('play'))
+    : h('button', { type: 'button', class: 'btn small ghost icon-only js-pause', title: j.status === 'running' ? '暫停（這一卷之後會重新下載）' : '暫停', 'aria-label': '暫停',
+      onclick: () => jobPost(`/api/jobs/${j.id}/pause`) }, icon('pause'));
   const head = h('div', { class: 'row-top' }, movable ? dragHandle() : null,
     j.status === 'queued' ? h('span', { class: 'qpos', title: `排隊第 ${queued.indexOf(j) + 1} 位` }, `#${queued.indexOf(j) + 1}`) : null,
-    bookLink(j), jobTags(j), h('span', { class: 'spacer' }), cancel);
+    j.status === 'paused' ? h('span', { class: 'qpos', title: '已暫停' }, icon('pause')) : null,
+    bookLink(j), jobTags(j), h('span', { class: 'spacer' }), toggle, cancel);
   if (j.status === 'queued') {
     return h('li', { class: 'card row queued', 'data-job': j.id, 'data-queued': '' }, head, h('div', { class: 'meta' }, volumeMeta(j)));
+  }
+  if (j.status === 'paused') {
+    return h('li', { class: 'card row paused', 'data-job': j.id }, head,
+      h('div', { class: 'meta' }, volumeMeta(j),
+        j.progressTotal ? metaItem('chapters', `${j.progressDone} / ${j.progressTotal}`, '已完成的分卷章數 / 總章數') : null,
+        h('span', { class: 'mi' }, '已暫停')));
   }
   // Position of the volume being packed, e.g. 10 / 27.
   const at = j.currentLabel ? j.volumes.indexOf(j.currentLabel) : -1;
