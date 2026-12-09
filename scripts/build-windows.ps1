@@ -77,30 +77,62 @@ function Build-App([string]$Into) {
 # The Visual C++ runtime DLLs that opencc.exe imports.
 $VcRuntime = 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'
 
-# Folder holding $VcRuntime: -VcRuntimeDir, else Visual Studio's
-# redistributable folder (CI runners), else the system copies installed by the
-# VC++ Redistributable.
+# Version of the linker that built a PE file. A program needs a Visual C++
+# runtime at least as new as its toolset: OpenCC built with 14.4x crashes
+# (access violation in std::mutex) on a 14.3x or older msvcp140.dll.
+function Get-LinkerVersion([string]$Path) {
+  $bytes = [IO.File]::ReadAllBytes($Path)
+  $pe = [BitConverter]::ToInt32($bytes, 0x3c)
+  return [version]::new($bytes[$pe + 26], $bytes[$pe + 27])
+}
+
+function Get-DllVersion([string]$Path) {
+  $info = (Get-Item $Path).VersionInfo
+  return [version]::new($info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart)
+}
+
+# Folder holding $VcRuntime, at least $Minimum: -VcRuntimeDir if given, else
+# the newest of Visual Studio's redistributable folders (CI runners; one
+# install can hold several toolsets, oldest first) and the system copies
+# installed by the VC++ Redistributable.
 # Either way every DLL must carry a valid Microsoft signature.
-function Find-VcRuntime {
-  $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-  $dirs = @($VcRuntimeDir)
-  if (Test-Path $vswhere) {
-    $dirs += & $vswhere -latest -products * -find 'VC\Redist\MSVC\*\x64\Microsoft.VC14*.CRT'
+function Find-VcRuntime([version]$Minimum) {
+  if ($VcRuntimeDir) {
+    $dirs = @($VcRuntimeDir)
+  } else {
+    $dirs = @()
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path $vswhere) {
+      $dirs += & $vswhere -latest -products * -find 'VC\Redist\MSVC\*\x64\Microsoft.VC14*.CRT'
+    }
+    $dirs += "$env:SystemRoot\System32"
   }
-  $dirs += "$env:SystemRoot\System32"
+  $best = $null
+  $bestVersion = $null
   foreach ($dir in $dirs) {
-    if (-not $dir) { continue }
     $files = $VcRuntime | ForEach-Object { Join-Path $dir $_ }
     if (@($files | Where-Object { -not (Test-Path $_) }).Count -gt 0) { continue }
-    foreach ($f in $files) {
-      $sig = Get-AuthenticodeSignature $f
-      if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
-        throw "$f is not signed by Microsoft"
-      }
+    # The oldest of the three decides, in case a folder mixes versions.
+    $version = $files | ForEach-Object { Get-DllVersion $_ } | Sort-Object | Select-Object -First 1
+    if (-not $bestVersion -or $version -gt $bestVersion) {
+      $best = $dir
+      $bestVersion = $version
     }
-    return $dir
   }
-  throw "Visual C++ runtime not found; install Visual Studio Build Tools or the VC++ Redistributable"
+  if (-not $best) {
+    throw "Visual C++ runtime not found; install Visual Studio Build Tools or the VC++ Redistributable"
+  }
+  if ($bestVersion -lt $Minimum) {
+    throw "Visual C++ runtime $bestVersion in $best is older than $Minimum, which OpenCC needs; install a newer VC++ Redistributable or pass -VcRuntimeDir"
+  }
+  foreach ($f in $VcRuntime | ForEach-Object { Join-Path $best $_ }) {
+    $sig = Get-AuthenticodeSignature $f
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+      throw "$f is not signed by Microsoft"
+    }
+  }
+  Write-Host "Visual C++ runtime $bestVersion from $best"
+  return $best
 }
 
 Push-Location $Root
@@ -148,7 +180,7 @@ try {
   Expand-Archive $occZip (Join-Path $Out 'opencc')
   # OpenCC's portable build links the Visual C++ runtime, which a clean
   # Windows lacks; Microsoft allows shipping these DLLs beside the program.
-  $vcDir = Find-VcRuntime
+  $vcDir = Find-VcRuntime (Get-LinkerVersion (Join-Path $Out 'opencc\bin\opencc.exe'))
   foreach ($dll in $VcRuntime) {
     Copy-Item (Join-Path $vcDir $dll) (Join-Path $Out 'opencc\bin')
   }
