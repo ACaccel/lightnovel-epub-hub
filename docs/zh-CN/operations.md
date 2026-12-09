@@ -23,6 +23,8 @@ sudo tailscale serve --bg --https=8445 http://127.0.0.1:8445
 4. 升为正式版：`docker tag lightnovel-epub-hub:candidate lightnovel-epub-hub:current`
 5. 以新镜像重启：`docker compose up -d --no-build`
 
+CI（`.github/workflows/ci.yml`）在每次 push 时执行 [AGENTS.md](../../AGENTS.md) 列出的检查并构建镜像，但 smoke test 加上 `--offline`：网站可能屏蔽 GitHub 托管的运行环境，所以实际查书只在这里跑。
+
 重启会中断运行中的下载。服务回来后，下载会从第一个未完成的卷继续；合并成单一文件的工作则整本重下。需要的话，请在队列闲置时部署。
 
 ## 数据

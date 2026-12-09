@@ -1,6 +1,7 @@
 // Post-build check run by scripts/update.sh inside a candidate image: proves
 // that OpenCC and SQLite load and that every engine passes its offline
-// selftest and can fetch a known book from its site.
+// selftest and can fetch a known book from its site. `--offline` skips the
+// site fetches, for CI runners whose addresses the sites may block.
 import 'dart:io';
 
 import 'package:lightnovel_epub_hub/db.dart';
@@ -10,7 +11,8 @@ import 'package:lightnovel_epub_hub/text/opencc.dart';
 /// A book every source is expected to keep listing.
 const _probeBooks = {'bilinovel': 1000, 'wenku8': 1};
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
+  final offline = args.contains('--offline');
   final engines = EngineRegistry.load(
     Platform.environment['ENGINES_DIR'] ?? 'engines',
   );
@@ -31,15 +33,18 @@ Future<void> main() async {
             throw StateError('exit ${r.exitCode}: ${r.stdout}${r.stderr}');
           }
         },
-      for (final source in engine.manifest.sources)
-        if (_probeBooks[source] case final id?)
-          'engine ${engine.manifest.id} info $source/$id': () async {
-            final info = await engine.info(id);
-            if (info.title.isEmpty || info.volumes.isEmpty) {
-              throw StateError('book $id parsed without title or volumes');
-            }
-            stdout.writeln('  ${info.title}: ${info.volumes.length} volume(s)');
-          },
+      if (!offline)
+        for (final source in engine.manifest.sources)
+          if (_probeBooks[source] case final id?)
+            'engine ${engine.manifest.id} info $source/$id': () async {
+              final info = await engine.info(id);
+              if (info.title.isEmpty || info.volumes.isEmpty) {
+                throw StateError('book $id parsed without title or volumes');
+              }
+              stdout.writeln(
+                '  ${info.title}: ${info.volumes.length} volume(s)',
+              );
+            },
     },
   };
   var failed = false;

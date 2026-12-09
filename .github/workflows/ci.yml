@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # gitleaks scans the whole history.
+          fetch-depth: 0
+
+      - name: Build toolchain image
+        run: docker build -t lightnovel-epub-hub-dev -f docker/dev.Dockerfile docker
+
+      - name: Format, analyze, test
+        run: |
+          D="docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -e PUB_CACHE=/app/.dart_tool/pub-cache -v $PWD:/app -w /app lightnovel-epub-hub-dev dart"
+          $D pub get
+          $D format --output=none --set-exit-if-changed .
+          $D analyze
+          $D test
+
+      - name: Web UI syntax
+        run: docker run --rm -v "$PWD":/app -w /app node:22-alpine node --check web/app.js
+
+      - name: Web UI browser tests
+        run: scripts/test-web.sh
+
+      - name: Secret scan
+        run: docker run --rm -v "$PWD":/repo zricethezav/gitleaks:v8.24.2 git /repo --gitleaks-ignore-path /repo/.gitleaksignore
+
+      # Site lookups are left out: hosted runner addresses are likely blocked
+      # by the sites' anti-bot checks, which would make CI fail for no reason.
+      - name: Build image and run offline smoke test
+        run: |
+          docker build -t lightnovel-epub-hub:ci .
+          docker run --rm --read-only --tmpfs /tmp lightnovel-epub-hub:ci /app/bin/smoke --offline
