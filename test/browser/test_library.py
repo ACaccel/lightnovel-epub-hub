@@ -114,3 +114,20 @@ def test_phone_cover_layout_stable(phone):
     page.wait_for_selector("#panel", state="hidden")
     same_layout(before, ui.settled_boxes(), allow_x_shift=False)
     ui.assert_clean()
+
+
+def test_delete_asks_in_the_page(desktop):
+    ui, page = desktop, desktop.page
+    ui.open()
+    ui.open_book(BOOK)
+    rows = page.locator("#panel .file")
+    before = rows.count()
+    rows.first.get_by_role("button", name="刪除").click()
+    ui.confirm("刪除", accept=False)
+    expect(rows).to_have_count(before)
+
+    rows.first.get_by_role("button", name="刪除").click()
+    expect(page.locator("#btn-confirm-ok")).to_have_text("刪除")
+    ui.confirm("刪除")
+    expect(rows).not_to_have_count(before)
+    ui.assert_clean()

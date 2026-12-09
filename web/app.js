@@ -120,6 +120,27 @@ function toast(msg, kind, link) {
   setTimeout(() => el.remove(), kind === 'error' ? 6000 : 4000);
 }
 
+// Asks before an action the user may not mean, in the page's own dialog:
+// the browser's confirm() looks like a warning from a web site and is titled
+// with the server's address. Resolves true only for the OK button.
+function ask({ title, body = '', ok = '確定', danger = false }) {
+  const dlg = $('#dlg-confirm');
+  $('#confirm-title').textContent = title;
+  const text = $('#confirm-body');
+  text.textContent = body;
+  text.hidden = !body;
+  const btn = $('#btn-confirm-ok');
+  btn.textContent = ok;
+  btn.className = danger ? 'btn danger' : 'btn primary';
+  dlg.returnValue = '';
+  return new Promise((resolve) => {
+    dlg.addEventListener('close', () => resolve(dlg.returnValue === 'ok'), { once: true });
+    dlg.showModal();
+    // Enter confirms a harmless action; a destructive one starts on 取消.
+    if (!danger) btn.focus();
+  });
+}
+
 async function api(path, { method = 'GET', body, quiet = false, text = false } = {}) {
   let res;
   try {
@@ -736,8 +757,10 @@ function renderPanel() {
   const linkBar = () => h('div', { class: 'link-edit-bar' },
     h('span', { class: 'muted small' }, '在空白格選擇要配對的分卷，或按 ✕ 拆開配錯的一列。'),
     h('span', { class: 'spacer' }),
-    d.volumeLinks ? h('button', { type: 'button', class: 'btn small', onclick: () => {
-      if (confirm(`清除這部作品的 ${d.volumeLinks} 筆手動對應，回到自動對應？`)) linkVolumes({ clear: true }, '已還原自動對應');
+    d.volumeLinks ? h('button', { type: 'button', class: 'btn small', onclick: async () => {
+      if (await ask({ title: `清除 ${d.volumeLinks} 筆手動對應？`, body: '這部作品的分卷會回到自動對應。', ok: '清除' })) {
+        linkVolumes({ clear: true }, '已還原自動對應');
+      }
     } }, `還原自動（${d.volumeLinks}）`) : null,
     h('button', { type: 'button', class: 'btn small primary', onclick: () => { bk.linkEdit = false; renderPanel(); } }, '完成'));
 
@@ -859,7 +882,11 @@ function renderPanel() {
         ? '系統依書名和作者自動找出其他來源的同一本書。對錯了可以解除，或貼上正確的書籍網址。'
         : '系統沒找到其他來源的同一本書。可以貼上它在另一個網站的書籍網址。'),
       d.sources.slice(1).map((x) => h('button', { type: 'button', class: 'btn small',
-        onclick: () => { if (confirm(`解除和「${x.label}」的對應？`)) linkBook({ otherSource: x.source, otherId: x.id, linked: false }); } },
+        onclick: async () => {
+          if (await ask({ title: `解除和「${x.label}」的對應？`, body: '之後可以貼上正確的書籍網址重新連結。', ok: '解除' })) {
+            linkBook({ otherSource: x.source, otherId: x.id, linked: false });
+          }
+        } },
         `${sourceShort(x.source)}的不是這本`)),
       h('form', { class: 'link-form', onsubmit: (e) => { e.preventDefault(); if (linkInput.value.trim()) linkBook({ url: linkInput.value.trim(), linked: true }); } },
         linkInput, h('button', { type: 'submit', class: 'btn small' }, '連結'))) : null);
@@ -1158,8 +1185,10 @@ async function jobPost(url, body, okText) {
 function activeHead(active) {
   return h('div', { class: 'sec-title' },
     h('h2', {}, `進行中 ${active.length}`),
-    active.length > 1 ? h('button', { type: 'button', class: 'btn small danger', onclick: () => {
-      if (confirm(`取消全部 ${active.length} 個任務？`)) jobPost('/api/jobs/cancel-all', undefined, (r) => `已取消 ${r.cancelled} 個任務`);
+    active.length > 1 ? h('button', { type: 'button', class: 'btn small danger', onclick: async () => {
+      if (await ask({ title: `取消全部 ${active.length} 個任務？`, ok: '全部取消', danger: true })) {
+        jobPost('/api/jobs/cancel-all', undefined, (r) => `已取消 ${r.cancelled} 個任務`);
+      }
     } }, '全部取消') : null);
 }
 
@@ -1523,7 +1552,7 @@ async function convertBook(b, script, btn) {
 }
 
 async function deleteFiles(ids, question) {
-  if (!confirm(question)) return;
+  if (!await ask({ title: question, body: '檔案會從書庫刪除，無法復原。', ok: '刪除', danger: true })) return;
   try {
     const res = await api('/api/library/delete', { method: 'POST', body: { ids } });
     for (const id of ids) state.libSel.delete(id);
@@ -1727,8 +1756,10 @@ function followRow(w) {
     h('summary', { class: 'btn small ghost icon-only', title: '更多', 'aria-label': '更多操作' }, '⋯'),
     h('div', { class: 'menu-pop' },
       w.hasUpdate ? h('button', { type: 'button', onclick: () => followAction(w, (f) => f.hasUpdate && api(followUrl(f, '/ack'), { method: 'POST' })) }, '標為已讀') : null,
-      h('button', { type: 'button', class: 'danger', onclick: () => {
-        if (confirm(`停止追蹤「${w.title}」？`)) followAction(w, (f) => api(followUrl(f), { method: 'DELETE' }));
+      h('button', { type: 'button', class: 'danger', onclick: async () => {
+        if (await ask({ title: `停止追蹤「${w.title}」？`, body: '已下載的檔案會留在書庫。', ok: '停止追蹤', danger: true })) {
+          followAction(w, (f) => api(followUrl(f), { method: 'DELETE' }));
+        }
       } }, '停止追蹤')));
   const toggle = () => { open ? state.followOpen.delete(w.raw) : state.followOpen.add(w.raw); renderFollows(); };
   return [
@@ -1962,7 +1993,7 @@ async function moveLibrary(dir) {
   if (!dir) return;
   const n = state.library ? state.library.reduce((sum, b) => sum + b.files.length, 0) : null;
   const what = n == null ? '書庫的檔案' : `書庫的 ${n.toLocaleString()} 個檔案`;
-  if (!confirm(`把${what}搬到 ${dir}？\n\n搬移期間不會開始新的下載。`)) return;
+  if (!await ask({ title: '搬移書庫？', body: `把${what}搬到 ${dir}。搬移期間不會開始新的下載。`, ok: '搬移' })) return;
   try {
     state.status.library = await api('/api/library/location', { method: 'POST', body: { dir } });
   } catch { return; }
@@ -2057,7 +2088,7 @@ function initTransfer() {
     }
   });
   $('#btn-import-undo').addEventListener('click', async () => {
-    if (!confirm('還原到匯入前的資料？匯入時加入的書庫檔案會被刪除。')) return;
+    if (!await ask({ title: '還原到匯入前的資料？', body: '匯入時加入的書庫檔案會被刪除。', ok: '還原', danger: true })) return;
     try {
       await api('/api/import/undo', { method: 'POST' });
       toast('已還原到匯入前');

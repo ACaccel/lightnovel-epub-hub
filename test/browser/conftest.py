@@ -24,6 +24,21 @@ class Ui:
             "console",
             lambda m: self.errors.append(f"console: {m.text}") if m.type == "error" else None,
         )
+        # Questions use the page's own dialog (#dlg-confirm), never the browser's.
+        page.on("dialog", lambda d: (self.errors.append(f"native dialog: {d.message}"), d.dismiss()))
+
+    def confirm(self, title_part, *, accept=True):
+        """Answers the page's confirmation dialog, checking its title."""
+        from playwright.sync_api import expect
+
+        dlg = self.page.locator("#dlg-confirm")
+        expect(dlg).to_be_visible()
+        expect(dlg.locator("#confirm-title")).to_contain_text(title_part)
+        if accept:
+            dlg.locator("#btn-confirm-ok").click()
+        else:
+            dlg.get_by_role("button", name="取消").click()
+        expect(dlg).to_be_hidden()
 
     def open(self, route="library", *, view=None, query=""):
         """Opens the UI on mock data; [query] adds mock options such as "&bundle"."""

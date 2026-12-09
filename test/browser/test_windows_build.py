@@ -51,9 +51,10 @@ def test_bundle_in_a_browser_moves_by_typed_path(desktop):
     expect(page.locator("#btn-library-pick")).to_be_hidden()
     expect(page.locator("#btn-library-default")).to_be_hidden()
 
-    page.on("dialog", lambda d: d.accept())
     page.locator("#library-input").fill("E:\\書")
     page.locator("#btn-library-move").click()
+    expect(page.locator("#confirm-body")).to_contain_text("E:\\書")
+    ui.confirm("搬移書庫")
     expect(page.locator("#library-dir")).to_have_text("E:\\書", timeout=10000)
     expect(page.locator("#toasts")).to_contain_text("書庫已搬到新位置")
     expect(page.locator("#btn-library-default")).to_be_visible()
@@ -68,9 +69,9 @@ def test_bundle_rejects_a_relative_path(desktop):
     ui, page = desktop, desktop.page
     ui.open(query="&bundle")
     page.locator("#btn-settings").click()
-    page.on("dialog", lambda d: d.accept())
     page.locator("#library-input").fill("書")
     page.locator("#library-input").press("Enter")
+    ui.confirm("搬移書庫")
     expect(page.locator("#toasts")).to_contain_text("完整的資料夾路徑")
     ui.errors = [e for e in ui.errors if "400" not in e]
     ui.assert_clean()
@@ -100,11 +101,10 @@ def test_app_window_picks_a_folder(desktop):
     ui.open(query="&bundle")
     page.locator("#btn-settings").click()
     expect(page.locator("#library-input")).to_be_hidden()
-    questions = []
-    page.on("dialog", lambda d: (questions.append(d.message), d.accept()))
     page.locator("#btn-library-pick").click()
+    expect(page.locator("#confirm-body")).to_contain_text("D:\\輕小說")
+    ui.confirm("搬移書庫")
     expect(page.locator("#library-dir")).to_have_text("D:\\輕小說", timeout=10000)
-    assert "D:\\輕小說" in questions[0]
     assert "shell:pickFolder" in page.evaluate("window.__sent")
     ui.assert_clean()
 
