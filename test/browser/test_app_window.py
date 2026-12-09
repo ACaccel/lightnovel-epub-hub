@@ -9,6 +9,7 @@ FAKE_HOST = """
   const listeners = [];
   const sent = [];
   let closeExits = false;
+  let startAtLogin = false;
   window.__sent = sent;
   window.chrome = window.chrome || {};
   window.chrome.webview = {
@@ -16,7 +17,8 @@ FAKE_HOST = """
     postMessage: (msg) => {
       sent.push(msg);
       if (msg.startsWith('shell:closeExits:')) closeExits = msg.endsWith('1');
-      const data = { shell: { closeExits } };
+      if (msg.startsWith('shell:startAtLogin:')) startAtLogin = msg.endsWith('1');
+      const data = { shell: { closeExits, startAtLogin } };
       setTimeout(() => listeners.forEach((fn) => fn({ data })), 0);
     },
   };
@@ -50,4 +52,23 @@ def test_app_window_toggles_close_behavior(desktop):
     section.get_by_text("關閉視窗時縮到通知區域").click()
     expect(box).to_be_checked()
     assert page.evaluate("window.__sent")[-1] == "shell:closeExits:0"
+    ui.assert_clean()
+
+
+def test_app_window_toggles_start_at_login(desktop):
+    ui, page = desktop, desktop.page
+    page.add_init_script(FAKE_HOST)
+    ui.open()
+    page.locator("#btn-settings").click()
+    box = page.locator("#set-start-at-login")
+    expect(box).to_be_visible()
+    expect(box).not_to_be_checked()
+
+    page.get_by_text("登入 Windows 時自動啟動").click()
+    expect(box).to_be_checked()
+    assert page.evaluate("window.__sent")[-1] == "shell:startAtLogin:1"
+
+    page.get_by_text("登入 Windows 時自動啟動").click()
+    expect(box).not_to_be_checked()
+    assert page.evaluate("window.__sent")[-1] == "shell:startAtLogin:0"
     ui.assert_clean()

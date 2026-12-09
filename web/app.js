@@ -1899,6 +1899,7 @@ const shellReplies = { pickedFolder: null };
 function initAppWindow() {
   if (!appHost) return;
   const box = $('#set-close-to-tray');
+  const login = $('#set-start-at-login');
   appHost.addEventListener('message', (e) => {
     const shell = e.data?.shell;
     if (!shell) return;
@@ -1906,11 +1907,18 @@ function initAppWindow() {
       box.checked = !shell.closeExits;
       $('#app-window').hidden = false;
     }
+    if ('startAtLogin' in shell) login.checked = shell.startAtLogin;
     if ('pickedFolder' in shell) shellReplies.pickedFolder?.(shell.pickedFolder);
     if (shell.error) toast(shell.error, 'error');
   });
   box.addEventListener('change', () => {
     appHost.postMessage(`shell:closeExits:${box.checked ? 0 : 1}`);
+    toast('已儲存');
+  });
+  // The window answers with the registry's actual state, which a failed
+  // change leaves as it was.
+  login.addEventListener('change', () => {
+    appHost.postMessage(`shell:startAtLogin:${login.checked ? 1 : 0}`);
     toast('已儲存');
   });
   appHost.postMessage('shell:get');

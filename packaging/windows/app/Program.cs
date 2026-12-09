@@ -16,12 +16,20 @@ internal static class Program
     private const string MutexName = @"Local\lightnovel-epub-hub";
     internal const string ShowEventName = @"Local\lightnovel-epub-hub-show";
 
+    /// <summary>
+    /// <c>--background</c>: started at login (see <see cref="StartAtLogin"/>),
+    /// so the app runs in the tray and shows no window until asked.
+    /// </summary>
     [STAThread]
-    private static int Main()
+    private static int Main(string[] args)
     {
+        var background = Array.IndexOf(args, StartAtLogin.BackgroundArg) >= 0;
         using var mutex = new Mutex(true, MutexName, out var first);
         if (!first)
         {
+            // Already running: a login start has nothing to add, a double
+            // click brings the window forward.
+            if (background) return 0;
             try
             {
                 using var show = EventWaitHandle.OpenExisting(ShowEventName);
@@ -44,14 +52,15 @@ internal static class Program
         };
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        Run(paths);
+        Run(paths, background);
         return 0;
     }
 
     // Separate so the JIT resolves WebView2 types only after the resolver above
     // is registered.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void Run(AppPaths paths) => Application.Run(new MainForm(paths));
+    private static void Run(AppPaths paths, bool background) =>
+        Application.Run(new MainForm(paths, background));
 }
 
 /// <summary>Folders of the portable build, relative to this executable.</summary>

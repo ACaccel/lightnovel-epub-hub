@@ -37,10 +37,14 @@ internal sealed class MainForm : Form
     private string? url;
     private bool exiting;
     private bool browserMode;
+    private bool background;
+    private bool serverStarted;
+    private bool creatingView;
 
-    public MainForm(AppPaths paths)
+    public MainForm(AppPaths paths, bool background)
     {
         this.paths = paths;
+        this.background = background;
         settings = WindowSettings.Load(paths.WindowSettings);
 
         var icon = new Icon(typeof(MainForm).Assembly.GetManifestResourceStream("app.ico")!);
@@ -83,9 +87,31 @@ internal sealed class MainForm : Form
         server.Exited += code => OnUiThread(() => OnServerExited(code));
     }
 
+    /// <summary>
+    /// Started at login, the form gets a handle but stays hidden; the server
+    /// starts all the same, and the window appears from the tray.
+    /// </summary>
+    protected override void SetVisibleCore(bool value)
+    {
+        if (background && !IsHandleCreated)
+        {
+            CreateHandle();
+            value = false;
+            BeginInvoke(new Action(StartServer));
+        }
+        base.SetVisibleCore(value);
+    }
+
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
+        StartServer();
+    }
+
+    private void StartServer()
+    {
+        if (serverStarted) return;
+        serverStarted = true;
         try
         {
             server.Start();
@@ -127,9 +153,18 @@ internal sealed class MainForm : Form
         base.Dispose(disposing);
     }
 
-    private async void OnReady(string address)
+    private void OnReady(string address)
     {
         url = address;
+        // A login start builds the page when the window is first shown.
+        if (Visible) CreateView();
+    }
+
+    private async void CreateView()
+    {
+        if (creatingView || web != null || browserMode || url == null) return;
+        creatingView = true;
+        var address = url;
         try
         {
             CoreWebView2Environment.SetLoaderDllFolderPath(paths.Bin);
@@ -215,6 +250,18 @@ internal sealed class MainForm : Form
             settings.Save(paths.WindowSettings);
             ReplyWindowSettings();
         }
+        else if (message.StartsWith("shell:startAtLogin:", StringComparison.Ordinal))
+        {
+            try
+            {
+                StartAtLogin.Set(message.EndsWith("1", StringComparison.Ordinal));
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+            {
+                ReplyError($"無法變更開機自動啟動：{ex.Message}");
+            }
+            ReplyWindowSettings();
+        }
         else if (message == "shell:get")
         {
             ReplyWindowSettings();
@@ -222,7 +269,9 @@ internal sealed class MainForm : Form
     }
 
     private void ReplyWindowSettings() =>
-        Reply($"{{\"closeExits\":{(settings.CloseExits ? "true" : "false")}}}");
+        Reply($"{{\"closeExits\":{Json(settings.CloseExits)},\"startAtLogin\":{Json(StartAtLogin.IsEnabled())}}}");
+
+    private static string Json(bool value) => value ? "true" : "false";
 
     private void Reply(string shellJson) =>
         web?.CoreWebView2.PostWebMessageAsJson($"{{\"shell\":{shellJson}}}");
@@ -359,9 +408,11 @@ internal sealed class MainForm : Form
             OpenInBrowser(url!);
             return;
         }
+        background = false;
         Show();
         if (WindowState == FormWindowState.Minimized) WindowState = settings.Maximized ? FormWindowState.Maximized : FormWindowState.Normal;
         Activate();
+        CreateView();
     }
 
     private void HideToTray()

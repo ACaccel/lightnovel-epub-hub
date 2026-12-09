@@ -61,7 +61,7 @@ Windows 資料夾會改變這些預設值（見 [Windows 版建置](#windows-版
 
 `scripts/build-windows.ps1`（PowerShell 5.1 以上，在 `PATH` 有 Dart SDK、.NET SDK 8 以上、Python 3.13 和 git 的 Windows 上執行）會產生 `dist\lightnovel-epub-hub\` 和 `dist\lightnovel-epub-hub-windows.zip`。它編譯伺服器、job 和 bilinovel 引擎，從 `packaging/windows/app/` 建置應用程式視窗（NuGet 依 `packages.lock.json` 以鎖定模式還原），取得固定版本的 wenku8 上游並把套件裝進 embeddable Python，再加入 OpenCC 和它需要的 Microsoft C++ 執行階段 DLL（`-VcRuntimeDir` 指定放這些 DLL 的資料夾；沒指定時找 Visual Studio 的可轉散發資料夾或 `System32`，並檢查 Microsoft 簽章）。Python 和 OpenCC 的下載檔會比對固定的 SHA-256，並快取在 `dist\cache\`。
 
-CI 的 `windows` 工作會執行建置、`dart test` 和 `bin\smoke.exe --offline`，並把 zip 保留為 artifact 14 天。使用者執行 `輕小說 EPUB 匯流站.exe`；`使用說明.txt` 說明 SmartScreen、縮到通知區域、資料資料夾、更新和移除。視窗把伺服器輸出寫到 `data\logs\server.log`，偏好存在 `data\window.json`，WebView2 的設定檔放在 `data\webview\`。在設定裡選的書庫資料夾記在 `data\library.json`（`{"dir": "D:\\輕小說"}`）；沒有這個檔案時，書庫在 `data\library\`。啟動時那個資料夾不存在（例如外接硬碟沒接上），介面會顯示橫幅，佇列中的下載會等待，每 30 秒再檢查一次。`bin\server.exe` 仍可單獨在主控台執行（這時會開啟預設瀏覽器），視窗出問題時可以用來排查。
+CI 的 `windows` 工作會執行建置、`dart test` 和 `bin\smoke.exe --offline`，並把 zip 保留為 artifact 14 天。使用者執行 `輕小說 EPUB 匯流站.exe`；`使用說明.txt` 說明 SmartScreen、縮到通知區域、資料資料夾、更新和移除。視窗把伺服器輸出寫到 `data\logs\server.log`，偏好存在 `data\window.json`，WebView2 的設定檔放在 `data\webview\`。登入時自動啟動是使用者層級的 Run 項目 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\lightnovel-epub-hub`，以 `--background` 啟動程式（只有通知區域圖示，第一次開啟視窗時才載入網頁）。在設定裡選的書庫資料夾記在 `data\library.json`（`{"dir": "D:\\輕小說"}`）；沒有這個檔案時，書庫在 `data\library\`。啟動時那個資料夾不存在（例如外接硬碟沒接上），介面會顯示橫幅，佇列中的下載會等待，每 30 秒再檢查一次。`bin\server.exe` 仍可單獨在主控台執行（這時會開啟預設瀏覽器），視窗出問題時可以用來排查。
 
 在資料夾內，上表的設定預設改用資料夾自己的 `data\`、`web\`、`engines\`、`bin\job.exe` 和 `opencc\`；`HOST` 固定為 `127.0.0.1`，上游版本檢查關閉。環境變數仍可覆寫路徑。
 
