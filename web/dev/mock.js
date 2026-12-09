@@ -57,10 +57,7 @@
       });
       rows.push({ key: 'n99', cells: { wenku8: { index: bili.length, name: '短篇集', chapterCount: 6, hasIllustrations: false, downloaded: { original: false, tw: false }, updated: false, quality: null, blocked: b.id === books[4].id } } });
     }
-    for (const r of rows) {
-      const w = r.cells.wenku8;
-      r.preferred = w && w.hasIllustrations && settings.sourcePreference !== 'bilinovel' && b.id !== books[4].id ? 'wenku8' : (r.cells.bilinovel ? 'bilinovel' : 'wenku8');
-    }
+    for (const r of rows) r.preferred = r.cells.bilinovel ? 'bilinovel' : 'wenku8';
     return rows;
   };
 
@@ -70,7 +67,7 @@
     [books[2].id, { source: 'bilinovel', sourceLabel: LABELS.bilinovel, bookId: books[2].id, rawTitle: books[2].title, bookTitle: books[2].title, cover: books[2].cover, autoDownload: true, traditional: true, hasUpdate: false, newVolumes: [], changedVolumes: [], error: null, lastCheckedAt: iso(now() - 7200e3) }],
     [books[3].id, { source: 'wenku8', sourceLabel: LABELS.wenku8, bookId: books[3].id + 5, rawTitle: books[3].title, bookTitle: books[3].title, cover: books[3].cover, autoDownload: false, traditional: true, hasUpdate: false, newVolumes: [], changedVolumes: [], error: 'HTTP 503', lastCheckedAt: iso(now() - 86400e3 * 2) }],
   ]);
-  let settings = { defaultMerge: false, sourcePreference: 'bilinovel' };
+  let settings = { defaultMerge: false };
   const t0 = now();
   const index = { label: '嗶哩輕小說', state: 'building', pagesDone: 0, pagesTotal: 40, bookCount: 0 };
   const wenkuIndex = { label: '輕小說文庫', state: 'building', pagesDone: 1200, pagesTotal: 4400, bookCount: 1100 };
@@ -230,7 +227,7 @@
       const srcs = sourcesOf(b).map((x) => ({ ...x, title: b.title, url: x.source === 'bilinovel' ? `https://www.bilinovel.com/novel/${x.id}.html` : `https://www.wenku8.net/book/${x.id}.htm`, match: x.source === 'bilinovel' ? null : 'workKey' }));
       if (m[1] === 'wenku8') srcs.reverse();
       return json({ ...b, source: m[1], id: Number(m[2]), rawTitle: b.title, publisher: 'Mock 文庫', badges: b.id === books[0].id ? ['已動畫化'] : [],
-        sources: srcs, rows: rowsOf(b), preference: settings.sourcePreference, follow: f ? { autoDownload: f.autoDownload, traditional: f.traditional } : null });
+        sources: srcs, rows: rowsOf(b), follow: f ? { autoDownload: f.autoDownload, traditional: f.traditional } : null });
     }
     if ((m = p.match(/^\/api\/books\/([a-z0-9]+)\/(\d+)\/probe$/))) {
       // Volumes finish one every 1.5 s after the first request.
