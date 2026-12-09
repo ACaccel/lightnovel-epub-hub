@@ -4,6 +4,3 @@
 5eb91508d7b5e1b21cbafaf374445e3ffe1b1533:engines/wenku8/fixtures/expected_info_1.json:generic-api-key:26
 # volume fingerprint (sha1 of chapter list), not a secret
 5eb91508d7b5e1b21cbafaf374445e3ffe1b1533:engines/wenku8/fixtures/expected_info_1.json:generic-api-key:32
-engines/wenku8/fixtures/expected_info_1.json:generic-api-key:20
-engines/wenku8/fixtures/expected_info_1.json:generic-api-key:26
-engines/wenku8/fixtures/expected_info_1.json:generic-api-key:32
