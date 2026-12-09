@@ -46,6 +46,7 @@ lightnovel-epub-hub 是一個 Dart 伺服器程序，搭配 SQLite 資料庫、�
 - 兩站都依 IP 限制請求頻率，wenku8 又在 Cloudflare 後面，所以引擎的節奏和上述探查規則是限制，不是可以隨意調整的參數。
 - 測試不連網；引擎的測試資料由各引擎的 `selftest` 檢查。
 - 映像檔以 UID 1000 唯讀執行，只有 `/data` 和 `/tmp` 可寫。
+- Web UI 的 Content-Security-Policy（`lib/web/static_files.dart`）只允許同源的 script、樣式和請求，以及 `data:` 圖片：不能有 inline script、事件處理屬性或 `style` 屬性，app.js 透過 CSSOM 設定樣式。
 - 同一份程式碼在 Linux 和 Windows 上執行。平台差異只放在引擎 manifest（`command_windows`）、`lib/bundle.dart` 和 `lib/jobs/process_tree.dart`（Windows 沒有 SIGTERM，取消工作時用 `taskkill` 結束整個程序樹）。
 - 伺服器是單一 isolate，共用一條 SQLite 連線。會長時間阻塞的工作要放進子程序。
 
@@ -84,8 +85,8 @@ lightnovel-epub-hub 是一個 Dart 伺服器程序，搭配 SQLite 資料庫、�
 **開啟檔案和選擇資料夾透過視窗程式，不做成 HTTP 端點。**
 伺服器沒有登入，使用者瀏覽器裡開著的任何網站都能對 `127.0.0.1` 送出請求，開檔的端點會讓它們能啟動程式。所以網頁改請 WebView2 外殼處理，外殼只回應來自伺服器網址的頁面，也只開啟存在的 `.epub` 檔案。放棄的方案：`/api/files/<id>/open`。
 
-**API 拒絕其他網站送來、會改變狀態的請求。**
-理由同上：GET、HEAD、OPTIONS 以外的請求，`Sec-Fetch-Site` 不是 `same-origin` 或 `none` 就回 403，使用者瀏覽器裡的網頁因此無法刪除檔案、更改設定或開始更新。沒有這個標頭的請求照常放行，方便腳本和舊版瀏覽器。放棄的方案：CSRF token（每個頁面和請求都要帶狀態，在現行瀏覽器上的保護效果相同）、`Origin` 允許清單（Docker 版的位址取決於 tailnet 名稱）。
+**API 拒絕其他網站送來的請求。**
+理由同上：`Sec-Fetch-Site` 不是 `same-origin` 或 `none` 的請求，只要會改變狀態或送往 `/api/`，就回 403（匯出和打包 ZIP 是 GET，卻會佔用磁碟），使用者瀏覽器裡的網頁因此無法刪除檔案、更改設定、開始更新或大量打包。沒有這個標頭的請求照常放行，方便腳本和舊版瀏覽器。DNS rebinding 能讓這種網頁變成同源，所以 Windows 版（127.0.0.1 上的純 HTTP）另外只接受 `127.0.0.1`、`localhost`、`[::1]` 的 `Host`；Docker 版經由 tailscale 的 HTTPS 存取，改指向的網域過不了憑證檢查。放棄的方案：CSRF token（每個頁面和請求都要帶狀態，在現行瀏覽器上的保護效果相同）、Docker 版的 `Origin` 或 `Host` 允許清單（位址取決於 tailnet 名稱）。
 
 **Windows 版的書庫位置存在資料庫旁邊，只搬有記錄的檔案。**
 使用者選的資料夾記在 `data\library.json`，不放進 `app.db`，所以匯出檔帶到另一台電腦時，不會指向只存在這台電腦的資料夾。選的資料夾裡可能有使用者自己的書，因此搬移、匯出和清理空資料夾都只處理 `downloads` 有記錄的檔案；目標已有內容不同的同名檔案時不搬，搬移失敗時把檔案全部放回原處。搬移在動到任何檔案前，先把目標寫進 `library.json`；啟動時發現這個記錄，就把已搬過去的檔案改名搬回，所以搬到一半當掉，書庫也仍完整留在同一個地方。目標在程式資料夾裡（`data\` 裡除外），或在 `data\update`、`data\jobs`、`data\cache` 裡時一律拒絕，因為更新或清理會刪掉它們。放棄的方案：存在 `kv` 的設定，以及搬移或列出整個資料夾。

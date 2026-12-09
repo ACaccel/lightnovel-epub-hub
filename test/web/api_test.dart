@@ -137,6 +137,8 @@ void main() {
   late Api api;
   late List<Uri> coverRequests;
   var coverStatus = 200;
+  List<int> coverBody = const [];
+  Map<String, String> coverHeaders = const {};
 
   void writeInfo(int id, Map<String, Object?> info) => File(
     p.join(engineDir.path, 'info-$id.json'),
@@ -306,6 +308,8 @@ void main() {
     );
     coverRequests = [];
     coverStatus = 200;
+    coverBody = const [0x89, 0x50, 0x4E, 0x47, 1, 2, 3];
+    coverHeaders = const {};
     api = http.runWithClient(
       () => Api(
         db: db,
@@ -340,15 +344,11 @@ void main() {
       ),
       () => MockClient((req) async {
         coverRequests.add(req.url);
-        return http.Response.bytes([
-          0x89,
-          0x50,
-          0x4E,
-          0x47,
-          1,
-          2,
-          3,
-        ], coverStatus);
+        return http.Response.bytes(
+          coverBody,
+          coverStatus,
+          headers: coverHeaders,
+        );
       }),
     );
   });
@@ -409,7 +409,38 @@ void main() {
       expect(await send('PUT', '/api/settings', 'same-origin'), 200);
       expect(await send('PUT', '/api/settings', 'none'), 200);
       expect(await send('PUT', '/api/settings', null), 200);
-      expect(await send('GET', '/api/status', 'cross-site'), 200);
+      // API reads too: exports and ZIPs are GETs that fill the disk.
+      expect(await send('GET', '/api/export?files=1', 'cross-site'), 403);
+      expect(await send('GET', '/api/library/zip?ids=1', 'same-site'), 403);
+      expect(await send('GET', '/api/status', 'cross-site'), 403);
+      expect(await send('GET', '/api/status', 'same-origin'), 200);
+      expect(await send('GET', '/api/status', 'none'), 200);
+      expect(await send('GET', '/api/status', null), 200);
+      // Reader apps and other sites' links still reach the files.
+      final id = addDownload();
+      expect(await send('GET', '/files/$id', 'cross-site'), 200);
+      // The refused export never ran.
+      expect(Directory(p.join(tmp.path, 'transfer')).existsSync(), isFalse);
+    });
+
+    test('ids too long for an int are unknown paths', () async {
+      const huge = '99999999999999999999';
+      await json('GET', '/api/books/bilinovel/$huge', status: 404);
+      await json('POST', '/api/jobs/$huge/cancel', status: 404);
+      await json('DELETE', '/api/follows/bilinovel/$huge', status: 404);
+      expect((await call('GET', '/files/$huge')).statusCode, 404);
+    });
+
+    test('fields of the wrong type are a 400, not a crash', () async {
+      for (final (method, path, body) in <(String, String, Object)>[
+        ('POST', '/api/jobs', {'bookId': 1, 'volumes': 'all'}),
+        ('POST', '/api/jobs', {'bookId': 1, 'source': 7, 'volumes': 'x'}),
+        ('POST', '/api/jobs/clear', {'statuses': 'failed'}),
+        ('POST', '/api/books/bilinovel/1/link', {'otherSource': 3}),
+      ]) {
+        final e = await json(method, path, body: body, status: 400);
+        expect(e['error'], isA<String>(), reason: '$path $body');
+      }
     });
   });
 
@@ -729,6 +760,23 @@ void main() {
       expect(coverRequests, hasLength(1));
     });
 
+    test('a page that is not an image is never cached', () async {
+      addBook('wenku8', 201, '书', coverUrl: 'https://img.example/201.jpg');
+      final cached = File(
+        p.join(tmp.path, 'cache', 'covers', 'wenku8-201.img'),
+      );
+      coverBody = utf8.encode('<html>please verify you are human</html>');
+      coverHeaders = {'content-type': 'text/html'};
+      expect((await call('GET', '/api/covers/wenku8/201')).statusCode, 404);
+      expect(cached.existsSync(), isFalse);
+
+      // A type the sniffer does not know is trusted by its Content-Type.
+      coverBody = [0, 0, 0, 0x1C, 0x66, 0x74, 0x79, 0x70];
+      coverHeaders = {'content-type': 'image/avif'};
+      expect((await call('GET', '/api/covers/wenku8/201')).statusCode, 200);
+      expect(cached.existsSync(), isTrue);
+    });
+
     test('unknown books and failed downloads are 404', () async {
       expect((await call('GET', '/api/covers/wenku8/1')).statusCode, 404);
       addBook('wenku8', 201, '书', coverUrl: 'https://img.example/201.jpg');
@@ -1043,6 +1091,35 @@ void main() {
       await json('POST', '/api/import/apply', status: 409);
     });
 
+    test('no job is added while an import runs', () async {
+      final upload = StreamController<List<int>>();
+      final staging = api.handler(
+        Request(
+          'POST',
+          Uri.parse('http://localhost/api/import'),
+          body: upload.stream,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      final e = await json(
+        'POST',
+        '/api/jobs',
+        body: {
+          'bookId': 101,
+          'volumes': ['第1卷'],
+        },
+        status: 409,
+      );
+      expect(e['error'], contains('匯入'));
+      final done = addJob('failed');
+      await json('POST', '/api/jobs/$done/retry', status: 409);
+      expect(db.select('SELECT * FROM jobs'), hasLength(1));
+
+      upload.add(utf8.encode('not a zip'));
+      await upload.close();
+      expect((await staging).statusCode, 400);
+    });
+
     test('refusals are answered with the reason', () async {
       expect(
         (await json(
@@ -1167,6 +1244,19 @@ void main() {
       expect(await res.read().expand((c) => c).toList(), [1, 2, 3]);
     });
 
+    test('a row pointing out of the library reaches no file', () async {
+      final outside = File(p.join(tmp.path, 'outside.epub'))
+        ..writeAsStringSync('not yours');
+      final id = addDownload(path: '../outside.epub', withFile: false);
+      await json('GET', '/files/$id', status: 404);
+      await json('GET', '/api/library/zip?ids=$id', status: 404);
+      final cover = await call('GET', '/files/$id/cover');
+      expect(cover.statusCode, 302);
+      await json('DELETE', '/api/library/$id');
+      expect(outside.existsSync(), isTrue);
+      expect(db.select('SELECT * FROM downloads'), isEmpty);
+    });
+
     test('a missing row or file is 404', () async {
       await json('GET', '/files/9999', status: 404);
       final id = addDownload(withFile: false);
@@ -1254,6 +1344,22 @@ void main() {
       // The temporary archive is removed once streamed.
       await Future<void>.delayed(const Duration(milliseconds: 50));
       expect(Directory(p.join(tmp.path, 'cache', 'zip')).listSync(), isEmpty);
+    });
+
+    test('a ZIP download that stops early still removes the file', () async {
+      final a = addDownload(bytes: List.filled(200000, 1));
+      final res = await call('GET', '/api/library/zip?ids=$a');
+      expect(res.statusCode, 200);
+      final dir = Directory(p.join(tmp.path, 'cache', 'zip'));
+      expect(dir.listSync(), hasLength(1));
+      final first = Completer<void>();
+      late StreamSubscription<List<int>> sub;
+      sub = res.read().listen((_) {
+        if (!first.isCompleted) first.complete();
+      });
+      await first.future;
+      await sub.cancel();
+      expect(dir.listSync(), isEmpty);
     });
 
     test('zip of several books keeps each book in its folder', () async {

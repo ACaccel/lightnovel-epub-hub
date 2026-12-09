@@ -68,7 +68,7 @@ The CI `windows` job runs the build, `dart test`, `bin\smoke.exe --offline` and 
 
 The build writes `VERSION` (0.0.0 without `-Version`). The window offers one-click updates from the latest release: daily check (settings can turn it off), download and SHA-256 check by the server, install and restart by the window, rollback when the new version does not start within 2 minutes ([architecture](architecture.md#behavior-worth-knowing)). A 0.0.0 build checks only when asked, and a folder the user cannot write (Program Files) gets the release page instead. `APP_UPDATE_URL` points the check at another feed in the GitHub API's release format, for testing. v0.1.0 has no updater; users replace it by hand once. Fixes to the updater (`Updater.cs`) and to the log kept on rollback reach users one release late, since the version being replaced runs them. `README.txt` tells users how to recover from an update cut short (unzip the release over the folder, keeping `data\`) and how to restore `data\update\app.db.bak`.
 
-Inside the folder the configuration below defaults to the folder's own `data\`, `web\`, `engines\`, `bin\job.exe` and `opencc\`; `HOST` is always `127.0.0.1` and the upstream check is off. Environment variables still override the paths.
+Inside the folder the configuration below defaults to the folder's own `data\`, `web\`, `engines\`, `bin\job.exe` and `opencc\`; `HOST` is always `127.0.0.1`, a request whose `Host` header names anything else gets 403, and the upstream check is off. Environment variables still override the paths.
 
 ## Releases
 

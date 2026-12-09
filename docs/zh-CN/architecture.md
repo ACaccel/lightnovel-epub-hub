@@ -46,6 +46,7 @@ lightnovel-epub-hub 是一个 Dart 服务器进程，搭配 SQLite 数据库、�
 - 两站都依 IP 限制请求频率，wenku8 又在 Cloudflare 后面，所以引擎的节奏和上述探查规则是限制，不是可以随意调整的参数。
 - 测试不联网；引擎的测试数据由各引擎的 `selftest` 检查。
 - 镜像以 UID 1000 只读运行，只有 `/data` 和 `/tmp` 可写。
+- Web UI 的 Content-Security-Policy（`lib/web/static_files.dart`）只允许同源的 script、样式和请求，以及 `data:` 图片：不能有 inline script、事件处理属性或 `style` 属性，app.js 通过 CSSOM 设置样式。
 - 同一份代码在 Linux 和 Windows 上运行。平台差异只放在引擎 manifest（`command_windows`）、`lib/bundle.dart` 和 `lib/jobs/process_tree.dart`（Windows 没有 SIGTERM，取消任务时用 `taskkill` 结束整个进程树）。
 - 服务器是单一 isolate，共用一条 SQLite 连接。会长时间阻塞的工作要放进子进程。
 
@@ -84,8 +85,8 @@ lightnovel-epub-hub 是一个 Dart 服务器进程，搭配 SQLite 数据库、�
 **打开文件和选择文件夹通过窗口程序，不做成 HTTP 端点。**
 服务器没有登录，用户浏览器里开着的任何网站都能对 `127.0.0.1` 发出请求，打开文件的端点会让它们能启动程序。所以网页改请 WebView2 外壳处理，外壳只响应来自服务器网址的页面，也只打开存在的 `.epub` 文件。放弃的方案：`/api/files/<id>/open`。
 
-**API 拒绝其他网站发来、会改变状态的请求。**
-理由同上：GET、HEAD、OPTIONS 以外的请求，`Sec-Fetch-Site` 不是 `same-origin` 或 `none` 就回 403，用户浏览器里的网页因此无法删除文件、更改设置或开始更新。没有这个标头的请求照常放行，方便脚本和旧版浏览器。放弃的方案：CSRF token（每个页面和请求都要带状态，在现行浏览器上的保护效果相同）、`Origin` 允许列表（Docker 版的地址取决于 tailnet 名称）。
+**API 拒绝其他网站发来的请求。**
+理由同上：`Sec-Fetch-Site` 不是 `same-origin` 或 `none` 的请求，只要会改变状态或发往 `/api/`，就回 403（导出和打包 ZIP 是 GET，却会占用磁盘），用户浏览器里的网页因此无法删除文件、更改设置、开始更新或大量打包。没有这个标头的请求照常放行，方便脚本和旧版浏览器。DNS rebinding 能让这种网页变成同源，所以 Windows 版（127.0.0.1 上的纯 HTTP）另外只接受 `127.0.0.1`、`localhost`、`[::1]` 的 `Host`；Docker 版经由 tailscale 的 HTTPS 访问，改指向的域名过不了证书检查。放弃的方案：CSRF token（每个页面和请求都要带状态，在现行浏览器上的保护效果相同）、Docker 版的 `Origin` 或 `Host` 允许列表（地址取决于 tailnet 名称）。
 
 **Windows 版的书库位置存在数据库旁边，只搬有记录的文件。**
 用户选的文件夹记在 `data\library.json`，不放进 `app.db`，所以导出文件带到另一台电脑时，不会指向只存在这台电脑的文件夹。选的文件夹里可能有用户自己的书，因此搬移、导出和清理空文件夹都只处理 `downloads` 有记录的文件；目标已有内容不同的同名文件时不搬，搬移失败时把文件全部放回原处。搬移在动到任何文件前，先把目标写进 `library.json`；启动时发现这个标记，就把已搬过去的文件改名搬回，所以搬到一半崩溃，书库也仍完整留在同一个地方。目标在程序文件夹里（`data\` 里除外），或在 `data\update`、`data\jobs`、`data\cache` 里时一律拒绝，因为更新或清理会删掉它们。放弃的方案：存在 `kv` 的设置，以及搬移或列出整个文件夹。

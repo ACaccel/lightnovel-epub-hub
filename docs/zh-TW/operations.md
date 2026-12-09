@@ -68,7 +68,7 @@ CI 的 `windows` 工作會執行建置、`dart test`、`bin\smoke.exe --offline`
 
 建置會寫入 `VERSION`（沒有 `-Version` 時是 0.0.0）。視窗提供從最新 release 一鍵更新：每天檢查（設定裡可以關閉），由伺服器下載並核對 SHA-256，由視窗安裝並重新啟動，新版 2 分鐘內沒有正常啟動就還原（見[架構](architecture.md#需要知道的行為)）。0.0.0 的建置只在使用者要求時檢查；使用者無法寫入的資料夾（Program Files）改為提供下載頁。`APP_UPDATE_URL` 可以讓檢查改讀另一個 GitHub API 格式的發布資訊，供測試使用。v0.1.0 沒有更新程式，使用者要手動換掉一次。更新程式（`Updater.cs`）和回滾時保留記錄的修正，要晚一個版本才對使用者生效，因為執行它們的是被換掉的那個版本。`README.txt` 說明更新中斷時怎麼復原（把 release 解壓縮後覆蓋到資料夾，保留 `data\`），以及怎麼還原 `data\update\app.db.bak`。
 
-在資料夾內，上表的設定預設改用資料夾自己的 `data\`、`web\`、`engines\`、`bin\job.exe` 和 `opencc\`；`HOST` 固定為 `127.0.0.1`，上游版本檢查關閉。環境變數仍可覆寫路徑。
+在資料夾內，上表的設定預設改用資料夾自己的 `data\`、`web\`、`engines\`、`bin\job.exe` 和 `opencc\`；`HOST` 固定為 `127.0.0.1`，`Host` 標頭不是本機名稱的請求回 403，上游版本檢查關閉。環境變數仍可覆寫路徑。
 
 ## 發布版本
 

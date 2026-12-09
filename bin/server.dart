@@ -20,6 +20,7 @@ import 'package:lightnovel_epub_hub/transfer/transfer.dart';
 import 'package:lightnovel_epub_hub/update/app_update.dart';
 import 'package:lightnovel_epub_hub/update/upstream_check.dart';
 import 'package:lightnovel_epub_hub/web/api.dart';
+import 'package:lightnovel_epub_hub/web/host_check.dart';
 import 'package:lightnovel_epub_hub/web/opds.dart';
 import 'package:lightnovel_epub_hub/web/static_files.dart';
 import 'package:http/http.dart' as http;
@@ -279,6 +280,7 @@ Future<void> main(List<String> args) async {
     health: health,
     bundle: windowsBundleRoot != null,
     appUpdate: appUpdate,
+    client: httpClient,
   );
 
   final opds = Opds(
@@ -288,15 +290,19 @@ Future<void> main(List<String> args) async {
         if (sources[s] != null) s: sources[s]!.label,
     },
   );
-  final handler = const Pipeline()
-      .addMiddleware(_errorBoundary)
-      .addHandler(
-        Cascade()
-            .add(api.handler)
-            .add(opds.handler)
-            .add(webUiHandler(config.webDir))
-            .handler,
-      );
+  var pipeline = const Pipeline().addMiddleware(_errorBoundary);
+  // The Windows build is reached as 127.0.0.1 only; Docker answers to its
+  // tailnet name behind tailscale's HTTPS, which DNS rebinding cannot fake.
+  if (windowsBundleRoot != null) {
+    pipeline = pipeline.addMiddleware(loopbackHostOnly());
+  }
+  final handler = pipeline.addHandler(
+    Cascade()
+        .add(api.handler)
+        .add(opds.handler)
+        .add(webUiHandler(config.webDir))
+        .handler,
+  );
   final server = await shelf_io.serve(handler, config.host, config.port);
   server.autoCompress = true;
   stdout.writeln('Listening on http://${config.host}:${config.port}');
@@ -311,17 +317,23 @@ Future<void> main(List<String> args) async {
   // Each task decides internally whether it is due, so an hourly tick is
   // enough and a restart never causes a burst of requests.
   // Sources index independently, so a slow site never holds up another.
+  // Each task catches its own failures; this guard keeps one that slips
+  // through from ending the process, and the next tick tries again.
   Future<void> tick() async {
-    await upstreamCheck.checkIfDue();
-    await appUpdate?.checkIfDue();
-    // A full crawl takes hours; the source check must not wait for it.
-    final checked = health.checkIfDue();
-    await Future.wait([
-      for (final i in indexers.values)
-        i.ensureFresh().whenComplete(() => health.observeIndexer(i)),
-    ]);
-    await checked;
-    await follows.checkIfDue();
+    try {
+      await upstreamCheck.checkIfDue();
+      await appUpdate?.checkIfDue();
+      // A full crawl takes hours; the source check must not wait for it.
+      final checked = health.checkIfDue();
+      await Future.wait([
+        for (final i in indexers.values)
+          i.ensureFresh().whenComplete(() => health.observeIndexer(i)),
+      ]);
+      await checked;
+      await follows.checkIfDue();
+    } catch (e, st) {
+      stderr.writeln('scheduled tasks failed: $e\n$st');
+    }
   }
 
   unawaited(

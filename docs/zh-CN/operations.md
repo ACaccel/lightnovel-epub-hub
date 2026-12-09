@@ -69,7 +69,7 @@ CI 的 `windows` 任务会运行构建、`dart test`、`bin\smoke.exe --offline`
 
 构建会写入 `VERSION`（没有 `-Version` 时是 0.0.0）。窗口提供从最新 release 一键更新：每天检查（设置里可以关闭），由服务器下载并核对 SHA-256，由窗口安装并重新启动，新版 2 分钟内没有正常启动就还原（见[架构](architecture.md#需要知道的行为)）。0.0.0 的构建只在用户要求时检查；用户无法写入的文件夹（Program Files）改为提供下载页。`APP_UPDATE_URL` 可以让检查改读另一个 GitHub API 格式的发布信息，供测试使用。v0.1.0 没有更新程序，用户要手动替换一次。更新程序（`Updater.cs`）和回滚时保留日志的修正，要晚一个版本才对用户生效，因为运行它们的是被替换的那个版本。`README.txt` 说明更新中断时怎么恢复（把 release 解压后覆盖到文件夹，保留 `data\`），以及怎么还原 `data\update\app.db.bak`。
 
-在文件夹内，上表的设置默认改用文件夹自己的 `data\`、`web\`、`engines\`、`bin\job.exe` 和 `opencc\`；`HOST` 固定为 `127.0.0.1`，上游版本检查关闭。环境变量仍可覆盖路径。
+在文件夹内，上表的设置默认改用文件夹自己的 `data\`、`web\`、`engines\`、`bin\job.exe` 和 `opencc\`；`HOST` 固定为 `127.0.0.1`，`Host` 标头不是本机名称的请求回 403，上游版本检查关闭。环境变量仍可覆盖路径。
 
 ## 发布版本
 

@@ -62,7 +62,9 @@ class Api {
   /// The Windows app's self-update; null elsewhere.
   final AppUpdater? appUpdate;
   final DisplayText display;
-  final http.Client _http = http.Client();
+
+  /// Fetches covers from the sites.
+  final http.Client _http;
 
   final Map<String, (DateTime, NovelInfo)> _novelCache = {};
   final Map<String, Future<NovelInfo>> _inflight = {};
@@ -81,17 +83,26 @@ class Api {
     this.bundle = false,
     this.appUpdate,
     DisplayText? display,
-  }) : display = display ?? DisplayText();
+    http.Client? client,
+  }) : display = display ?? DisplayText(),
+       _http = client ?? http.Client();
 
   static const _src = '<source|[a-z0-9]+>';
-  static const _id = '<id|\\d+>';
+
+  /// At most 18 digits, so every id fits in an int; a longer one is an
+  /// unknown path rather than a parse error.
+  static const _id = '<id|\\d{1,18}>';
 
   /// [router] with request bodies that are not JSON answered as 400, and
-  /// requests that change state refused when another website sends them.
+  /// requests that another website sends refused when they change state or
+  /// reach the API. API GETs are included because exports and ZIPs build
+  /// large files; `/files` and `/opds` stay open to reader apps.
   Handler get handler {
     final r = router;
     return (req) async {
-      if (!_safeMethods.contains(req.method) && _crossSite(req)) {
+      if (_crossSite(req) &&
+          (!_safeMethods.contains(req.method) ||
+              req.url.path.startsWith('api/'))) {
         return _error(403, '只能從本程式的頁面操作');
       }
       try {
@@ -133,21 +144,21 @@ class Api {
       ..post('/api/jobs/pause-all', _pauseAllJobs)
       ..post('/api/jobs/resume-all', _resumeAllJobs)
       ..post('/api/jobs/reorder', _reorderJobs)
-      ..post('/api/jobs/<id|\\d+>/cancel', _cancelJob)
-      ..post('/api/jobs/<id|\\d+>/pause', _pauseJob)
-      ..post('/api/jobs/<id|\\d+>/resume', _resumeJob)
-      ..post('/api/jobs/<id|\\d+>/retry', _retryJob)
-      ..delete('/api/jobs/<id|\\d+>', _deleteJob)
-      ..get('/api/jobs/<id|\\d+>/log', _jobLog)
+      ..post('/api/jobs/$_id/cancel', _cancelJob)
+      ..post('/api/jobs/$_id/pause', _pauseJob)
+      ..post('/api/jobs/$_id/resume', _resumeJob)
+      ..post('/api/jobs/$_id/retry', _retryJob)
+      ..delete('/api/jobs/$_id', _deleteJob)
+      ..get('/api/jobs/$_id/log', _jobLog)
       ..get('/api/library', _library)
-      ..delete('/api/library/<id|\\d+>', _deleteDownload)
+      ..delete('/api/library/$_id', _deleteDownload)
       ..post('/api/library/delete', _deleteDownloads)
       ..post('/api/library/convert', _convertDownloads)
       ..get('/api/library/zip', _zipDownloads)
       ..get('/api/library/location', _libraryLocation)
       ..post('/api/library/location', _moveLibrary)
-      ..get('/files/<id|\\d+>', _file)
-      ..get('/files/<id|\\d+>/cover', _fileCover)
+      ..get('/files/$_id', _file)
+      ..get('/files/$_id/cover', _fileCover)
       ..get('/api/export', _export)
       ..get('/api/import', (Request _) => _json(transfer.state()))
       ..post('/api/import', _stageImport)
@@ -737,7 +748,7 @@ class Api {
   Future<Response> _linkBook(Request req, String source, String id) async {
     final body = await _body(req);
     final other = parseBookRef('${body['url'] ?? ''}');
-    final otherSource = other?.source ?? body['otherSource'] as String?;
+    final otherSource = other?.source ?? _stringOf(body['otherSource']);
     final otherId = other?.id ?? _intOf(body['otherId']);
     if (otherSource == null || otherId == null || otherSource == source) {
       return _error(400, '請提供另一個來源的書籍網址');
@@ -774,7 +785,13 @@ class Api {
               },
             )
             .timeout(const Duration(seconds: 20));
-        if (res.statusCode != 200 || res.bodyBytes.isEmpty) {
+        // A site may answer 200 with an error or anti-bot page; caching it
+        // would show a broken cover for good.
+        final type = res.headers['content-type'] ?? '';
+        if (res.statusCode != 200 ||
+            res.bodyBytes.isEmpty ||
+            _sniffImage(res.bodyBytes) == null &&
+                !type.toLowerCase().startsWith('image/')) {
           return Response.notFound(null);
         }
         file.parent.createSync(recursive: true);
@@ -803,11 +820,20 @@ class Api {
 
   // ---- jobs ----
 
+  /// Refuses new jobs while an import replaces the jobs table; the queue
+  /// itself waits too, but a job added now would be lost with the old rows.
+  Response? _importRunning() =>
+      transfer.working ? _error(409, '正在匯入資料，請等它完成後再新增下載') : null;
+
   Future<Response> _createJob(Request req) async {
+    if (_importRunning() case final refused?) return refused;
     final body = await _body(req);
-    final source = body['source'] as String? ?? bilinovel;
+    final source = _stringOf(body['source']) ?? bilinovel;
     final bookId = _intOf(body['bookId']);
-    final volumes = (body['volumes'] as List?)?.whereType<String>().toList();
+    final volumes = switch (body['volumes']) {
+      final List list => list.whereType<String>().toList(),
+      _ => null,
+    };
     if (engines.forSource(source) == null) {
       return _error(400, '不支援的來源：$source');
     }
@@ -824,7 +850,7 @@ class Api {
       final label = sources[source]?.label ?? source;
       return _error(400, '這本書在$label已下架，沒有內容可以下載');
     }
-    var title = body['bookTitle'] as String?;
+    var title = _stringOf(body['bookTitle']);
     if (title == null || title.isEmpty) title = info?.title ?? '書號 $bookId';
     final id = runner.enqueue(
       NewJob(
@@ -898,7 +924,10 @@ class Api {
 
   Future<Response> _clearJobs(Request req) async {
     final body = await _body(req);
-    final statuses = (body['statuses'] as List?)?.whereType<String>().toSet();
+    final statuses = switch (body['statuses']) {
+      final List list => list.whereType<String>().toSet(),
+      _ => null,
+    };
     if (statuses == null || statuses.isEmpty) {
       return _error(400, '請指定要清除的狀態');
     }
@@ -926,6 +955,7 @@ class Api {
       _json({'resumed': runner.resumeAll(), 'queuePaused': false});
 
   Future<Response> _retryJob(Request _, String id) async {
+    if (_importRunning() case final refused?) return refused;
     final job = runner.retryOf(int.parse(id));
     if (job == null) return _error(409, '這個任務沒有需要重試的分卷');
     final newId = runner.enqueue(job);
@@ -1068,6 +1098,15 @@ class Api {
     };
   }
 
+  /// The library file at [rel], a stored path, or null when the path leads
+  /// out of the library folder. Imports refuse such rows; this keeps one
+  /// that got into the database another way from reaching other files.
+  File? _libraryFile(String rel) {
+    final root = p.normalize(p.absolute(runner.libraryDir));
+    final path = p.normalize(p.join(root, rel));
+    return p.isWithin(root, path) ? File(path) : null;
+  }
+
   String? _downloadPath(int id) {
     final rows = db.select('SELECT file_path FROM downloads WHERE id = ?', [
       id,
@@ -1136,7 +1175,12 @@ class Api {
       final created = await convertLibraryFiles(
         db,
         runner.libraryDir,
-        [for (final id in ids) ?_downloadPath(id)],
+        [
+          for (final id in ids)
+            if (_downloadPath(id) case final rel?
+                when _libraryFile(rel) != null)
+              rel,
+        ],
         script,
         sourceLabel: (s) => sources[s]?.label ?? s,
       );
@@ -1147,10 +1191,11 @@ class Api {
   }
 
   void _removeDownload(String rel) {
-    final file = File(p.join(runner.libraryDir, rel));
-    if (file.existsSync()) file.deleteSync();
-    final dir = file.parent;
-    if (dir.existsSync() && dir.listSync().isEmpty) dir.deleteSync();
+    if (_libraryFile(rel) case final file?) {
+      if (file.existsSync()) file.deleteSync();
+      final dir = file.parent;
+      if (dir.existsSync() && dir.listSync().isEmpty) dir.deleteSync();
+    }
     db.execute('DELETE FROM downloads WHERE file_path = ?', [rel]);
   }
 
@@ -1158,9 +1203,9 @@ class Api {
   /// into a temporary ZIP that is deleted once it has been streamed.
   Future<Response> _zipDownloads(Request req) async {
     final ids = _ids((req.url.queryParameters['ids'] ?? '').split(','));
-    final paths = {for (final id in ids) ?_downloadPath(id)}
-        .where((rel) => File(p.join(runner.libraryDir, rel)).existsSync())
-        .toList();
+    final paths = {
+      for (final id in ids) ?_downloadPath(id),
+    }.where((rel) => _libraryFile(rel)?.existsSync() ?? false).toList();
     if (paths.isEmpty) return _error(404, '找不到選取的檔案');
     final tmpDir = Directory(p.join(dataDir, 'cache', 'zip'))
       ..createSync(recursive: true);
@@ -1178,7 +1223,7 @@ class Api {
     final names = zipEntryNames(paths);
     try {
       for (final rel in paths) {
-        await encoder.addFile(File(p.join(runner.libraryDir, rel)), names[rel]);
+        await encoder.addFile(_libraryFile(rel)!, names[rel]);
       }
     } finally {
       await encoder.close();
@@ -1200,17 +1245,8 @@ class Api {
     String name, {
     String fallback = 'books.zip',
   }) {
-    final controller = StreamController<List<int>>();
-    zip.openRead().listen(
-      controller.add,
-      onError: controller.addError,
-      onDone: () {
-        controller.close();
-        if (zip.existsSync()) zip.deleteSync();
-      },
-    );
     return Response.ok(
-      controller.stream,
+      _readThenDelete(zip),
       headers: {
         'Content-Type': 'application/zip',
         'Content-Length': '${zip.lengthSync()}',
@@ -1248,7 +1284,7 @@ class Api {
 
   Response _file(Request _, String id) {
     final rel = _downloadPath(int.parse(id));
-    final file = rel == null ? null : File(p.join(runner.libraryDir, rel));
+    final file = rel == null ? null : _libraryFile(rel);
     if (file == null || !file.existsSync()) return _error(404, '找不到這個檔案');
     final name = p.posix.basename(rel!);
     return Response.ok(
@@ -1271,10 +1307,10 @@ class Api {
     );
     if (rows.isEmpty) return _error(404, '找不到這個檔案');
     final row = rows.first;
-    final path = p.join(runner.libraryDir, row['file_path'] as String);
+    final path = _libraryFile(row['file_path'] as String)?.path;
     // Reading the archive directory of a large file takes a moment; keep it
     // off the isolate that serves every other request.
-    final bytes = File(path).existsSync()
+    final bytes = path != null && File(path).existsSync()
         ? await Isolate.run(() => epubCover(path))
         : null;
     if (bytes == null || bytes.isEmpty) {
@@ -1342,7 +1378,7 @@ class Api {
     }
     final bookId = int.parse(id);
     final body = await _body(req);
-    var title = body['bookTitle'] as String?;
+    var title = _stringOf(body['bookTitle']);
     if (title == null || title.isEmpty) {
       try {
         title = (await novel(source, bookId)).title;
@@ -1408,7 +1444,26 @@ class Api {
   }
 }
 
+/// [file]'s bytes, read only as fast as the client takes them (an export
+/// with the library can be gigabytes), then the file is deleted. A client
+/// that disconnects cancels the stream, which deletes it too; a file still
+/// open on Windows at that moment is left to the hourly sweep of stale
+/// archives.
+Stream<List<int>> _readThenDelete(File file) async* {
+  try {
+    yield* file.openRead();
+  } finally {
+    try {
+      if (file.existsSync()) file.deleteSync();
+    } on FileSystemException catch (e) {
+      stderr.writeln('cannot delete ${file.path}: $e');
+    }
+  }
+}
+
 int? _intOf(Object? v) => v is int ? v : int.tryParse('${v ?? ''}');
+
+String? _stringOf(Object? v) => v is String ? v : null;
 
 List<int> _ids(Object? raw) => [
   if (raw is List)
@@ -1450,9 +1505,15 @@ String _short(Object e) {
   return s.length > 200 ? '${s.substring(0, 200)}…' : s;
 }
 
-String _imageType(List<int> b) {
+String _imageType(List<int> b) => _sniffImage(b) ?? 'image/jpeg';
+
+/// The image type [b] starts like, or null when it is not a known image.
+String? _sniffImage(List<int> b) {
   if (b.length > 3 && b[0] == 0x89 && b[1] == 0x50) return 'image/png';
   if (b.length > 3 && b[0] == 0x47 && b[1] == 0x49) return 'image/gif';
   if (b.length > 11 && b[8] == 0x57 && b[9] == 0x45) return 'image/webp';
-  return 'image/jpeg';
+  if (b.length > 2 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF) {
+    return 'image/jpeg';
+  }
+  return null;
 }
