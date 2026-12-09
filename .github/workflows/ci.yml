@@ -85,6 +85,11 @@ jobs:
       - name: Offline smoke test of the built folder
         run: dist\lightnovel-epub-hub\bin\smoke.exe --offline
 
+      # A release's updater installs every later release, so its swap and
+      # rollback run against fabricated folders before it ships.
+      - name: Test the update swap and rollback
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-windows-update.ps1
+
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: lightnovel-epub-hub-windows
