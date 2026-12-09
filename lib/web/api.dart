@@ -92,10 +92,14 @@ class Api {
   static const _src = '<source|[a-z0-9]+>';
   static const _id = '<id|\\d+>';
 
-  /// [router] with request bodies that are not JSON answered as 400.
+  /// [router] with request bodies that are not JSON answered as 400, and
+  /// requests that change state refused when another website sends them.
   Handler get handler {
     final r = router;
     return (req) async {
+      if (!_safeMethods.contains(req.method) && _crossSite(req)) {
+        return _error(403, '只能從本程式的頁面操作');
+      }
       try {
         return await r.call(req);
       } on _InvalidBody {
@@ -261,9 +265,14 @@ class Api {
     return _json(u.status());
   }
 
-  /// Refuses requests another website sends from the user's browser: the
-  /// server has no login, and an update restarts the program. Browsers mark
-  /// those with `Sec-Fetch-Site: cross-site`; other clients send none.
+  static const _safeMethods = {'GET', 'HEAD', 'OPTIONS'};
+
+  /// Whether another website sent [req] from the user's browser. The server
+  /// has no login, so any page the user opens could otherwise delete library
+  /// files, change settings or restart the program through it. Browsers send
+  /// `Sec-Fetch-Site` (`same-site` covers another port on the same host, so it
+  /// is refused too); clients that send none, such as scripts and the Windows
+  /// window's own calls, are let through.
   static bool _crossSite(Request req) {
     final site = req.headers['sec-fetch-site'];
     return site != null && site != 'same-origin' && site != 'none';
@@ -272,7 +281,6 @@ class Api {
   Response _appUpdateDownload(Request req) {
     final u = appUpdate;
     if (u == null) return _error(404, '找不到這個 API');
-    if (_crossSite(req)) return _error(403, '只能從本程式的頁面更新');
     try {
       u.startDownload();
     } on AppUpdateException catch (e) {
@@ -284,7 +292,6 @@ class Api {
   Future<Response> _appUpdateApply(Request req) async {
     final u = appUpdate;
     if (u == null) return _error(404, '找不到這個 API');
-    if (_crossSite(req)) return _error(403, '只能從本程式的頁面更新');
     try {
       await u.apply();
     } on AppUpdateException catch (e) {

@@ -389,6 +389,28 @@ void main() {
         'defaultMerge': false,
       });
     });
+
+    test('another website cannot change state', () async {
+      Future<int> send(String method, String path, String? site) async {
+        final res = await api.handler(
+          Request(
+            method,
+            Uri.parse('http://localhost$path'),
+            headers: {'sec-fetch-site': ?site},
+            body: method == 'GET' ? null : '{}',
+          ),
+        );
+        return res.statusCode;
+      }
+
+      expect(await send('POST', '/api/jobs/cancel-all', 'cross-site'), 403);
+      expect(await send('PUT', '/api/settings', 'cross-site'), 403);
+      expect(await send('PUT', '/api/settings', 'same-site'), 403);
+      expect(await send('PUT', '/api/settings', 'same-origin'), 200);
+      expect(await send('PUT', '/api/settings', 'none'), 200);
+      expect(await send('PUT', '/api/settings', null), 200);
+      expect(await send('GET', '/api/status', 'cross-site'), 200);
+    });
   });
 
   group('status and settings', () {
@@ -1496,14 +1518,6 @@ void main() {
       final err = await json('POST', '/api/app-update/check', status: 502);
       expect(err['error'], contains('HTTP 503'));
       await json('POST', '/api/app-update/download', status: 409);
-      final cross = await api.handler(
-        Request(
-          'POST',
-          Uri.parse('http://localhost/api/app-update/apply'),
-          headers: {'sec-fetch-site': 'cross-site'},
-        ),
-      );
-      expect(cross.statusCode, 403);
       await json('POST', '/api/app-update/apply', status: 409);
       await json('POST', '/api/app-update/auto', body: {}, status: 400);
       final off = await json(

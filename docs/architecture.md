@@ -84,6 +84,9 @@ Users expect an app window with its own icon that can keep downloading in the tr
 **Opening files and picking folders go through the window, never an HTTP endpoint.**
 The server has no login, and any website open in the user's browser can send requests to `127.0.0.1`, so an endpoint that opens files would let it start programs. The page asks the WebView2 host instead, which only answers pages from the server's address and opens only existing `.epub` files. Rejected: `/api/files/<id>/open`.
 
+**The API refuses state-changing requests that another website sends.**
+For the same reason, any request other than GET, HEAD and OPTIONS whose `Sec-Fetch-Site` is not `same-origin` or `none` gets 403, so a page in the user's browser cannot delete files, change settings or start an update. A missing header passes, for scripts and older browsers. Rejected: a CSRF token (state in every page and fetch for the same protection on current browsers) and an `Origin` allowlist (the Docker address depends on the tailnet name).
+
 **The Windows library folder is stored beside the database, and only recorded files move.**
 `data\library.json` names a folder the user chose; it is not in `app.db`, so an export taken to another computer never points at a folder that exists only on this one. A chosen folder may hold the user's other books, so moving, exporting and pruning touch only the files `downloads` records, a different file already at the target stops the move, and a failed move puts every file back. Rejected: a setting row in `kv`, and moving or listing the whole folder tree.
 
