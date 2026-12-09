@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:lightnovel_epub_hub/db.dart';
+import 'package:lightnovel_epub_hub/epub/postprocess.dart';
 import 'package:lightnovel_epub_hub/library/convert.dart';
 import 'package:lightnovel_epub_hub/text/script.dart';
 import 'package:path/path.dart' as p;
@@ -12,6 +13,17 @@ import 'package:test/test.dart';
 List<int> _epub(String title, String body) {
   final a = Archive()
     ..add(ArchiveFile.bytes('mimetype', utf8.encode('application/epub+zip')))
+    ..add(
+      ArchiveFile.bytes(
+        'META-INF/container.xml',
+        utf8.encode(
+          '<?xml version="1.0"?><container version="1.0" '
+          'xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
+          '<rootfile full-path="OEBPS/content.opf" '
+          'media-type="application/oebps-package+xml"/></rootfiles></container>',
+        ),
+      ),
+    )
     ..add(
       ArchiveFile.bytes(
         'OEBPS/content.opf',
@@ -49,6 +61,39 @@ void main() {
   tearDown(() {
     db.close();
     library.deleteSync(recursive: true);
+  });
+
+  test('a corrupt file fails without leaving a copy', () async {
+    const path = '简体/龙与勇者/龙与勇者 第1卷.epub';
+    File(p.join(library.path, path))
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync('not an epub');
+    db.execute(
+      'INSERT INTO downloads (source, book_id, book_title, volume_name, '
+      'volume_key, chapter_count, variant, file_path, created_at, editions) '
+      "VALUES ('bilinovel', 1, '龙与勇者', '第1卷', 'k1', 3, 'original', ?, ?, "
+      "'tw')",
+      [path, nowIso()],
+    );
+
+    await expectLater(
+      convertLibraryFiles(
+        db,
+        library.path,
+        [path],
+        Script.traditional,
+        sourceLabel: (s) => s,
+      ),
+      throwsA(
+        isA<InvalidEpubException>().having(
+          (e) => '$e',
+          'message',
+          '龙与勇者 第1卷.epub 不是有效的 EPUB：缺少 META-INF/container.xml',
+        ),
+      ),
+    );
+    expect(db.select("SELECT * FROM downloads WHERE variant = 'tw'"), isEmpty);
+    expect(Directory(p.join(library.path, '繁體')).existsSync(), isFalse);
   });
 
   test('creates a Traditional copy of a Simplified file', () async {

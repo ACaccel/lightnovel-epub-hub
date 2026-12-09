@@ -9,6 +9,20 @@ import '../text/script.dart';
 import 'layout.dart';
 import 'script_detect.dart';
 
+/// The input file is not a readable EPUB. The ZIP decoder reads bytes that
+/// are not a ZIP as an empty archive, so this is checked explicitly instead of
+/// writing an empty book.
+class InvalidEpubException implements Exception {
+  /// Name of the input file.
+  final String file;
+  final String reason;
+
+  InvalidEpubException(this.file, this.reason);
+
+  @override
+  String toString() => '$file 不是有效的 EPUB：$reason';
+}
+
 class PostprocessResult {
   /// Value written to `dc:language`.
   final String language;
@@ -56,11 +70,24 @@ Future<PostprocessResult> _process(
   String? series,
   bool layout = true,
 }) async {
-  final input = ZipDecoder().decodeBytes(await File(inputPath).readAsBytes());
+  final file = p.basename(inputPath);
+  final Archive input;
+  try {
+    input = ZipDecoder().decodeBytes(await File(inputPath).readAsBytes());
+  } on FormatException catch (e) {
+    throw InvalidEpubException(file, '無法解壓縮（${e.message}）');
+  }
   final entries = <String, ArchiveFile>{
     for (final f in input.files)
       if (f.isFile) f.name: f,
   };
+  // mimetype may be missing (it is written below); these two may not.
+  if (!entries.containsKey('META-INF/container.xml')) {
+    throw InvalidEpubException(file, '缺少 META-INF/container.xml');
+  }
+  if (!entries.keys.any((n) => n.toLowerCase().endsWith('.opf'))) {
+    throw InvalidEpubException(file, '缺少 OPF 檔');
+  }
 
   final xhtmlDocs = <String, XmlDocument>{};
   final xmlDocs = <String, XmlDocument>{}; // opf and ncx

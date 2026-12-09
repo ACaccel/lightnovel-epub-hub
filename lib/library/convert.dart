@@ -52,9 +52,23 @@ Future<int> convertLibraryFiles(
       ),
     );
     final out = File(p.join(libraryDir, target));
+    // The outermost folder this conversion creates, removed again on failure.
+    Directory? newFolder;
+    for (var d = out.parent; !d.existsSync(); d = d.parent) {
+      newFolder = d;
+    }
     out.parent.createSync(recursive: true);
     final temp = File('${out.path}.part');
-    await convertEpubScript(source.path, temp.path, script: script);
+    try {
+      await convertEpubScript(source.path, temp.path, script: script);
+    } catch (_) {
+      if (temp.existsSync()) temp.deleteSync();
+      if (newFolder != null &&
+          newFolder.listSync(recursive: true).whereType<File>().isEmpty) {
+        newFolder.deleteSync(recursive: true);
+      }
+      rethrow;
+    }
     temp.renameSync(out.path);
 
     db.execute('BEGIN');

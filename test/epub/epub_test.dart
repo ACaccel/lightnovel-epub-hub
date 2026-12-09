@@ -269,6 +269,24 @@ void main() {
       expect(_text(a, 'OEBPS/chapter000001.xhtml'), contains('<center>'));
     });
 
+    test('refuses input that is not an EPUB', () async {
+      final notZip = File('${tmp.path}/broken.epub')..writeAsStringSync('x');
+      final noContainer = File('${tmp.path}/bare.epub')
+        ..writeAsBytesSync(
+          ZipEncoder().encodeBytes(
+            Archive()..add(ArchiveFile.bytes('OEBPS/a.xhtml', [1, 2, 3])),
+          ),
+        );
+      for (final input in [notZip, noContainer]) {
+        final out = '${tmp.path}/out.epub';
+        await expectLater(
+          postprocessEpub(input.path, out, script: Script.traditional),
+          throwsA(isA<InvalidEpubException>()),
+        );
+        expect(File(out).existsSync(), isFalse);
+      }
+    });
+
     test('traditional input is not converted but tagged zh-TW', () async {
       final epub = _buildEpub(_traditional, '龍與勇者');
       final (r, a, _) = await run(epub, script: Script.traditional);
