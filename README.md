@@ -14,7 +14,7 @@ Self-hosted web service that searches light novels on 嗶哩輕小說 (bilinovel
 - **Quality labels**: edition and repost group from the credit line, illustration count, missing images.
 - **Book layout**: indented paragraphs, chapter headings, full-size cover, illustrations on their own pages, credits moved to the end, `calibre:series` where upstream omits it.
 - **Follow works**: daily check of every source for new or changed volumes, optional auto-download.
-- **Queue and library**: reorderable queue, one download per source at a time, retry, multi-select delete or ZIP download, list or cover view.
+- **Queue and library**: reorderable queue, one download per source at a time, retry, multi-select delete or ZIP download, list or cover view. A cover opens the book page, which lists the work's downloaded files first.
 - **Resources**: the header's 資源 link (in settings on phones) lists a reader (Readest, with read-aloud), an Android text-to-speech engine (Edge TTS Engine), Calibre, and the open-source tools this service runs on.
 
 ## Run

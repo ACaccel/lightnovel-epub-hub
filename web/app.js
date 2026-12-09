@@ -398,6 +398,7 @@ function syncPanel() {
       if (lastFocus && document.contains(lastFocus)) lastFocus.focus();
       lastFocus = null;
       if (state.tab === 'search') renderSearch();
+      markOpenTile();
     }
     return;
   }
@@ -405,13 +406,17 @@ function syncPanel() {
   if (panel.hidden) lastFocus = document.activeElement;
   if (bk) { clearTimeout(bk.probeTimer); clearTimeout(bk.pendingTimer); }
   bk = { id, data: null, selected: new Set(), choice: new Map(), userPicked: new Set(), touched: false, opts: null, error: null,
-    introOpen: false, linkOpen: false, view: 'all', probe: null, probeTimer: null, pendingTimer: null, pendingTries: 0, redraw: null };
+    introOpen: false, linkOpen: false, view: 'all', probe: null, probeTimer: null, pendingTimer: null, pendingTries: 0, redraw: null,
+    filesEl: null, filesOpen: false };
   panel.hidden = false;
   document.body.classList.add('has-panel');
   document.body.style.overflow = window.matchMedia('(min-width: 900px)').matches ? '' : 'hidden';
   updateTopHeight();
   loadBook();
+  // The panel lists the work's downloaded files from the library.
+  if (!state.library) loadLibrary(true);
   if (state.tab === 'search') renderSearch();
+  markOpenTile();
 }
 
 function closePanel() {
@@ -520,20 +525,81 @@ function panelHead() {
       h('span', { 'aria-hidden': 'true', style: 'font-size:26px;line-height:1' }, '×')));
 }
 
+// Library entries of the open book's work: every source the site lookup or
+// the library itself links to it, in both scripts.
+function workLibraryBooks() {
+  if (!bk || !state.library) return [];
+  const [source, id] = bk.id.split('/');
+  const refs = new Set([`${source}:${id}`]);
+  for (const x of bk.data?.sources || []) if (x.id) refs.add(`${x.source}:${x.id}`);
+  const linked = (b) => (b.refs || []).some((r) => refs.has(r));
+  for (const b of state.library) if (linked(b)) for (const r of b.refs) refs.add(r);
+  return state.library.filter(linked);
+}
+
+// Few enough that the book's information stays within reach.
+const PANEL_FILES = 3;
+
+// Downloaded files come from the library, not the sites, so they show before
+// the site lookup finishes and stay usable when a site is down.
+function panelFiles() {
+  const books = workLibraryBooks();
+  const files = books.flatMap((b) => b.files).sort((a, c) => c.createdAt.localeCompare(a.createdAt));
+  if (!files.length) return h('section', { class: 'panel-files', hidden: true });
+  const ids = files.map((f) => f.id);
+  const size = files.reduce((n, f) => n + (f.size || 0), 0);
+  const shown = bk.filesOpen ? files : files.slice(0, PANEL_FILES);
+  const bothScripts = new Set(files.map((f) => f.variant)).size > 1;
+  const title = bk.data?.title || books[0].bookTitle;
+  return h('section', { class: 'panel-files' },
+    h('div', { class: 'sec-head' },
+      h('h3', {}, `已下載 ${files.length} 個檔案 · ${fmtSize(size)}`),
+      files.length > 1 ? h('a', { class: 'btn link small', href: `/api/library/zip?ids=${ids.join(',')}`, download: '' }, '打包 ZIP') : null,
+      h('button', { type: 'button', class: 'btn link small danger', onclick: () => deleteFiles(ids, `刪除「${title}」的 ${ids.length} 個檔案？`) }, '全部刪除')),
+    shown.map((f) => libFileRow(f, { scriptChip: bothScripts })),
+    files.length > shown.length ? h('button', { type: 'button', class: 'btn link small more-files',
+      onclick: () => { bk.filesOpen = true; drawPanelFiles(); } }, `顯示其餘 ${files.length - shown.length} 個檔案`) : null);
+}
+
+function drawPanelFiles() {
+  if (!bk?.filesEl) return;
+  const el = panelFiles();
+  bk.filesEl.replaceWith(el);
+  bk.filesEl = el;
+}
+
+// Outlines the library cover of the book open in the panel.
+function markOpenTile() {
+  const keys = new Set(workLibraryBooks().map((b) => b.key));
+  for (const el of document.querySelectorAll('.lib.tile[data-key]')) el.classList.toggle('current', keys.has(el.dataset.key));
+}
+
 function renderPanel() {
   if (!bk) return;
   if (bk.error) {
+    bk.filesEl = panelFiles();
     return clear(panel, panelHead(), h('div', { class: 'panel-body' }, h('div', { class: 'err-box' },
       h('p', {}, bk.error),
-      h('button', { class: 'btn', type: 'button', onclick: () => { bk.error = null; loadBook(); } }, '重試'))));
+      h('button', { class: 'btn', type: 'button', onclick: () => { bk.error = null; loadBook(); } }, '重試')),
+      bk.filesEl));
   }
   if (!bk.data) {
+    // The library already knows the title and cover of a downloaded book.
+    const known = workLibraryBooks()[0];
+    bk.filesEl = panelFiles();
     return clear(panel, panelHead(), h('div', { class: 'panel-body', 'aria-busy': 'true' },
-      h('div', { class: 'book-head' },
-        h('div', { class: 'skel', style: 'width:90px;height:120px' }),
-        h('div', { style: 'flex:1' },
-          h('div', { class: 'skel', style: 'height:22px;width:80%;margin-bottom:10px' }),
-          h('div', { class: 'skel', style: 'height:14px;width:50%' }))),
+      known
+        ? h('div', { class: 'book-head' },
+            coverImg(known, 'cover'),
+            h('div', { style: 'min-width:0' },
+              h('h2', {}, known.bookTitle),
+              known.author ? h('div', { class: 'muted small' }, known.author) : null))
+        : h('div', { class: 'book-head' },
+            h('div', { class: 'skel', style: 'width:90px;height:120px' }),
+            h('div', { style: 'flex:1' },
+              h('div', { class: 'skel', style: 'height:22px;width:80%;margin-bottom:10px' }),
+              h('div', { class: 'skel', style: 'height:14px;width:50%' }))),
+      bk.filesEl,
       h('div', { class: 'skel', style: 'height:60px;margin-bottom:14px' }),
       [1, 2, 3, 4].map(() => h('div', { class: 'skel', style: 'height:38px;margin-bottom:6px' })),
       h('p', { class: 'muted small' }, '正在從站台取得書籍資料…')));
@@ -541,6 +607,7 @@ function renderPanel() {
 
   const d = bk.data;
   const srcs = d.sources.map((x) => x.source);
+  bk.filesEl = panelFiles();
   const sourceInfo = Object.fromEntries(d.sources.map((x) => [x.source, x]));
   const countEl = h('span', { class: 'muted small' });
   const dlBtn = h('button', { type: 'button', class: 'btn primary' });
@@ -802,6 +869,7 @@ function renderPanel() {
         h('div', { class: 'chips' },
           statusBadges(d.status, d.badges),
           (d.tags || []).map((t) => h('span', { class: 'chip' }, t))))),
+    bk.filesEl,
     d.intro ? [intro, introBtn] : null,
     sourcesBox,
     h('div', { class: 'follow-box' },
@@ -825,6 +893,7 @@ function renderPanel() {
       h('div', { class: 'options' }, scriptSeg, mergeLabel),
       dlBtn)));
   bk.redraw();
+  markOpenTile();
 }
 
 const fmtEta = (sec) => sec >= 90 ? `${Math.round(sec / 60)} 分鐘` : `${Math.max(5, Math.round(sec / 5) * 5)} 秒`;
@@ -1233,6 +1302,7 @@ async function loadLibrary(silent) {
     return;
   }
   renderLibrary();
+  drawPanelFiles();
   if (state.tab === 'jobs') renderJobs();
 }
 
@@ -1329,8 +1399,9 @@ function renderLibrary() {
       .map((b) => ({ ...b, files: b.files.filter(keep) }))
       .filter((b) => b.files.length);
     const autoOpen = !!q || visible.length === 1;
-    // A single match opens in the list; a grid tile stays closed so the cover shows.
+    // A single match opens in the list; a grid tile has nothing to open.
     clear(list, visible.length ? visible.map((b) => libBook(b, autoOpen && !grid, renderList, grid)) : h('div', { class: 'empty' }, '沒有符合的檔案'));
+    markOpenTile();
     renderSel();
   };
 
@@ -1437,6 +1508,21 @@ function newVolumesBadge(b) {
   return n ? h('span', { class: 'tile-new', title: `追蹤中，有 ${n} 卷還沒下載` }, `+${n}`) : null;
 }
 
+// One downloaded file: name and facts, then save and delete. [pick] is the
+// selection checkbox, which only the library list has.
+function libFileRow(f, { pick = null, scriptChip = false } = {}) {
+  const name = h('div', { class: 'f-name' },
+    f.merged ? '合併檔　' : '', f.volumes.join('、'),
+    h('div', { class: 'f-meta' }, [fmtSize(f.size), fmtDate(f.createdAt), f.quality ? `插圖 ${f.quality.images} 張` : ''].filter(Boolean).join(' · ')));
+  return h('div', { class: 'file' },
+    pick ? h('label', { class: 'f-pick' }, pick, name) : name,
+    sourceChip(f.source, f.sourceLabel),
+    scriptChip ? h('span', { class: 'chip' }, f.variant === 'tw' ? '繁體' : '简体') : null,
+    qualityChips(f.quality),
+    h('a', { class: 'btn small primary f-dl', href: f.url, download: '' }, '下載'),
+    h('button', { type: 'button', class: 'btn small danger', onclick: () => deleteFiles([f.id], `刪除「${f.volumes.join('、')}」的${f.variant === 'tw' ? '' : '簡體'}檔案？`) }, '刪除'));
+}
+
 function libBook(b, autoOpen, rerender, tile = false) {
   const ids = b.files.map((f) => f.id);
   const picked = ids.filter((id) => state.libSel.has(id)).length;
@@ -1446,6 +1532,19 @@ function libBook(b, autoOpen, rerender, tile = false) {
     for (const id of ids) bookCb.checked ? state.libSel.add(id) : state.libSel.delete(id);
     rerender();
   });
+  // A cover opens the book panel, which lists the files; the grid itself never
+  // expands, so opening a book does not move the other covers. The checkbox
+  // sits outside the link because a link cannot contain controls.
+  if (tile) {
+    return h('div', { class: 'lib tile', 'data-key': b.key },
+      h('a', { class: 'tile-link', href: bookHref(b.source, b.bookId), title: '開啟書籍' },
+        h('div', { class: 'tile-cover' }, coverImg(b, ''), newVolumesBadge(b)),
+        h('div', { class: 'tile-text' },
+          h('span', { class: 't' }, b.bookTitle),
+          b.author ? h('span', { class: 'tile-author' }, b.author) : null,
+          tileMeta(b))),
+      bookCb);
+  }
   const size = b.files.reduce((n, f) => n + (f.size || 0), 0);
   const sizeChip = h('span', { class: 'chip lib-size' }, `${b.files.length} 個檔案 · ${fmtSize(size)}`);
   const bookSources = [...new Map(b.files.map((f) => [f.source, f.sourceLabel])).entries()].map(([src, label]) => sourceChip(src, label));
@@ -1456,29 +1555,12 @@ function libBook(b, autoOpen, rerender, tile = false) {
   // The title opens the book; a link inside <summary> does not toggle it, so
   // the rest of the summary still expands the file list.
   const titleLink = h('a', { class: 't', href: bookHref(b.source, b.bookId), title: '開啟書籍' }, b.bookTitle);
-  const summary = tile
-    ? h('summary', {},
-        h('div', { class: 'tile-cover' }, coverImg(b, ''), bookCb, newVolumesBadge(b)),
-        h('div', { class: 'tile-text' },
-          titleLink,
-          b.author ? h('span', { class: 'tile-author' }, b.author) : null,
-          tileMeta(b)))
-    : h('summary', {}, bookCb, titleLink, bookSources, sizeChip, actions);
-  const details = h('details', { class: tile ? 'lib tile' : 'lib', open: autoOpen || state.libOpen.has(b.key) },
-    summary,
-    tile ? h('div', { class: 'tile-actions' }, sizeChip, actions) : null,
+  const details = h('details', { class: 'lib', open: autoOpen || state.libOpen.has(b.key) },
+    h('summary', {}, bookCb, titleLink, bookSources, sizeChip, actions),
     b.files.map((f) => {
       const cb = h('input', { type: 'checkbox', 'aria-label': '選取', checked: state.libSel.has(f.id) });
       cb.addEventListener('change', () => { cb.checked ? state.libSel.add(f.id) : state.libSel.delete(f.id); rerender(); });
-      return h('div', { class: 'file' },
-        h('label', { class: 'f-pick' }, cb,
-          h('div', { class: 'f-name' },
-            f.merged ? '合併檔　' : '', f.volumes.join('、'),
-            h('div', { class: 'f-meta' }, [fmtSize(f.size), fmtDate(f.createdAt), f.quality ? `插圖 ${f.quality.images} 張` : ''].filter(Boolean).join(' · ')))),
-        sourceChip(f.source, f.sourceLabel),
-        qualityChips(f.quality),
-        h('a', { class: 'btn small primary', href: f.url, download: '' }, '下載'),
-        h('button', { type: 'button', class: 'btn small danger', onclick: () => deleteFiles([f.id], `刪除「${f.volumes.join('、')}」的${f.variant === 'tw' ? '' : '簡體'}檔案？`) }, '刪除'));
+      return libFileRow(f, { pick: cb });
     }));
   details.addEventListener('toggle', () => { details.open ? state.libOpen.add(b.key) : state.libOpen.delete(b.key); });
   return details;
