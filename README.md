@@ -13,7 +13,7 @@ Self-hosted web service that searches light novels on 嗶哩輕小說 (bilinovel
 - **Editions side by side**: the same volume from another source or edition (台版, 網譯, web 版) is kept as a separate file. The library filters by script, source and edition.
 - **Quality labels**: edition and repost group from the credit line, illustration count, missing images.
 - **Book layout**: indented paragraphs, chapter headings, full-size cover, illustrations on their own pages, credits moved to the end, `calibre:series` where upstream omits it.
-- **Follow works**: daily check of every source for new or changed volumes, optional auto-download.
+- **Follow works**: daily check of every source for new or changed volumes, optional auto-download. A volume already downloaded from any source of the work is not new, and a new volume is downloaded from one source only.
 - **Source warnings**: a banner when a site stops working (a daily check of a known book, or several failed downloads, probes or catalog runs in a row), cleared once it works again.
 - **Queue and library**: reorderable queue, one download per source at a time, pause and resume (one job or all), retry, multi-select delete or ZIP download, list or cover view. A cover opens the book page, which lists the work's downloaded files first.
 - **Reader catalog (OPDS)**: reader apps such as Readest or KOReader add `/opds/tw` (or `/opds/cn` for 简体) once, then browse the library by work, recent downloads, source or search and download files directly. A reader that auto-downloads a subscribed catalog (Readest) takes only the recent downloads, so new volumes reach the phone without fetching the whole library again. The address is in settings.

@@ -7,16 +7,21 @@ import 'package:lightnovel_epub_hub/jobs/job_runner.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
-NovelInfo _novel(int id, {bool blocked = false}) => NovelInfo(
+NovelInfo _novel(
+  int id, {
+  bool blocked = false,
+  String? title,
+  List<VolumeInfo>? volumes,
+}) => NovelInfo(
   id: id,
-  title: '书$id',
+  title: title ?? '书$id',
   author: '',
   status: '',
   tags: const [],
   publisher: null,
   description: null,
   coverUrl: null,
-  volumes: [VolumeInfo('第1卷', 3, 'k$id')],
+  volumes: volumes ?? [VolumeInfo('第1卷', 3, 'k$id')],
   blocked: blocked,
 );
 
@@ -105,5 +110,109 @@ void main() {
       db.select("SELECT 1 FROM jobs WHERE source = 'bilinovel'"),
       hasLength(2),
     );
+  });
+
+  group('one work in two sources', () {
+    // bilinovel 10 and wenku8 20 are the same work; 第3卷 is new on both.
+    const bili = [
+      VolumeInfo('第一卷', 3, 'b1'),
+      VolumeInfo('第二卷', 3, 'b2'),
+      VolumeInfo('第三卷', 3, 'b3'),
+    ];
+    const wenku = [
+      VolumeInfo('第一卷', 3, 'w1'),
+      VolumeInfo('第二卷', 3, 'w2'),
+      VolumeInfo('第三卷', 3, 'w3'),
+    ];
+    NovelInfo site(String source, int id) =>
+        _novel(id, title: '同一部', volumes: source == 'bilinovel' ? bili : wenku);
+
+    void book(String source, int id) => db.execute(
+      'INSERT INTO books (source, id, title, title_norm, author, '
+      "author_norm, work_key, indexed_at) VALUES (?, ?, '同一部', '同一部', "
+      "'作者', '作者', '同一部', 'x')",
+      [source, id],
+    );
+
+    void downloaded(String source, int id, String volume, String key) =>
+        db.execute(
+          'INSERT INTO downloads (source, book_id, book_title, volume_name, '
+          'volume_key, chapter_count, variant, file_path, created_at) '
+          "VALUES (?, ?, '同一部', ?, ?, 3, 'tw', ?, 'x')",
+          [source, id, volume, key, '$source-$volume.epub'],
+        );
+
+    Map<String, Object?> follow(String source) =>
+        db.select('SELECT * FROM follows WHERE source = ?', [source]).single;
+
+    setUp(() {
+      db.execute('DELETE FROM follows');
+      book('bilinovel', 10);
+      book('wenku8', 20);
+      downloaded('bilinovel', 10, '第一卷', 'b1');
+      downloaded('bilinovel', 10, '第二卷', 'b2');
+    });
+
+    test('volumes downloaded from another source are not new, and a new '
+        'volume is reported and downloaded once', () async {
+      for (final (source, id) in [('bilinovel', 10), ('wenku8', 20)]) {
+        db.execute(
+          'INSERT INTO follows (source, book_id, book_title, auto_download, '
+          "traditional) VALUES (?, ?, '同一部', 1, 1)",
+          [source, id],
+        );
+      }
+      final checker = FollowChecker(
+        db,
+        fetchNovel: (source, id) async => site(source, id),
+        runner: runner,
+        spacing: Duration.zero,
+      );
+      await checker.checkAll();
+
+      expect(follow('bilinovel')['new_volumes'], '["第三卷"]');
+      expect(follow('wenku8')['new_volumes'], '[]');
+      expect(follow('wenku8')['has_update'], 0);
+      final jobs = db.select('SELECT source FROM jobs');
+      expect([for (final j in jobs) j['source']], ['bilinovel']);
+    });
+
+    test('a source that is not followed still counts its downloads', () async {
+      db.execute(
+        'INSERT INTO follows (source, book_id, book_title, traditional) '
+        "VALUES ('wenku8', 20, '同一部', 1)",
+      );
+      final calls = <String>[];
+      final checker = FollowChecker(
+        db,
+        fetchNovel: (source, id) async {
+          calls.add('$source/$id');
+          return site(source, id);
+        },
+        runner: runner,
+        spacing: Duration.zero,
+      );
+      await checker.checkAll();
+
+      expect(calls, ['wenku8/20', 'bilinovel/10']);
+      expect(follow('wenku8')['new_volumes'], '["第三卷"]');
+    });
+
+    test('without the other source it reports as before', () async {
+      db.execute(
+        'INSERT INTO follows (source, book_id, book_title, traditional) '
+        "VALUES ('wenku8', 20, '同一部', 1)",
+      );
+      final checker = FollowChecker(
+        db,
+        fetchNovel: (source, id) async =>
+            source == 'wenku8' ? site(source, id) : throw 'offline',
+        runner: runner,
+        spacing: Duration.zero,
+      );
+      await checker.checkAll();
+
+      expect(follow('wenku8')['new_volumes'], '["第一卷","第二卷","第三卷"]');
+    });
   });
 }
