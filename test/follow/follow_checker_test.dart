@@ -46,7 +46,12 @@ void main() {
     }
   });
 
-  tearDown(() {
+  tearDown(() async {
+    // Auto-downloads start jobs; their logs must be closed before the
+    // directory goes, which Windows refuses while a file is open.
+    for (var i = 0; i < 100 && runner.busy; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
     db.close();
     dataDir.deleteSync(recursive: true);
   });

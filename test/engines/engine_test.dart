@@ -6,33 +6,65 @@ import 'package:lightnovel_epub_hub/engines/protocol.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
-/// A shell engine answering like a real one: info for book 1, an error for
-/// anything else, and a probe stream with a log line mixed in.
-const _script = r'''#!/bin/sh
-case "$1" in
-  info)
-    if [ "$2" = 1 ]; then
-      echo 'log line'
-      echo '{"id":"1","title":"书","author":"某","tags":["a",""],"blocked":true,"volumes":[{"name":"第一卷","chapterCount":3,"key":"k","hasIllustrations":true}]}'
-    else
-      echo '{"error":"找不到书"}'; exit 2
-    fi ;;
-  probe)
-    echo '{"id":"5","title":"甲","updated":"2026-01-02","words":123}'
-    echo 'pacing...'
-    echo '{"id":"6","missing":true}' ;;
-  inspect)
-    grep -q '"checkImages":1' "$2" || exit 3
-    echo '{"volume":"第一卷","creditLines":["台版 转自 轻之国度"],"illustrations":14,"imagesChecked":1,"imagesDead":0,"sampleChars":null,"blocked":false}'
-    echo 'waiting 4 s'
-    echo '{"volume":"第二卷","error":"找不到這一卷"}'
-    echo '{"error":"HTTP 429"}'; exit 1 ;;
-  *) exit 64 ;;
-esac
+import '../support/dart_program.dart';
+
+/// An engine answering like a real one: info for book 1, an error for
+/// anything else, and a probe stream with a log line mixed in. A `mode` file
+/// in its directory turns it into a broken engine instead.
+const _program = r'''
+import 'dart:convert';
+import 'dart:io';
+
+void out(String line) => stdout.add(utf8.encode('$line\n'));
+
+Future<void> main(List<String> args) async {
+  final mode = File('${Platform.environment['ENGINE_DIR']}/mode');
+  switch (mode.existsSync() ? mode.readAsStringSync().trim() : '') {
+    case 'stderr':
+      stderr.add(utf8.encode('starting\nTraceback: boom\n'));
+      exitCode = 1;
+      return;
+    case 'exit3':
+      exitCode = 3;
+      return;
+    case 'sleep':
+      await Future<void>.delayed(const Duration(seconds: 5));
+      return;
+  }
+  switch (args.isEmpty ? '' : args.first) {
+    case 'info':
+      if (args[1] == '1') {
+        out('log line');
+        out('{"id":"1","title":"书","author":"某","tags":["a",""],"blocked":true,"volumes":[{"name":"第一卷","chapterCount":3,"key":"k","hasIllustrations":true}]}');
+      } else {
+        out('{"error":"找不到书"}');
+        exitCode = 2;
+      }
+    case 'probe':
+      out('{"id":"5","title":"甲","updated":"2026-01-02","words":123}');
+      out('pacing...');
+      out('{"id":"6","missing":true}');
+    case 'inspect':
+      if (!File(args[1]).readAsStringSync().contains('"checkImages":1')) {
+        exitCode = 3;
+        return;
+      }
+      out('{"volume":"第一卷","creditLines":["台版 转自 轻之国度"],"illustrations":14,"imagesChecked":1,"imagesDead":0,"sampleChars":null,"blocked":false}');
+      out('waiting 4 s');
+      out('{"volume":"第二卷","error":"找不到這一卷"}');
+      out('{"error":"HTTP 429"}');
+      exitCode = 1;
+    default:
+      exitCode = 64;
+  }
+}
 ''';
 
 void main() {
   late Directory dir;
+  late List<String> program;
+
+  setUpAll(() async => program = await dartProgram(_program));
 
   setUp(() {
     dir = Directory.systemTemp.createTempSync('engine_test');
@@ -42,8 +74,6 @@ void main() {
   Directory engineDir(String id, Map<String, Object?> manifest) {
     final d = Directory(p.join(dir.path, id))..createSync();
     File(p.join(d.path, 'engine.json')).writeAsStringSync(jsonEncode(manifest));
-    final script = File(p.join(d.path, 'run.sh'))..writeAsStringSync(_script);
-    Process.runSync('chmod', ['+x', script.path]);
     return d;
   }
 
@@ -53,7 +83,7 @@ void main() {
     'sources': sources,
     'upstream': {'repo': 'r', 'ref': 'v1', 'license': 'MIT'},
     'runtime': 'python',
-    'command': ['{dir}/run.sh'],
+    'command': program,
     'capabilities': ['info', 'download', 'probe', 'inspect'],
   };
 
@@ -70,6 +100,37 @@ void main() {
     expect(m.capabilities, contains('probe'));
   });
 
+  test('Windows uses command_windows when the manifest has one', () {
+    final linux = {
+      ...manifest('x', ['s']),
+      'command': ['{dir}/run.sh'],
+    };
+    final both = EngineManifest.fromJson({
+      ...linux,
+      'command_windows': ['{dir}/run.exe', '--quiet'],
+    });
+    expect(EngineClient(both, '/e', windows: true).command('info', ['1']), [
+      '/e/run.exe',
+      '--quiet',
+      'info',
+      '1',
+    ]);
+    expect(EngineClient(both, '/e', windows: false).command('info', ['1']), [
+      '/e/run.sh',
+      'info',
+      '1',
+    ]);
+    final linuxOnly = EngineManifest.fromJson(linux);
+    expect(
+      EngineClient(linuxOnly, '/e', windows: true).command('info').first,
+      '/e/run.sh',
+    );
+    expect(
+      () => EngineManifest.fromJson({...linux, 'command_windows': <String>[]}),
+      throwsFormatException,
+    );
+  });
+
   test('registry maps sources to the first engine by directory order', () {
     engineDir('a', manifest('a', ['s1']));
     engineDir('b', manifest('b', ['s1', 's2']));
@@ -78,10 +139,12 @@ void main() {
     expect(reg.forSource('s2')!.manifest.id, 'b');
     expect(reg.forSource('none'), isNull);
     expect(() => reg.require('none'), throwsA(isA<EngineException>()));
-    expect(
-      reg.forSource('s1')!.command('info', ['1']).first,
-      p.join(dir.path, 'a', 'run.sh'),
-    );
+    expect(reg.forSource('s1')!.command('info', ['1']), [
+      ...program,
+      'info',
+      '1',
+    ]);
+    expect(reg.forSource('s1')!.dir, p.join(dir.path, 'a'));
   });
 
   test('info parses the last JSON line and surfaces engine errors', () async {
@@ -182,9 +245,7 @@ void main() {
 
   test('without a JSON answer the error is the last stderr line', () async {
     final d = engineDir('a', manifest('a', ['s']));
-    File(p.join(d.path, 'run.sh')).writeAsStringSync(
-      '#!/bin/sh\necho "starting" >&2\necho "Traceback: boom" >&2\nexit 1\n',
-    );
+    File(p.join(d.path, 'mode')).writeAsStringSync('stderr');
     final engine = EngineRegistry.load(dir.path).require('s');
     await expectLater(
       engine.info(1),
@@ -202,7 +263,7 @@ void main() {
 
   test('a silent failure names the exit code', () async {
     final d = engineDir('a', manifest('a', ['s']));
-    File(p.join(d.path, 'run.sh')).writeAsStringSync('#!/bin/sh\nexit 3\n');
+    File(p.join(d.path, 'mode')).writeAsStringSync('exit3');
     final engine = EngineRegistry.load(dir.path).require('s');
     await expectLater(
       engine.info(1),
@@ -228,7 +289,7 @@ void main() {
 
   test('a slow info call times out', () async {
     final d = engineDir('a', manifest('a', ['s']));
-    File(p.join(d.path, 'run.sh')).writeAsStringSync('#!/bin/sh\nsleep 5\n');
+    File(p.join(d.path, 'mode')).writeAsStringSync('sleep');
     final engine = EngineClient(
       EngineManifest.fromJson(manifest('a', ['s'])),
       d.path,

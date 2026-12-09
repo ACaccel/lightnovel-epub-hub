@@ -16,6 +16,10 @@ class EngineManifest {
   final String license;
   final String runtime;
   final List<String> command;
+
+  /// The command on Windows, where launchers and interpreter paths differ;
+  /// null when [command] works there too.
+  final List<String>? windowsCommand;
   final Set<String> capabilities;
 
   const EngineManifest({
@@ -27,6 +31,7 @@ class EngineManifest {
     required this.license,
     required this.runtime,
     required this.command,
+    this.windowsCommand,
     required this.capabilities,
   });
 
@@ -41,6 +46,7 @@ class EngineManifest {
       license: upstream['license'] as String? ?? '',
       runtime: json['runtime'] as String? ?? '',
       command: (json['command'] as List? ?? const []).cast<String>(),
+      windowsCommand: (json['command_windows'] as List?)?.cast<String>(),
       capabilities: (json['capabilities'] as List? ?? const [])
           .cast<String>()
           .toSet(),
@@ -49,6 +55,7 @@ class EngineManifest {
       if (manifest.id.isEmpty) 'id',
       if (manifest.sources.isEmpty) 'sources',
       if (manifest.command.isEmpty) 'command',
+      if (manifest.windowsCommand?.isEmpty ?? false) 'command_windows',
       if (!manifest.capabilities.containsAll(const {'info', 'download'}))
         'capabilities (info and download are required)',
     ];
@@ -81,14 +88,30 @@ class EngineClient {
     this.manifest,
     this.dir, {
     this.infoTimeout = const Duration(minutes: 2),
-  });
+    bool? windows,
+  }) : windows = windows ?? Platform.isWindows;
 
   /// The argv to run [subcommand] with [args].
   List<String> command(String subcommand, [List<String> args = const []]) => [
-    for (final part in manifest.command) part.replaceAll('{dir}', dir),
+    for (final part
+        in (windows ? manifest.windowsCommand : null) ?? manifest.command)
+      part.replaceAll('{dir}', dir),
     subcommand,
     ...args,
   ];
+
+  /// Whether to use the manifest's Windows command; a parameter so tests on
+  /// any host can check both.
+  final bool windows;
+
+  /// Added to the engine's environment: its own directory (for fixtures and
+  /// other files beside it), and UTF-8 for Python, which would otherwise use
+  /// the Windows code page (cp950 on zh-TW) for stdout and file names.
+  Map<String, String> get environment => {
+    'ENGINE_DIR': dir,
+    'PYTHONUTF8': '1',
+    'PYTHONIOENCODING': 'utf-8',
+  };
 
   bool supports(String capability) =>
       manifest.capabilities.contains(capability);
@@ -104,7 +127,11 @@ class EngineClient {
       throw EngineException('${manifest.id} does not support probe');
     }
     final argv = command('probe', ['$from', '$to']);
-    final process = await Process.start(argv.first, argv.skip(1).toList());
+    final process = await Process.start(
+      argv.first,
+      argv.skip(1).toList(),
+      environment: environment,
+    );
     final stderrText = process.stderr.transform(utf8.decoder).join();
     String? error;
     await for (final line
@@ -157,6 +184,7 @@ class EngineClient {
           argv.first,
           argv.skip(1).toList(),
           workingDirectory: tmp.path,
+          environment: environment,
         );
       } on ProcessException catch (e) {
         throw EngineException('cannot start ${manifest.id}: ${e.message}');
@@ -201,6 +229,7 @@ class EngineClient {
         argv.skip(1).toList(),
         stdoutEncoding: utf8,
         stderrEncoding: utf8,
+        environment: environment,
       ).timeout(infoTimeout);
     } on TimeoutException {
       throw EngineException('${manifest.id} $subcommand timed out');

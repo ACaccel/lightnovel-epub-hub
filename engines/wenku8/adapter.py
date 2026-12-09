@@ -15,11 +15,48 @@ import inspect
 import json
 import os
 import re
+import tempfile
 import time
 import traceback
 
 ENGINE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(ENGINE_DIR, "upstream"))
+
+
+def use_ascii_ca_bundle() -> None:
+    """Point curl at a CA bundle path it can open on Windows.
+
+    libcurl in curl_cffi opens its CA file through the ANSI file API, so the
+    bundle inside a folder with Chinese in its name fails with curl error 77.
+    The short (8.3) path is ASCII; where the volume has none, a copy goes to
+    ProgramData. curl_cffi reads CURL_CA_BUNDLE when it is imported.
+    """
+    if os.name != "nt" or os.environ.get("CURL_CA_BUNDLE"):
+        return
+    import certifi
+
+    bundle = certifi.where()
+    if bundle.isascii():
+        return
+    import ctypes
+
+    buffer = ctypes.create_unicode_buffer(1024)
+    if ctypes.windll.kernel32.GetShortPathNameW(bundle, buffer, len(buffer)):
+        if buffer.value.isascii():
+            os.environ["CURL_CA_BUNDLE"] = buffer.value
+            return
+    import shutil
+
+    folder = os.path.join(
+        os.environ.get("ProgramData", "C:\\ProgramData"), "lightnovel-epub-hub"
+    )
+    os.makedirs(folder, exist_ok=True)
+    copy = os.path.join(folder, "cacert.pem")
+    shutil.copyfile(bundle, copy)
+    os.environ["CURL_CA_BUNDLE"] = copy
+
+
+use_ascii_ca_bundle()
 
 import gen_epub
 from utils import Fetcher, FetchError, LoginExpired
@@ -524,8 +561,6 @@ def expect_error(argv: list[str], fetcher: FixtureFetcher, message: str) -> None
 
 
 def write_spec(spec: object) -> str:
-    import tempfile
-
     handle = tempfile.NamedTemporaryFile(
         "w", suffix=".json", delete=False, encoding="utf-8"
     )
@@ -656,18 +691,20 @@ def selftest_commands(toc: list) -> None:
     code, out = run_command(["inspect", "/nonexistent/spec.json"], site)
     assert code == 1 and out[0]["error"].startswith("無法讀取探查設定"), out
 
-    # Download settings and the command line itself.
+    # Download settings and the command line itself. The temp directory is
+    # an absolute path on every system ("/tmp" is not one on Windows).
+    absolute = tempfile.gettempdir()
     for bad_spec in (
         {"bookId": 1, "volumes": ["a"], "outDir": "relative"},
-        {"bookId": 1, "volumes": [], "outDir": "/tmp"},
+        {"bookId": 1, "volumes": [], "outDir": absolute},
     ):
         try:
             read_spec(write_spec(bad_spec))
             raise AssertionError(f"spec {bad_spec} accepted")
         except EngineError:
             pass
-    good = {"bookId": "7", "volumes": ["a"], "merge": 1, "outDir": "/tmp"}
-    assert read_spec(write_spec(good)) == (7, ["a"], True, "/tmp")
+    good = {"bookId": "7", "volumes": ["a"], "merge": 1, "outDir": absolute}
+    assert read_spec(write_spec(good)) == (7, ["a"], True, absolute)
     for argv in ([], ["info"], ["info", "1", "2"], ["nope"]):
         expect_error(argv, site, "參數錯誤")
     expect_error(["selftest", "x"], site, "參數錯誤")

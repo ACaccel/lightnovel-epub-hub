@@ -24,15 +24,28 @@ import 'package:shelf/shelf.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
+import '../support/dart_program.dart';
+
 /// Engine stand-in: `info <id>` prints `info-<id>.json` from its directory
 /// and fails for any other id, as a real engine does for a missing book.
-const _engineScript = r'''#!/bin/sh
-case "$1" in
-  info)
-    f="$(dirname "$0")/info-$2.json"
-    if [ -f "$f" ]; then cat "$f"; else echo '{"error":"找不到书"}'; exit 2; fi ;;
-  *) exit 64 ;;
-esac
+const _engineProgram = r'''
+import 'dart:convert';
+import 'dart:io';
+
+void main(List<String> args) {
+  if (args.length == 2 && args[0] == 'info') {
+    final dir = Platform.environment['ENGINE_DIR']!;
+    final f = File('$dir/info-${args[1]}.json');
+    if (f.existsSync()) {
+      stdout.add(f.readAsBytesSync());
+    } else {
+      stdout.add(utf8.encode('{"error":"找不到书"}\n'));
+      exitCode = 2;
+    }
+    return;
+  }
+  exitCode = 64;
+}
 ''';
 
 const _toTraditional = {'书': '書', '卷': '卷', '第': '第', '简': '簡', '体': '體'};
@@ -252,20 +265,20 @@ void main() {
     fail('jobs did not settle');
   }
 
+  late List<String> engineCommand;
+  setUpAll(() async => engineCommand = await dartProgram(_engineProgram));
+
   setUp(() {
     db = openMemoryDatabase();
     tmp = Directory.systemTemp.createTempSync('api_test');
     engineDir = Directory(p.join(tmp.path, 'engine'))..createSync();
-    final script = File(p.join(engineDir.path, 'run.sh'))
-      ..writeAsStringSync(_engineScript);
-    Process.runSync('chmod', ['+x', script.path]);
     final manifest = EngineManifest.fromJson({
       'id': 'fake',
       'name': 'Fake engine',
       'sources': ['bilinovel', 'wenku8'],
       'upstream': {'repo': 'r', 'ref': 'v9', 'license': 'MIT'},
-      'runtime': 'sh',
-      'command': ['{dir}/run.sh'],
+      'runtime': 'dart',
+      'command': engineCommand,
       'capabilities': ['info', 'download', 'inspect'],
     });
     final registry = EngineRegistry.of([

@@ -32,11 +32,14 @@ Future<void> main(List<String> args) async {
     stderr.writeln('usage: job <spec.json> ($e)');
     exit(64);
   }
-  // Cancelling kills this process; take the engine down with it.
-  ProcessSignal.sigterm.watch().listen((_) {
-    _engine?.kill();
-    exit(143);
-  });
+  // Cancelling kills this process; take the engine down with it. Windows
+  // has no SIGTERM: the server ends the whole process tree there instead.
+  if (!Platform.isWindows) {
+    ProcessSignal.sigterm.watch().listen((_) {
+      _engine?.kill();
+      exit(143);
+    });
+  }
   try {
     await _run(spec);
     _emit({'type': 'done'});
@@ -83,6 +86,7 @@ Future<void> _run(JobSpec spec) async {
     argv.first,
     argv.skip(1).toList(),
     workingDirectory: stage.path,
+    environment: engine.environment,
   );
   _engine = process;
 

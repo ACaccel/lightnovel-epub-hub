@@ -10,6 +10,7 @@ import '../epub/quality.dart';
 import '../library/placement.dart';
 import '../sources/sources.dart';
 import 'job_protocol.dart';
+import 'process_tree.dart';
 
 /// How to start the job process: the compiled `job` executable in production,
 /// or `dart run bin/job.dart` during development.
@@ -173,7 +174,7 @@ class JobRunner {
     for (final r in _running.values) {
       if (r.id != id) continue;
       r.cancelRequested = true;
-      r.process?.kill();
+      if (r.process case final process?) killTree(process);
       return true;
     }
     final changed = db.select(
@@ -328,7 +329,7 @@ class JobRunner {
           specFile.path,
         ]);
         running.process = process;
-        if (running.cancelRequested) process.kill();
+        if (running.cancelRequested) killTree(process);
         final stdoutDone = process.stdout
             .transform(utf8.decoder)
             .transform(const LineSplitter())

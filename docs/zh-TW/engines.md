@@ -26,6 +26,7 @@ engines/<id>/
   "upstream": {"repo": "https://github.com/mojimoon/wenku8", "ref": "<commit>", "license": "MIT"},
   "runtime": "python",
   "command": ["{dir}/venv/bin/python", "{dir}/adapter.py"],
+  "command_windows": ["{dir}/python/python.exe", "{dir}/adapter.py"],
   "capabilities": ["info", "download", "probe", "inspect", "selftest"]
 }
 ```
@@ -36,6 +37,7 @@ engines/<id>/
 | `upstream.ref` | 鎖定的 tag 或 commit。`runtime: dart` 時僅供參考，實際鎖定在 `pubspec.yaml`。 |
 | `runtime` | `python`（Dockerfile 建立 venv 並 checkout `upstream.ref`）或 `dart`（與伺服器一起建置）。 |
 | `command` | 指令前段。`{dir}` 代表引擎目錄。 |
+| `command_windows` | 選填，Windows 版使用的指令前段；Windows 上的啟動方式和直譯器路徑不同（編譯好的 `.exe`、`python/` 裡的嵌入式 Python）。沒有時沿用 `command`。 |
 | `capabilities` | 支援下列哪些指令。 |
 
 ## 指令

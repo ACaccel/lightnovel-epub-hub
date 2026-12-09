@@ -70,8 +70,9 @@ Future<void> _inspect(Map<String, Object?> spec) async {
   }
 }
 
-/// Engine directory holding `fixtures/`: set by the `engine` launcher, else
-/// derived from this script's location in the repository.
+/// Engine directory holding `fixtures/`: set by the server for every engine
+/// (and by the `engine` launcher), else derived from this script's location
+/// in the repository.
 String _engineDir() =>
     Platform.environment['ENGINE_DIR'] ??
     p.join(

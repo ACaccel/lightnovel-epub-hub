@@ -7,7 +7,28 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
+import '../support/dart_program.dart';
+
+/// Job stand-in. `emit <event> <spec>` reports the event, `copy <to> <spec>`
+/// keeps the spec it was given; both then report the job done.
+const _jobProgram = r'''
+import 'dart:convert';
+import 'dart:io';
+
+void main(List<String> args) {
+  if (args[0] == 'emit') {
+    stdout.add(utf8.encode('@@BNS-EVENT ${args[1]}\n'));
+  } else {
+    File(args.last).copySync(args[1]);
+  }
+  stdout.add(utf8.encode('@@BNS-EVENT {"type":"done"}\n'));
+}
+''';
+
 void main() {
+  late List<String> jobProgram;
+  setUpAll(() async => jobProgram = await dartProgram(_jobProgram));
+
   late Database db;
   late Directory dataDir;
   late JobRunner runner;
@@ -134,9 +155,9 @@ void main() {
     runner = JobRunner(
       db,
       dataDir: dataDir.path,
-      command: JobCommand('sh', [
-        '-c',
-        'echo "@@BNS-EVENT \$0"; echo \'@@BNS-EVENT {"type":"done"}\'',
+      command: JobCommand(jobProgram.first, [
+        ...jobProgram.skip(1),
+        'emit',
         event,
       ]),
       engineDir: (_) => dataDir.path,
@@ -200,9 +221,10 @@ void main() {
     runner = JobRunner(
       db,
       dataDir: dataDir.path,
-      command: JobCommand('sh', [
-        '-c',
-        'cp "\$0" "${seen.path}"; echo \'@@BNS-EVENT {"type":"done"}\'',
+      command: JobCommand(jobProgram.first, [
+        ...jobProgram.skip(1),
+        'copy',
+        seen.path,
       ]),
       engineDir: (_) => dataDir.path,
     )..start();

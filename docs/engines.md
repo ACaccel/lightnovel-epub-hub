@@ -26,6 +26,7 @@ In the image every engine lives in `$ENGINES_DIR/<id>/` (default `/app/engines`)
   "upstream": {"repo": "https://github.com/mojimoon/wenku8", "ref": "<commit>", "license": "MIT"},
   "runtime": "python",
   "command": ["{dir}/venv/bin/python", "{dir}/adapter.py"],
+  "command_windows": ["{dir}/python/python.exe", "{dir}/adapter.py"],
   "capabilities": ["info", "download", "probe", "inspect", "selftest"]
 }
 ```
@@ -36,6 +37,7 @@ In the image every engine lives in `$ENGINES_DIR/<id>/` (default `/app/engines`)
 | `upstream.ref` | Pinned tag or commit. For `runtime: dart` it is informational; the pin lives in `pubspec.yaml`. |
 | `runtime` | `python` (Dockerfile builds a venv and checks out `upstream.ref`) or `dart` (built with the server). |
 | `command` | Argv prefix. `{dir}` is the engine directory. |
+| `command_windows` | Optional argv prefix for the Windows build, where launchers and interpreter paths differ (the compiled `.exe`, the embeddable Python in `python/`). Falls back to `command`. |
 | `capabilities` | Subset of the commands below. |
 
 ## Commands

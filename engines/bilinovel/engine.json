@@ -9,5 +9,6 @@
   },
   "runtime": "dart",
   "command": ["{dir}/engine"],
+  "command_windows": ["{dir}/bin/engine_bilinovel.exe"],
   "capabilities": ["info", "download", "inspect", "selftest"]
 }
