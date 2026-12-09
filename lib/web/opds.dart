@@ -373,6 +373,8 @@ class Opds {
                     _size(file['size']),
                   ].where((s) => s.isNotEmpty).join(' · '),
                 );
+                // Each file links its own embedded cover; the site's cover
+                // is the same for every volume of a work.
                 for (final rel in [
                   'http://opds-spec.org/image',
                   'http://opds-spec.org/image/thumbnail',
@@ -381,7 +383,7 @@ class Opds {
                     'link',
                     attributes: {
                       'rel': rel,
-                      'href': '${book['cover']}',
+                      'href': '${file['url']}/cover',
                       'type': 'image/jpeg',
                     },
                   );

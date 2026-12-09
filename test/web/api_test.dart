@@ -1106,6 +1106,51 @@ void main() {
       await json('GET', '/files/$id', status: 404);
     });
 
+    test('a file shows its own cover, else the work\'s', () async {
+      final archive = Archive()
+        ..addFile(
+          ArchiveFile.bytes(
+            'META-INF/container.xml',
+            utf8.encode(
+              '<container><rootfiles><rootfile full-path="content.opf"/>'
+              '</rootfiles></container>',
+            ),
+          ),
+        )
+        ..addFile(
+          ArchiveFile.bytes(
+            'content.opf',
+            utf8.encode(
+              '<package><manifest><item id="c" href="c.png" '
+              'properties="cover-image"/></manifest></package>',
+            ),
+          ),
+        )
+        ..addFile(ArchiveFile.bytes('c.png', [0x89, 0x50, 0x4e, 0x47, 1]));
+      final own = addDownload(bytes: ZipEncoder().encode(archive));
+      final res = await call('GET', '/files/$own/cover');
+      expect(res.statusCode, 200);
+      expect(res.headers['content-type'], 'image/png');
+      expect(await res.read().expand((c) => c).toList(), [
+        0x89,
+        0x50,
+        0x4e,
+        0x47,
+        1,
+      ]);
+
+      final none = addDownload(
+        source: 'wenku8',
+        bookId: 7,
+        path: '繁體/书/书 第2卷.epub',
+      );
+      final moved = await call('GET', '/files/$none/cover');
+      expect(moved.statusCode, 302);
+      expect(moved.headers['location'], '/api/covers/wenku8/7');
+
+      await json('GET', '/files/9999/cover', status: 404);
+    });
+
     test('zip bundles the existing selected files', () async {
       final a = addDownload(bytes: [1]);
       final b = addDownload(

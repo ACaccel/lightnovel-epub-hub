@@ -140,9 +140,10 @@ void main() {
           .getAttribute('type'),
       'application/epub+zip',
     );
+    expect(link(first, 'http://opds-spec.org/image'), '/files/2/cover');
     expect(
-      link(first, 'http://opds-spec.org/image'),
-      '/api/covers/bilinovel/1',
+      link(first, 'http://opds-spec.org/image/thumbnail'),
+      '/files/2/cover',
     );
     expect(
       first.findElements('author', namespaceUri: _atom).single.innerText,

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:http/http.dart' as http;
@@ -16,6 +17,7 @@ import '../catalog/source_indexer.dart';
 import '../catalog/works.dart';
 import '../engines/engine.dart';
 import '../engines/protocol.dart';
+import '../epub/cover.dart';
 import '../epub/quality.dart';
 import '../follow/follow_checker.dart';
 import '../health/source_health.dart';
@@ -125,6 +127,7 @@ class Api {
       ..post('/api/library/convert', _convertDownloads)
       ..get('/api/library/zip', _zipDownloads)
       ..get('/files/<id|\\d+>', _file)
+      ..get('/files/<id|\\d+>/cover', _fileCover)
       ..get('/api/export', _export)
       ..get('/api/import', (Request _) => _json(transfer.state()))
       ..post('/api/import', _stageImport)
@@ -1133,6 +1136,33 @@ class Api {
         'Content-Length': '${file.lengthSync()}',
         'Content-Disposition':
             "attachment; filename=\"book.epub\"; filename*=UTF-8''${Uri.encodeComponent(name)}",
+      },
+    );
+  }
+
+  /// The cover embedded in one file, so each volume shows its own; the
+  /// work's cover from the site when the file has none.
+  Future<Response> _fileCover(Request _, String id) async {
+    final rows = db.select(
+      'SELECT source, book_id, file_path FROM downloads WHERE id = ?',
+      [int.parse(id)],
+    );
+    if (rows.isEmpty) return _error(404, '找不到這個檔案');
+    final row = rows.first;
+    final path = p.join(runner.libraryDir, row['file_path'] as String);
+    // Reading the archive directory of a large file takes a moment; keep it
+    // off the isolate that serves every other request.
+    final bytes = File(path).existsSync()
+        ? await Isolate.run(() => epubCover(path))
+        : null;
+    if (bytes == null || bytes.isEmpty) {
+      return Response.found('/api/covers/${row['source']}/${row['book_id']}');
+    }
+    return Response.ok(
+      bytes,
+      headers: {
+        'Content-Type': _imageType(bytes),
+        'Cache-Control': 'public, max-age=86400',
       },
     );
   }
