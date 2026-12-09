@@ -16,8 +16,13 @@ Future<List<String>> openccConvert(List<String> inputs, String config) async {
   final process = await Process.start(_openccBin, ['-c', '$config.json']);
   final stdoutFuture = process.stdout.transform(utf8.decoder).join();
   final stderrFuture = process.stderr.transform(utf8.decoder).join();
-  process.stdin.add(utf8.encode(payload));
-  await process.stdin.close();
+  try {
+    process.stdin.add(utf8.encode(payload));
+    await process.stdin.close();
+  } on IOException {
+    // opencc exits before reading when the configuration is bad; its exit
+    // code and stderr below say why.
+  }
   final exitCode = await process.exitCode;
   final output = await stdoutFuture;
   if (exitCode != 0) {
