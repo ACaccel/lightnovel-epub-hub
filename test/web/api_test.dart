@@ -11,6 +11,7 @@ import 'package:lightnovel_epub_hub/db.dart';
 import 'package:lightnovel_epub_hub/engines/engine.dart';
 import 'package:lightnovel_epub_hub/engines/protocol.dart';
 import 'package:lightnovel_epub_hub/follow/follow_checker.dart';
+import 'package:lightnovel_epub_hub/health/source_health.dart';
 import 'package:lightnovel_epub_hub/jobs/job_runner.dart';
 import 'package:lightnovel_epub_hub/probe/probe_service.dart';
 import 'package:lightnovel_epub_hub/probe/probe_store.dart';
@@ -117,6 +118,7 @@ void main() {
   late Directory engineDir;
   late JobRunner runner;
   late ProbeService probes;
+  late SourceHealth health;
   late Api api;
   late List<Uri> coverRequests;
   var coverStatus = 200;
@@ -308,6 +310,11 @@ void main() {
         ),
         upstream: UpstreamCheck(db, current: 'v0.2.52', enabled: false),
         probes: probes,
+        health: health = SourceHealth(
+          db,
+          sources: const ['bilinovel', 'wenku8'],
+          check: (_) async {},
+        ),
         transfer: Transfer(
           db,
           dataDir: tmp.path,
@@ -400,6 +407,19 @@ void main() {
         'lastUpdated': '2026-12-01T00:00:00.000Z',
       });
       expect((s['upstream'] as Map)['current'], 'v0.2.52');
+      expect(s['health'], {
+        'bilinovel': {'ok': true, 'since': null, 'checkedAt': null},
+        'wenku8': {'ok': true, 'since': null, 'checkedAt': null},
+      });
+
+      // A failing source shows in the body; the status code stays 200.
+      for (var i = 0; i < 5; i++) {
+        health.report('wenku8', error: 'HTTP 503');
+      }
+      final failing = (await json('GET', '/api/status'))['health'] as Map;
+      expect(failing['wenku8'], containsPair('ok', false));
+      expect(failing['wenku8'], containsPair('reason', 'HTTP 503'));
+      expect(failing['bilinovel'], containsPair('ok', true));
       await idle();
     });
 

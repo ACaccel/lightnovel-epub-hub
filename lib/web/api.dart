@@ -18,6 +18,7 @@ import '../engines/engine.dart';
 import '../engines/protocol.dart';
 import '../epub/quality.dart';
 import '../follow/follow_checker.dart';
+import '../health/source_health.dart';
 import '../jobs/job_runner.dart';
 import '../library/convert.dart';
 import '../library/zip_names.dart';
@@ -54,6 +55,7 @@ class Api {
   final UpstreamCheck upstream;
   final ProbeService probes;
   final Transfer transfer;
+  final SourceHealth health;
   final DisplayText display;
   final http.Client _http = http.Client();
 
@@ -70,6 +72,7 @@ class Api {
     required this.upstream,
     required this.probes,
     required this.transfer,
+    required this.health,
     DisplayText? display,
   }) : display = display ?? DisplayText();
 
@@ -205,6 +208,9 @@ class Api {
           },
       ],
       'upstream': upstream.status(),
+      // Always answered with 200: LCM judges the status code only and would
+      // restart the service for a site outage, which a restart cannot fix.
+      'health': health.toJson(),
       'settings': settings(),
       'counts': {'activeJobs': activeJobs, 'followUpdates': followUpdates},
     });

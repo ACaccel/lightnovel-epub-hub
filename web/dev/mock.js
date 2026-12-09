@@ -116,6 +116,13 @@
     }
   }
 
+  // `?mock&down=wenku8` shows that source as failing, since midnight UTC so
+  // a reload keeps the same warning.
+  const down = new URLSearchParams(location.search).get('down');
+  const mockHealth = () => Object.fromEntries(Object.keys(LABELS).map((src) => [src, src === down
+    ? { ok: false, since: iso(Math.floor(t0 / 86400000) * 86400000), reason: 'HTTP 503 Service Unavailable', checkedAt: iso(t0) }
+    : { ok: true, since: null, checkedAt: iso(t0) }]));
+
   const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
   const err = (msg, status = 400) => json({ error: msg }, status);
 
@@ -133,7 +140,7 @@
       }
       tickJobs();
       return json({
-        indexes: { bilinovel: index, wenku8: wenkuIndex }, sources: LABELS, upstream: { current: 'a1b2c3d', latest: 'e4f5a6b', updateAvailable: true, checkedAt: iso(now()) }, settings,
+        indexes: { bilinovel: index, wenku8: wenkuIndex }, sources: LABELS, health: mockHealth(), upstream: { current: 'a1b2c3d', latest: 'e4f5a6b', updateAvailable: true, checkedAt: iso(now()) }, settings,
         counts: { activeJobs: jobs.filter((j) => j.status === 'queued' || j.status === 'running').length, followUpdates: [...follows.values()].filter((f) => f.hasUpdate).length },
       });
     }

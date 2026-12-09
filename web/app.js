@@ -270,6 +270,8 @@ function renderStatus() {
   line.hidden = !notes.length;
   line.textContent = notes.join('　');
 
+  renderHealth(s);
+
   const up = s.upstream;
   const banner = $('#banner');
   if (up?.updateAvailable && up.latest && lsGet('dismissedUpdate') !== up.latest) {
@@ -281,6 +283,25 @@ function renderStatus() {
     banner.hidden = true;
   }
   updateTopHeight();
+}
+
+// Sources the server found failing (daily check or repeated failures). A
+// dismissed warning comes back when another source fails or one fails again.
+function renderHealth(s) {
+  const failing = Object.entries(s.health || {}).filter(([, v]) => v && v.ok === false);
+  const el = $('#health-banner');
+  const key = failing.map(([src, v]) => `${src}@${v.since}`).join(',');
+  if (!failing.length || lsGet('dismissedHealth') === key) {
+    el.hidden = true;
+    return;
+  }
+  const shorten = (t) => (t.length > 120 ? t.slice(0, 120) + '…' : t);
+  const lines = failing.map(([src, v]) => `${s.sources?.[src] || src}目前可能無法使用` +
+    (v.since ? `（${fmtWhen(v.since)} 起）` : '') + `：${shorten(v.reason || '原因不明')}`);
+  el.hidden = false;
+  clear(el,
+    h('span', {}, lines.join('；') + '。搜尋本機書目不受影響，下載和探查可能失敗；恢復後這則提示會自動消失。'),
+    h('button', { type: 'button', 'aria-label': '關閉提示', onclick: () => { lsSet('dismissedHealth', key); el.hidden = true; updateTopHeight(); } }, '×'));
 }
 
 function updateTopHeight() {

@@ -6,10 +6,10 @@ import 'dart:io';
 
 import 'package:lightnovel_epub_hub/db.dart';
 import 'package:lightnovel_epub_hub/engines/engine.dart';
+import 'package:lightnovel_epub_hub/health/source_health.dart';
 import 'package:lightnovel_epub_hub/text/opencc.dart';
 
 /// A book every source is expected to keep listing.
-const _probeBooks = {'bilinovel': 1000, 'wenku8': 1};
 
 Future<void> main(List<String> args) async {
   final offline = args.contains('--offline');
@@ -35,7 +35,7 @@ Future<void> main(List<String> args) async {
         },
       if (!offline)
         for (final source in engine.manifest.sources)
-          if (_probeBooks[source] case final id?)
+          if (healthProbeBooks[source] case final id?)
             'engine ${engine.manifest.id} info $source/$id': () async {
               final info = await engine.info(id);
               if (info.title.isEmpty || info.volumes.isEmpty) {

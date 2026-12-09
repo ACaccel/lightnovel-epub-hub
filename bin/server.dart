@@ -7,6 +7,7 @@ import 'package:lightnovel_epub_hub/catalog/work_key.dart';
 import 'package:lightnovel_epub_hub/db.dart';
 import 'package:lightnovel_epub_hub/engines/engine.dart';
 import 'package:lightnovel_epub_hub/follow/follow_checker.dart';
+import 'package:lightnovel_epub_hub/health/source_health.dart';
 import 'package:lightnovel_epub_hub/jobs/job_runner.dart';
 import 'package:lightnovel_epub_hub/library/quality_backfill.dart';
 import 'package:lightnovel_epub_hub/library/script_layout.dart';
@@ -143,11 +144,24 @@ Future<void> main() async {
           probe: engines.forSource(source)!.probe,
         ),
   };
+  final health = SourceHealth(
+    db,
+    sources: engines.sources.toList(),
+    check: (source) async {
+      final id = healthProbeBooks[source];
+      if (id == null) return;
+      final info = await engines.require(source).info(id);
+      if (info.title.isEmpty || info.volumes.isEmpty) {
+        throw StateError('書籍 $id 讀不到書名或卷次，網站可能改版');
+      }
+    },
+  );
   final runner = JobRunner(
     db,
     dataDir: config.dataDir,
     command: config.jobCommand,
     engineDir: (source) => engines.forSource(source)?.dir,
+    onFinished: (source, error) => health.report(source, error: error),
   )..start();
   final probes = ProbeService(
     store: ProbeStore(db),
@@ -155,6 +169,7 @@ Future<void> main() async {
         engines.require(source).inspect(id, volumes),
     supports: (source) =>
         engines.forSource(source)?.supports('inspect') ?? false,
+    onBatch: (source, error) => health.report(source, error: error),
   );
   final follows = FollowChecker(
     db,
@@ -189,6 +204,7 @@ Future<void> main() async {
     upstream: upstreamCheck,
     probes: probes,
     transfer: transfer,
+    health: health,
   );
 
   final handler = const Pipeline()
@@ -205,7 +221,13 @@ Future<void> main() async {
   // Sources index independently, so a slow site never holds up another.
   Future<void> tick() async {
     await upstreamCheck.checkIfDue();
-    await Future.wait([for (final i in indexers.values) i.ensureFresh()]);
+    // A full crawl takes hours; the source check must not wait for it.
+    final checked = health.checkIfDue();
+    await Future.wait([
+      for (final i in indexers.values)
+        i.ensureFresh().whenComplete(() => health.observeIndexer(i)),
+    ]);
+    await checked;
     await follows.checkIfDue();
   }
 

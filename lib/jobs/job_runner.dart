@@ -61,6 +61,10 @@ class JobRunner {
   final String? Function(String source) engineDir;
   final Duration keepJobDirs;
 
+  /// Told how each job that ran to its end went (null error for success);
+  /// cancelled jobs say nothing about the site.
+  final void Function(String source, String? error)? onFinished;
+
   final Map<String, _Running> _running = {};
 
   JobRunner(
@@ -69,6 +73,7 @@ class JobRunner {
     required this.command,
     required this.engineDir,
     this.keepJobDirs = const Duration(days: 7),
+    this.onFinished,
   });
 
   String get libraryDir => p.join(dataDir, 'library');
@@ -398,6 +403,7 @@ class JobRunner {
       'missing_images = ? WHERE id = ?',
       [status, message, nowIso(), missingImages, id],
     );
+    if (status != 'cancelled') onFinished?.call(source, error);
     final stage = Directory(p.join(dir.path, 'stage'));
     if (status == 'done' && stage.existsSync()) {
       // Keep only the logs; the EPUBs already live in the library.

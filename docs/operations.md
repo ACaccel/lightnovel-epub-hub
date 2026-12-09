@@ -57,7 +57,7 @@ Read at startup; an invalid value stops the server with exit code 78.
 
 ## Monitoring
 
-LCM monitors the service as `lightnovel-epub-hub` by polling `/api/status`, which returns `indexes`, `sources`, `engines`, `upstream`, `settings` and `counts`. The UI shows a banner when a newer upstream tag exists. Job logs are in `data/jobs/<id>/`.
+LCM monitors the service as `lightnovel-epub-hub` by polling `/api/status`, which returns `indexes`, `sources`, `engines`, `upstream`, `health`, `settings` and `counts`. `health` holds, per source, `ok`, `since`, `reason` and `checkedAt` ([architecture.md](architecture.md) says how it is judged). The endpoint answers 200 even when a source fails: LCM judges the status code only, and restarting the service cannot fix a site. The UI shows a banner for a failing source and for a newer upstream tag. Job logs are in `data/jobs/<id>/`.
 
 ## Updating engines
 

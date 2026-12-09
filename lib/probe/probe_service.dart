@@ -59,6 +59,9 @@ class ProbeService {
   /// Seconds per volume assumed until a source has been measured (live:
   /// about 6 for bilinovel, 4 to 5 for wenku8).
   final double defaultSecondsPerVolume;
+
+  /// Told how each probe batch went (null error for success).
+  final void Function(String source, String? error)? onBatch;
   final DateTime Function() _now;
 
   final Map<String, _Book> _books = {};
@@ -85,6 +88,7 @@ class ProbeService {
     this.backoff = const Duration(minutes: 2),
     this.batchGap = const Duration(seconds: 4),
     this.defaultSecondsPerVolume = 6,
+    this.onBatch,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now;
 
@@ -290,8 +294,10 @@ class ProbeService {
         _fail(book, task, '引擎沒有回報這一卷');
       }
       _strikes.remove(book.source);
+      onBatch?.call(book.source, null);
     } catch (e) {
       stderr.writeln('probe ${book.source}/${book.bookId} failed: $e');
+      onBatch?.call(book.source, errorText(e));
       final limited = _isRateLimit(e);
       if (!limited) {
         // An engine-level failure (catalog, site down) would repeat for the

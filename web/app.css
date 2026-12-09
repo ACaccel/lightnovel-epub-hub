@@ -60,6 +60,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
   max-width: 928px; margin: 12px auto 0; padding: 10px 14px; background: var(--warn-soft); color: var(--warn);
   border-radius: var(--radius); display: flex; gap: 12px; align-items: flex-start; font-size: 14px;
 }
+.banner.danger { background: var(--danger-soft); color: var(--danger); }
 .banner span { flex: 1; }
 .banner button { background: none; border: 0; color: inherit; cursor: pointer; font-size: 20px; line-height: 1; padding: 0 4px; }
 

@@ -57,7 +57,7 @@ CI（`.github/workflows/ci.yml`）在每次 push 时执行 [AGENTS.md](../../AGE
 
 ## 监控
 
-LCM 以 `lightnovel-epub-hub` 为名，轮询 `/api/status` 来监控服务；该端点返回 `indexes`、`sources`、`engines`、`upstream`、`settings` 和 `counts`。有较新的上游版本时，界面会显示横幅。下载工作日志在 `data/jobs/<id>/`。
+LCM 以 `lightnovel-epub-hub` 为名，轮询 `/api/status` 来监控服务；该端点返回 `indexes`、`sources`、`engines`、`upstream`、`health`、`settings` 和 `counts`。`health` 列出每个来源的 `ok`、`since`、`reason` 和 `checkedAt`（判定方式见 [architecture.md](architecture.md)）。来源故障时这个端点仍返回 200：LCM 只看响应代码，而重启服务修不好网站。来源故障或有较新的上游版本时，界面会显示横幅。下载工作日志在 `data/jobs/<id>/`。
 
 ## 升级引擎
 
