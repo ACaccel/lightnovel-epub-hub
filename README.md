@@ -19,7 +19,7 @@ Self-hosted web service that searches light novels on 嗶哩輕小說 (bilinovel
 - **Reader catalog (OPDS)**: reader apps such as Readest or KOReader add `/opds/tw` (or `/opds/cn` for 简体) once, then browse the library by work, recent downloads, source or search and download files directly. A reader that auto-downloads a subscribed catalog (Readest) takes only the recent downloads, so new volumes reach the phone without fetching the whole library again. The address is in settings.
 - **Export and import**: settings export the database, optionally with the library files, as one ZIP for another machine. An import shows what it holds first, replaces the data after saving the current one, adds library files that are missing, and can be undone.
 - **Windows version**: a portable app for one PC without Docker; unzip it and start `輕小說 EPUB 匯流站.exe`. It opens its own window and can keep downloading from the tray.
-- **Resources**: the header's 資源 link (in settings on phones) lists a reader (Readest, with read-aloud), an Android text-to-speech engine (Edge TTS Engine), Calibre, and the open-source tools this service runs on.
+- **Resources**: the header's 資源 link (in settings on phones) lists a reader (Readest, for phones and computers, with read-aloud), an Android text-to-speech engine (Edge TTS Engine), and the open-source tools this service runs on.
 
 ## Run
 
