@@ -73,6 +73,18 @@ class Api {
   static const _src = '<source|[a-z0-9]+>';
   static const _id = '<id|\\d+>';
 
+  /// [router] with request bodies that are not JSON answered as 400.
+  Handler get handler {
+    final r = router;
+    return (req) async {
+      try {
+        return await r.call(req);
+      } on _InvalidBody {
+        return _error(400, '請求內容不是有效的 JSON');
+      }
+    };
+  }
+
   Router get router {
     final r = Router()
       ..get('/api/status', _status)
@@ -1195,10 +1207,20 @@ Response _json(Object? data, {int status = 200}) => Response(
 Response _error(int status, String message) =>
     _json({'error': message}, status: status);
 
+/// A request body that is not JSON; [Api.handler] answers it with a 400.
+class _InvalidBody implements Exception {
+  const _InvalidBody();
+}
+
 Future<Map<String, Object?>> _body(Request req) async {
   final text = await req.readAsString();
   if (text.isEmpty) return {};
-  final decoded = jsonDecode(text);
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(text);
+  } on FormatException {
+    throw const _InvalidBody();
+  }
   return decoded is Map<String, Object?> ? decoded : {};
 }
 

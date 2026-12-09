@@ -180,7 +180,7 @@ Future<void> main() async {
   final handler = const Pipeline()
       .addMiddleware(_errorBoundary)
       .addHandler(
-        Cascade().add(api.router.call).add(webUiHandler(config.webDir)).handler,
+        Cascade().add(api.handler).add(webUiHandler(config.webDir)).handler,
       );
   final server = await shelf_io.serve(handler, config.host, config.port);
   server.autoCompress = true;
