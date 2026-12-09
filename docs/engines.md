@@ -9,7 +9,8 @@ The server does not scrape sites itself. Each **engine** wraps one upstream tool
 ```
 engines/<id>/
   engine.json      manifest (below)
-  adapter.*        translates the upstream tool to this protocol
+  adapter.*        translates the upstream tool to this protocol (Python engines)
+  engine           launcher of a Dart engine, whose adapter is built with the server
   ...              runtime files (requirements.txt, fixtures)
 ```
 
@@ -120,7 +121,7 @@ On failure an engine exits non-zero and prints `{"error": "<user-facing message>
 
 ## Post-processing
 
-Engines return raw EPUBs. The job process then applies `lib/epub/` to every engine's output: Traditional conversion, layout, quality labels and file naming. An engine must not do these itself.
+Engines return raw EPUBs. The job process then applies `lib/epub/` to every engine's output: conversion into the chosen script (繁體 or 简体), layout, quality labels and file naming. An engine must not do these itself.
 
 ## Updating an engine
 
