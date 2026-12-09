@@ -17,24 +17,6 @@ void main() {
   });
 
   test(
-    'volumeKeys reads numbers after the title in any numeral style',
-    () async {
-      expect(
-        await volumeKeys('文学少女', [
-          '文学少女 1 渴望死亡的小丑',
-          '第一卷 渴望死亡的小丑',
-          '第十二卷 群羊之宴（上）',
-          '短篇集1 照常运转',
-          '上卷',
-          '一年后的故事',
-          '文学少女 part3. 选项',
-        ]),
-        ['n1', 'n1', 'n12', 't短篇集1照常运转', 't上册', 't一年后的故事', 'n3'],
-      );
-    },
-  );
-
-  test(
     'alignVolumes pairs by key and appends volumes only others have',
     () async {
       final rows = await alignVolumes(

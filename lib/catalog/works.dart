@@ -1,10 +1,8 @@
 import 'package:sqlite3/sqlite3.dart';
 
+import 'book_ref.dart';
 import 'normalize.dart';
 import 'work_key.dart';
-
-/// A book in one source.
-typedef BookRef = ({String source, int id});
 
 /// How a cross-source match was found.
 enum MatchKind { linked, workKey, authorTitle }
@@ -546,14 +544,9 @@ final _numberedVolume = [
   RegExp(r'^(?:ep|episode|vol|volume|part)([0-9]+)'),
 ];
 
-/// Comparison keys for volume names: `n` plus the number when the name
-/// (after the book title) starts with a volume number in Arabic or Chinese
-/// numerals, otherwise `t` plus the normalized text.
-Future<List<String>> volumeKeys(String title, List<String> names) async => [
-  for (final v in await _volumeNames(title, names)) v.key,
-];
-
-/// A volume name's key (see [volumeKeys]) and its normalized subtitle: the
+/// A volume name's key (`n` plus the number when the name, after the book
+/// title, starts with a volume number in Arabic or Chinese numerals, otherwise
+/// `t` plus the normalized text) and its normalized subtitle: the
 /// text after the book title and the volume number.
 typedef _VolumeName = ({String key, String subtitle});
 

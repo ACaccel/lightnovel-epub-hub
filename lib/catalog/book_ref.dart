@@ -1,5 +1,7 @@
 import '../sources/sources.dart';
-import 'works.dart';
+
+/// A book in one source.
+typedef BookRef = ({String source, int id});
 
 const _hosts = {
   bilinovel: ['bilinovel.com', 'bilinovel.net', 'linovelib.com'],
