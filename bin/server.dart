@@ -152,6 +152,8 @@ Future<void> main(List<String> args) async {
   final library = LibraryLocation(
     config.dataDir,
     configurable: windowsBundleRoot != null,
+    programDir: windowsBundleRoot,
+    db: db,
   );
   if (!library.available) {
     stderr.writeln('Library folder ${library.dir} is unavailable');

@@ -35,6 +35,7 @@ internal sealed class ServerProcess : IDisposable
     {
         this.paths = paths;
         Directory.CreateDirectory(paths.Logs);
+        KeepPreviousLog();
         log = new StreamWriter(LogFile, false, new UTF8Encoding(false)) { AutoFlush = true };
         job = JobObject.CreateKillOnClose();
         process = new Process
@@ -75,6 +76,9 @@ internal sealed class ServerProcess : IDisposable
     public event Action<string>? UpdateReady;
 
     public string LogFile => Path.Combine(paths.Logs, "server.log");
+
+    /// <summary>The log of the run before this one.</summary>
+    public string PreviousLogFile => Path.Combine(paths.Logs, "server.prev.log");
 
     /// <summary>The last lines the server wrote, for an error message.</summary>
     public string Tail
@@ -120,6 +124,25 @@ internal sealed class ServerProcess : IDisposable
         JobObject.Close(job);
         process.Dispose();
         lock (gate) log.Dispose();
+    }
+
+    /// <summary>
+    /// Keeps the last run's log as server.prev.log: after a rolled-back
+    /// update, the old version starts again and would otherwise erase the
+    /// log of the version that failed.
+    /// </summary>
+    private void KeepPreviousLog()
+    {
+        try
+        {
+            if (!File.Exists(LogFile)) return;
+            if (File.Exists(PreviousLogFile)) File.Delete(PreviousLogFile);
+            File.Move(LogFile, PreviousLogFile);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Only the older log is lost; the new one is written all the same.
+        }
     }
 
     private void OnLine(string? line)

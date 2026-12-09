@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -79,6 +80,8 @@ void main() {
     Map<String, Object?>? feed,
     String current = '0.1.0',
     bool Function()? busy,
+    Future<void> Function(http.Request req)? hold,
+    Duration responseTimeout = const Duration(seconds: 30),
   }) => AppUpdater(
     db,
     bundleRoot: root.path,
@@ -88,7 +91,9 @@ void main() {
     busy: busy ?? () => false,
     announce: announced.add,
     feed: _feed,
+    responseTimeout: responseTimeout,
     client: MockClient((req) async {
+      await hold?.call(req);
       if (req.url == _feed) {
         return http.Response.bytes(
           utf8.encode(jsonEncode(feed ?? feedJson(zip))),
@@ -173,12 +178,6 @@ void main() {
     ('a wrong hash', releaseZip(), 'sha256:${'0' * 64}', '雜湊值不符'),
     ('a missing file', releaseZip(complete: false), null, 'bin/server.exe'),
     ('another version', releaseZip(version: '0.1.9'), null, '版本號'),
-    (
-      'a path outside the folder',
-      releaseZip(extra: {'../evil.txt': 'x'}),
-      null,
-      '不安全的路徑',
-    ),
   ]) {
     test('refuses $name and cleans up', () async {
       final u = updater(
@@ -191,9 +190,92 @@ void main() {
       expect(u.status()['state'], 'idle');
       expect(u.status()['error'], contains(error));
       expect(Directory(u.stagedDir).existsSync(), isFalse);
-      expect(File(p.join(root.path, 'data', 'evil.txt')).existsSync(), isFalse);
     });
   }
+
+  // Entry name, and where it would land relative to the update folder
+  // (null: an absolute path, checked by the refusal alone).
+  for (final (entry, outside) in [
+    ('../evil.txt', 'evil.txt'),
+    (r'..\evil.txt', 'evil.txt'),
+    ('lightnovel-epub-hub/../../evil.txt', 'evil.txt'),
+    ('/evil.txt', null),
+    ('C:/evil.txt', null),
+    ('lightnovel-epub-hub/VERSION:stream', null),
+  ]) {
+    test('refuses the zip entry $entry', () async {
+      final zip = releaseZip(extra: {entry: 'x'});
+      final u = updater(zip: zip);
+      await u.check();
+      u.startDownload();
+      await settle(u);
+      expect(u.status()['state'], 'idle');
+      expect(u.status()['error'], contains('不安全的路徑'));
+      expect(Directory(u.stagedDir).existsSync(), isFalse);
+      if (outside != null) {
+        expect(File(p.join(u.updateDir, outside)).existsSync(), isFalse);
+      }
+    });
+  }
+
+  test('a download cannot start while a check runs', () async {
+    final zip = releaseZip();
+    Completer<void>? gate;
+    final u = updater(
+      zip: zip,
+      hold: (req) async {
+        if (req.url == _feed) await gate?.future;
+      },
+    );
+    await u.check();
+    gate = Completer<void>();
+    final checking = u.check();
+    expect(u.status()['state'], 'checking');
+    expect(u.startDownload, throwsA(isA<AppUpdateException>()));
+    gate.complete();
+    await checking;
+    expect(u.status()['state'], 'idle');
+  });
+
+  test('a check during a download leaves it running', () async {
+    final zip = releaseZip();
+    final gate = Completer<void>();
+    final u = updater(
+      zip: zip,
+      hold: (req) async {
+        if (req.url == _zipUrl) await gate.future;
+      },
+    );
+    await u.check();
+    u.startDownload();
+    await u.check();
+    expect(u.status()['state'], 'downloading');
+    // A second request neither restarts nor disturbs it.
+    u.startDownload();
+    gate.complete();
+    await settle(u);
+    expect(u.status()['state'], 'ready', reason: '${u.status()['error']}');
+  });
+
+  test('asks for the zip as a file, and gives up on no answer', () async {
+    final zip = releaseZip();
+    final accepts = <Uri, String?>{};
+    final u = updater(
+      zip: zip,
+      responseTimeout: const Duration(milliseconds: 50),
+      hold: (req) async {
+        accepts[req.url] = req.headers['Accept'];
+        if (req.url == _zipUrl) await Completer<void>().future;
+      },
+    );
+    await u.check();
+    u.startDownload();
+    await settle(u);
+    expect(accepts[_feed], 'application/vnd.github+json');
+    expect(accepts[_zipUrl], 'application/octet-stream');
+    expect(u.status()['state'], 'idle');
+    expect(u.status()['error'], contains('逾時'));
+  });
 
   test('apply pauses downloads, backs up and asks the window', () async {
     final u = updater(zip: releaseZip());
@@ -238,6 +320,55 @@ void main() {
     updater(zip: releaseZip(), current: '0.2.0').onStart();
     expect(runner.queuePaused, isTrue);
   });
+
+  test('apply refuses a staged release that lost files', () async {
+    final u = updater(zip: releaseZip());
+    await u.check();
+    u.startDownload();
+    await settle(u);
+    File(p.join(u.stagedRoot, 'bin', 'server.exe')).deleteSync();
+    await expectLater(
+      u.apply(),
+      throwsA(
+        isA<AppUpdateException>().having(
+          (e) => e.message,
+          'message',
+          contains('bin/server.exe'),
+        ),
+      ),
+    );
+    expect(announced, isEmpty);
+    expect(runner.queuePaused, isFalse);
+    expect(u.status()['state'], 'idle');
+    expect(Directory(u.stagedDir).existsSync(), isFalse);
+  });
+
+  test('a failed backup cancels the update and resumes downloads', () async {
+    final u = updater(zip: releaseZip());
+    await u.check();
+    u.startDownload();
+    await settle(u);
+    // The backup cannot be written; nothing else in the folder changes.
+    Process.runSync('chmod', ['555', u.updateDir]);
+    addTearDown(() => Process.runSync('chmod', ['755', u.updateDir]));
+    await expectLater(
+      u.apply(),
+      throwsA(
+        isA<AppUpdateException>().having(
+          (e) => e.message,
+          'message',
+          contains('備份資料庫'),
+        ),
+      ),
+    );
+    expect(announced, isEmpty);
+    expect(runner.queuePaused, isFalse);
+    expect(
+      db.select("SELECT 1 FROM kv WHERE key LIKE 'appUpdate.resume'"),
+      isEmpty,
+    );
+    expect(u.status()['state'], 'ready');
+  }, testOn: '!windows');
 
   test('apply waits for an import or a library move', () async {
     final u = updater(zip: releaseZip(), busy: () => true);

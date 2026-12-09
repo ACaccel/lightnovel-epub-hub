@@ -7,8 +7,16 @@ import 'dart:io';
 /// parent, so `taskkill /T` ends the whole tree there.
 void killTree(Process process) {
   if (Platform.isWindows) {
-    Process.runSync('taskkill', ['/PID', '${process.pid}', '/T', '/F']);
+    Process.runSync(_taskkill, ['/PID', '${process.pid}', '/T', '/F']);
   } else {
     process.kill();
   }
+}
+
+/// The system's taskkill by full path: a bare name is looked up in the
+/// working directory first, where a stray `taskkill.exe` would run instead.
+String get _taskkill {
+  final root = Platform.environment['SystemRoot'];
+  return '${root == null || root.isEmpty ? r'C:\Windows' : root}'
+      r'\System32\taskkill.exe';
 }

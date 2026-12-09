@@ -19,7 +19,7 @@ class LibraryMoveException implements Exception {
 /// Where the library files live.
 ///
 /// The service keeps them in `DATA_DIR/library`. The Windows build lets the
-/// user choose another folder (roadmap D15). The choice is stored in
+/// user choose another folder, e.g. on a larger drive. The choice is stored in
 /// `DATA_DIR/library.json` rather than the database, so an export taken to
 /// another computer never points at a folder that exists only here.
 ///
@@ -31,6 +31,10 @@ class LibraryLocation {
   /// False for the service, whose library is a mounted volume.
   final bool configurable;
 
+  /// The Windows build's folder, whose program files an update replaces;
+  /// null elsewhere.
+  final String? programDir;
+
   /// Called when a move ends, moved or not, so held work can resume.
   void Function()? onMoveEnded;
 
@@ -38,9 +42,21 @@ class LibraryLocation {
   _Move? _move;
   String? _error;
 
-  LibraryLocation(this.dataDir, {this.configurable = false})
-    : _dir = p.join(dataDir, 'library') {
-    if (configurable) _dir = _read() ?? defaultDir;
+  /// [db], when given, lets a move that a previous run left half done be
+  /// put back (see [_recover]).
+  LibraryLocation(
+    this.dataDir, {
+    this.configurable = false,
+    this.programDir,
+    Database? db,
+  }) : _dir = p.join(dataDir, 'library') {
+    if (!configurable) return;
+    final config = _read();
+    _dir = config.dir ?? defaultDir;
+    final moving = config.moving;
+    if (moving != null && db != null) {
+      _recover(db, moving, chosen: config.dir != null);
+    }
   }
 
   String get defaultDir => p.join(dataDir, 'library');
@@ -65,24 +81,81 @@ class LibraryLocation {
     'error': _error,
   };
 
-  String? _read() {
+  /// The chosen folder, and the target of a move that has not finished.
+  ({String? dir, String? moving}) _read() {
+    String? path(Object? v) =>
+        v is String && p.isAbsolute(v) ? p.normalize(v) : null;
     try {
       final json = jsonDecode(File(_configPath).readAsStringSync());
-      final dir = json is Map ? json['dir'] : null;
-      return dir is String && p.isAbsolute(dir) ? p.normalize(dir) : null;
+      if (json is! Map) return (dir: null, moving: null);
+      return (dir: path(json['dir']), moving: path(json['moving']));
     } on FileSystemException {
-      return null;
+      return (dir: null, moving: null);
     } on FormatException {
       stderr.writeln('ignoring $_configPath: not valid JSON');
-      return null;
+      return (dir: null, moving: null);
     }
   }
 
-  void _write(String dir) {
+  /// Writes the chosen folder ([dir] null: none, so the default) and the
+  /// target of a move under way; with neither, the file goes.
+  void _write(String? dir, {String? moving}) {
+    if (dir == null && moving == null) {
+      final f = File(_configPath);
+      if (f.existsSync()) f.deleteSync();
+      return;
+    }
     final tmp = File('$_configPath.tmp')
-      ..writeAsStringSync(jsonEncode({'dir': dir}));
+      ..writeAsStringSync(jsonEncode({'dir': ?dir, 'moving': ?moving}));
     tmp.renameSync(_configPath);
   }
+
+  /// Puts back the files a move renamed before the program was stopped
+  /// (closed, crashed, or the computer shut down) ahead of recording the new
+  /// folder: a recorded file missing here but present at [target] is renamed
+  /// back. Copies to another drive kept their originals here, so they are
+  /// left alone. Afterwards the library is whole here again and the user can
+  /// repeat the move, which reuses identical copies at [target].
+  void _recover(Database db, String target, {required bool chosen}) {
+    var failed = 0;
+    final moved = <File>[];
+    for (final rel in _recordedFiles(db)) {
+      final here = File(p.join(_dir, rel));
+      final there = File(p.join(target, rel));
+      try {
+        if (here.existsSync() || !there.existsSync()) continue;
+        here.parent.createSync(recursive: true);
+        there.renameSync(here.path);
+        moved.add(there);
+      } on FileSystemException catch (e) {
+        failed++;
+        stderr.writeln('cannot put back ${there.path}: $e');
+      }
+    }
+    _pruneParents(moved, target);
+    if (failed > 0) {
+      // The mark stays for the next start; repeating the move to the same
+      // folder also completes it (see [_plan]).
+      _error =
+          '上次搬移書庫到 $target 沒有完成，有 $failed 個檔案無法放回原位置，'
+          '請再搬移一次到同一個資料夾';
+      return;
+    }
+    try {
+      _write(chosen ? _dir : null);
+    } on FileSystemException catch (e) {
+      stderr.writeln('cannot clear the move from $_configPath: $e');
+    }
+    _error = '上次搬移書庫到 $target 沒有完成，檔案已放回原位置，可以再搬移一次';
+    stderr.writeln('library move to $target was interrupted; files put back');
+  }
+
+  static List<String> _recordedFiles(Database db) => [
+    for (final r in db.select(
+      'SELECT DISTINCT file_path FROM downloads ORDER BY file_path',
+    ))
+      p.joinAll(p.posix.split(r['file_path'] as String)),
+  ];
 
   /// Checks [target] and starts moving every recorded file there; the move
   /// runs on, reported by [toJson]. Throws [LibraryMoveException] when the
@@ -111,22 +184,25 @@ class LibraryLocation {
     }
     final created = !Directory(to).existsSync();
     _probeWritable(to);
-    final rels = [
-      for (final r in db.select(
-        'SELECT DISTINCT file_path FROM downloads ORDER BY file_path',
-      ))
-        p.joinAll(p.posix.split(r['file_path'] as String)),
-    ];
     final List<_Step> plan;
     try {
-      plan = _plan(rels, to);
+      plan = _plan(_recordedFiles(db), to);
     } on LibraryMoveException {
       if (created) _removeIfEmpty(to);
       rethrow;
     }
+    final chosen = _read().dir != null;
+    // Marked before any file moves, so a start after an interruption knows
+    // where the files went (see [_recover]).
+    try {
+      _write(chosen ? _dir : null, moving: to);
+    } on FileSystemException catch (e) {
+      if (created) _removeIfEmpty(to);
+      throw LibraryMoveException('無法記錄書庫位置：${_describe(e)}');
+    }
     _error = null;
     final move = _move = _Move(to, plan.length, created: created);
-    unawaited(_run(move, plan));
+    unawaited(_run(move, plan, chosen: chosen));
   }
 
   String _validTarget(String target) {
@@ -136,6 +212,12 @@ class LibraryLocation {
       throw const LibraryMoveException('請輸入完整的資料夾路徑，例如 D:\\輕小說');
     }
     final to = p.normalize(target);
+    if (_replacedByProgram(to)) {
+      throw const LibraryMoveException(
+        '書庫不能放在程式資料夾裡，更新程式時會被移走；'
+        '請選擇程式資料夾以外的位置，或 data 裡的資料夾',
+      );
+    }
     if (p.equals(to, _dir)) {
       throw const LibraryMoveException('這已經是目前的書庫位置');
     }
@@ -146,6 +228,18 @@ class LibraryLocation {
       throw const LibraryMoveException('這個路徑是檔案，不是資料夾');
     }
     return to;
+  }
+
+  /// Whether the program replaces or empties [dir]: the program folder
+  /// outside `data` (an update moves its entries aside and deletes them) and
+  /// the update, job and cache folders in the data folder.
+  bool _replacedByProgram(String dir) {
+    bool inside(String root) => p.equals(root, dir) || p.isWithin(root, dir);
+    if (['update', 'jobs', 'cache'].any((f) => inside(p.join(dataDir, f)))) {
+      return true;
+    }
+    final root = programDir;
+    return root != null && inside(root) && !p.isWithin(dataDir, dir);
   }
 
   static void _probeWritable(String dir) {
@@ -164,13 +258,18 @@ class LibraryLocation {
   /// Pairs each recorded file with its new place. A file already at the new
   /// place with the same bytes (left by an interrupted move) is reused; any
   /// other existing file there stops the move, as it is never overwritten.
+  /// A file found only at the new place was moved there by an interrupted
+  /// move that could not put it back; it counts as moved.
   List<_Step> _plan(List<String> rels, String to) {
     final steps = <_Step>[];
     final taken = <String>[];
     for (final rel in rels) {
       final from = File(p.join(_dir, rel));
       final dest = File(p.join(to, rel));
-      if (!from.existsSync()) continue;
+      if (!from.existsSync()) {
+        if (dest.existsSync()) steps.add(_Step(from, dest, moved: true));
+        continue;
+      }
       if (dest.existsSync()) {
         if (!_sameBytes(from, dest)) {
           taken.add(rel);
@@ -212,14 +311,21 @@ class LibraryLocation {
   /// originals of copies are deleted only after every file arrived, and a
   /// failure (a full drive, a file in use) puts back what already moved, so
   /// the library is always whole in one of the two places.
-  Future<void> _run(_Move move, List<_Step> steps) async {
+  Future<void> _run(
+    _Move move,
+    List<_Step> steps, {
+    required bool chosen,
+  }) async {
     final from = _dir;
-    final done = <_Step>[];
+    final done = [
+      for (final s in steps)
+        if (s.renamed) s,
+    ];
     _Step? current;
     try {
       for (final step in steps) {
         current = step;
-        if (!step.reuse) {
+        if (!step.reuse && !step.renamed) {
           step.dest.parent.createSync(recursive: true);
           try {
             await step.from.rename(step.dest.path);
@@ -236,6 +342,12 @@ class LibraryLocation {
       _dir = move.to;
     } catch (e) {
       await _rollBack(steps, done, current, move);
+      try {
+        _write(chosen ? from : null);
+      } on FileSystemException catch (e) {
+        // The mark stays; the next start checks the files again.
+        stderr.writeln('cannot clear the move from $_configPath: $e');
+      }
       _error = '搬移失敗，檔案已放回原位置：${_describe(e)}';
       stderr.writeln('library move to ${move.to} failed: $e');
       _end();
@@ -352,6 +464,9 @@ class _Step {
 
   /// The same bytes already sit at [dest]; only the original goes.
   final bool reuse;
-  bool renamed = false;
-  _Step(this.from, this.dest, {this.reuse = false});
+
+  /// [from] went to [dest] by a rename, in this move or an interrupted one.
+  bool renamed;
+  _Step(this.from, this.dest, {this.reuse = false, bool moved = false})
+    : renamed = moved;
 }

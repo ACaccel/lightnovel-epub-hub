@@ -106,14 +106,15 @@ class AppUpdateException implements Exception {
   String toString() => message;
 }
 
-/// Updates the Windows build from the latest GitHub release (roadmap D20).
+/// Updates the Windows build from the latest GitHub release.
 ///
 /// The server finds, downloads, verifies and unpacks the release under
 /// `DATA_DIR/update/`; installing it is the app window's job, since a
 /// running program cannot replace its own files on Windows. [apply] pauses
 /// the download queue, backs up the database and prints
 /// `update-ready <folder>`; the window then quits and a copy of it swaps
-/// the program files (docs/architecture.md, "App updates").
+/// the program files (docs/architecture.md, "Behavior worth knowing" and
+/// the Key Decision on Windows updates).
 class AppUpdater {
   final Database db;
   final String bundleRoot;
@@ -130,6 +131,10 @@ class AppUpdater {
   final void Function(String line) announce;
   final Uri feed;
   final http.Client _http;
+
+  /// How long the release zip's server may take to start answering; a
+  /// stalled connection otherwise keeps the state at downloading for good.
+  final Duration responseTimeout;
 
   /// Whether the program folder can be written, which installing needs (it
   /// cannot under Program Files without elevation).
@@ -149,6 +154,7 @@ class AppUpdater {
   static const _kvCheckedAt = 'appUpdate.checkedAt';
   static const _kvFrom = 'appUpdate.from';
   static const _kvResume = 'appUpdate.resume';
+  static const _timedOut = '下載更新逾時，請稍後再試';
 
   AppUpdater(
     this.db, {
@@ -160,6 +166,7 @@ class AppUpdater {
     required this.announce,
     Uri? feed,
     http.Client? client,
+    this.responseTimeout = const Duration(seconds: 30),
   }) : feed = feed ?? defaultReleaseFeed,
        _http = client ?? http.Client();
 
@@ -285,7 +292,8 @@ class AppUpdater {
       _error = e.message;
       rethrow;
     } finally {
-      _state = UpdateState.idle;
+      // Ends only the check's own state, never one set meanwhile.
+      if (_state == UpdateState.checking) _state = UpdateState.idle;
     }
   }
 
@@ -300,6 +308,11 @@ class AppUpdater {
     }
     if (_state == UpdateState.downloading || _state == UpdateState.applying) {
       return;
+    }
+    // A download started during a check would see its state reset when the
+    // check ends, letting a second download delete its staging folder.
+    if (_state == UpdateState.checking) {
+      throw const AppUpdateException('正在檢查更新，請稍後再試');
     }
     if (_state == UpdateState.ready && _staged == release!.version) return;
     _state = UpdateState.downloading;
@@ -327,9 +340,21 @@ class AppUpdater {
     _received = 0;
     _total = asset.size;
 
-    final res = await _http.send(
-      http.Request('GET', asset.url)..headers.addAll(_headers),
-    );
+    final http.StreamedResponse res;
+    try {
+      res = await _http
+          .send(
+            http.Request('GET', asset.url)
+              ..headers.addAll({
+                ..._headers,
+                // The file itself; the GitHub JSON type is for API calls.
+                'Accept': 'application/octet-stream',
+              }),
+          )
+          .timeout(responseTimeout);
+    } on TimeoutException {
+      throw const AppUpdateException(_timedOut);
+    }
     if (res.statusCode != 200) {
       throw AppUpdateException('下載更新失敗：HTTP ${res.statusCode}');
     }
@@ -346,7 +371,7 @@ class AppUpdater {
         _received += chunk.length;
       }
     } on TimeoutException {
-      throw const AppUpdateException('下載更新逾時，請稍後再試');
+      throw const AppUpdateException(_timedOut);
     } finally {
       await out.close();
       hasher.close();
@@ -357,13 +382,18 @@ class AppUpdater {
 
     await _extract(_download, stagedDir);
     _deleteQuietly(_download);
+    _checkStaged(release.version);
+  }
+
+  /// Throws unless the staged folder holds a whole release of [version].
+  void _checkStaged(String version) {
     for (final f in _requiredFiles) {
       if (!File(p.join(stagedRoot, f)).existsSync()) {
         throw AppUpdateException('新版缺少 $f，無法安裝');
       }
     }
-    final version = File(p.join(stagedRoot, 'VERSION')).readAsStringSync();
-    if (version.trim() != release.version) {
+    final staged = File(p.join(stagedRoot, 'VERSION')).readAsStringSync();
+    if (staged.trim() != version) {
       throw const AppUpdateException('新版的版本號和發布資訊不符，無法安裝');
     }
   }
@@ -376,7 +406,11 @@ class AppUpdater {
       for (final entry in archive) {
         final name = entry.name.replaceAll(r'\', '/');
         final target = p.normalize(p.join(dir, name));
-        if (!p.isWithin(dir, target)) {
+        // Checked on every platform alike: a drive letter or a colon (an
+        // NTFS stream such as Zone.Identifier) is never in a release name.
+        if (p.posix.isAbsolute(name) ||
+            name.contains(':') ||
+            !p.isWithin(dir, target)) {
           throw AppUpdateException('更新檔含有不安全的路徑：${entry.name}');
         }
         if (!entry.isFile) {
@@ -407,13 +441,28 @@ class AppUpdater {
     if (busy()) {
       throw const AppUpdateException('正在套用匯入或搬移書庫，完成後再更新');
     }
+    // The window installs whatever the folder holds, so make sure it is
+    // still the whole release (cleanup or the user may have removed files).
+    try {
+      _checkStaged(_staged!);
+    } on Object catch (e) {
+      _staged = null;
+      _state = UpdateState.idle;
+      _error = e is AppUpdateException
+          ? '${e.message}，請重新下載'
+          : '暫存的新版無法讀取，請重新下載';
+      _deleteQuietly(stagedDir);
+      throw AppUpdateException(_error!);
+    }
     _state = UpdateState.applying;
+    var paused = false;
     try {
       // Downloads stop now and go on after the restart (see onStart); a
       // queue the user paused stays paused.
       if (!runner.queuePaused) {
         _setKv(_kvResume, '1');
         runner.pauseQueue();
+        paused = true;
       }
       for (var i = 0; i < 100 && runner.busy; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 100));
@@ -423,22 +472,28 @@ class AppUpdater {
       _deleteQuietly(databaseBackup);
       db.execute('VACUUM INTO ?', [databaseBackup]);
       _setKv(_kvFrom, current);
-    } on Object {
+    } on Object catch (e) {
+      // Nothing was handed over: downloads go on as before.
       _state = UpdateState.ready;
-      rethrow;
+      _deleteQuietly(databaseBackup);
+      if (paused) {
+        db.execute('DELETE FROM kv WHERE key = ?', [_kvResume]);
+        runner.resumeQueue();
+      }
+      throw AppUpdateException(
+        '無法在更新前備份資料庫，可能是磁碟空間不足，已取消更新：'
+        '${e is SqliteException ? e.message : e}',
+      );
     }
     announce('$updateReadyPrefix$stagedRoot');
   }
 
+  /// Removes what an update left in `update/`. The database backup stays
+  /// until the next update replaces it, in case a problem with the new
+  /// version shows only later.
   void _cleanUp() {
     if (_state != UpdateState.idle) return;
-    for (final name in [
-      'staged',
-      'previous',
-      'updater',
-      'download.zip',
-      'app.db.bak',
-    ]) {
+    for (final name in ['staged', 'previous', 'updater', 'download.zip']) {
       _deleteQuietly(p.join(updateDir, name));
     }
   }

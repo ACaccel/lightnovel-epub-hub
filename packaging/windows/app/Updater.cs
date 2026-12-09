@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -71,6 +72,7 @@ internal static class Updater
         var log = new UpdateLog(Path.Combine(data, "logs", "update.log"));
         log.Write($"update {from} -> {to} in {root}");
         WaitForExit(pid, log);
+        using var notice = new Notice(to);
 
         var previous = Path.Combine(data, "update", "previous");
         var names = Directory.EnumerateFileSystemEntries(staged)
@@ -105,6 +107,8 @@ internal static class Updater
         var app = Start(root, "", log);
         if (app != null && WaitForStart(app, updated))
         {
+            // The new version shows its own icon now.
+            notice.Dispose();
             log.Write($"v{to} started");
             app.Dispose();
             TryDelete(previous, log);
@@ -212,15 +216,26 @@ internal static class Updater
             log.Write("no database backup");
             return;
         }
+        var db = Path.Combine(data, "app.db");
         try
         {
-            var db = Path.Combine(data, "app.db");
-            File.Copy(backup, db, true);
-            // The newer version's journal belongs to the replaced file.
+            // The newer version's journal goes first: SQLite would apply a
+            // leftover -wal to the restored file. A journal that cannot go is
+            // still open (the newer version runs on), so the backup is not
+            // copied under it.
             foreach (var suffix in new[] { "-wal", "-shm" })
             {
                 if (File.Exists(db + suffix)) File.Delete(db + suffix);
             }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log.Write($"cannot remove the database journal, database not restored: {ex.Message}");
+            return;
+        }
+        try
+        {
+            File.Copy(backup, db, true);
             log.Write("database restored");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -307,28 +322,35 @@ internal static class Updater
         /// <summary>Best effort: every step is tried, failures are logged.</summary>
         public void Undo()
         {
+            var failed = 0;
             foreach (var name in Enumerable.Reverse(installed))
             {
-                Try(() => Move(Path.Combine(root, name), Path.Combine(staged, name)));
+                if (!Try(() => Move(Path.Combine(root, name), Path.Combine(staged, name)))) failed++;
             }
             foreach (var name in Enumerable.Reverse(movedAside))
             {
-                Try(() => Move(Path.Combine(previous, name), Path.Combine(root, name)));
+                if (!Try(() => Move(Path.Combine(previous, name), Path.Combine(root, name)))) failed++;
             }
             installed.Clear();
             movedAside.Clear();
-            log.Write("previous files restored");
+            // A failed step leaves the folder mixed; README.txt tells how to
+            // recover from data\update\previous\.
+            log.Write(failed == 0
+                ? "previous files restored"
+                : $"previous files NOT fully restored: {failed} step(s) failed; the old files are in {previous}");
         }
 
-        private void Try(Action step)
+        private bool Try(Action step)
         {
             try
             {
                 step();
+                return true;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 log.Write($"restore step failed: {ex.Message}");
+                return false;
             }
         }
 
@@ -384,6 +406,55 @@ internal static class Updater
                 File.Copy(file, Path.Combine(to, file.Substring(from.Length + 1)), true);
             }
             Directory.Delete(from, true);
+        }
+    }
+
+    /// <summary>
+    /// A tray icon and notification while the files are swapped, which can
+    /// take minutes on a slow disk; with no sign of activity, users restart
+    /// the computer and are left with a half-replaced folder. Optional: a
+    /// failure only means no icon, never a failed update.
+    /// </summary>
+    private sealed class Notice : IDisposable
+    {
+        private NotifyIcon? icon;
+
+        public Notice(string to)
+        {
+            try
+            {
+                using var stream = typeof(Updater).Assembly.GetManifestResourceStream("app.ico");
+                if (stream == null) return;
+                using var full = new Icon(stream);
+                icon = new NotifyIcon
+                {
+                    Icon = new Icon(full, SystemInformation.SmallIconSize),
+                    Text = $"正在更新到 v{to}…",
+                    Visible = true,
+                };
+                icon.ShowBalloonTip(10000, Program.AppName, $"正在更新到 v{to}，完成後會自動重新開啟，期間請不要關機。", ToolTipIcon.Info);
+            }
+            catch (Exception ex) when (ex is ExternalException or ArgumentException or InvalidOperationException)
+            {
+                Dispose();
+            }
+        }
+
+        public void Dispose()
+        {
+            var shown = icon;
+            if (shown == null) return;
+            icon = null;
+            try
+            {
+                shown.Visible = false;
+                shown.Icon?.Dispose();
+                shown.Dispose();
+            }
+            catch (Exception ex) when (ex is ExternalException or InvalidOperationException)
+            {
+                // The icon goes with the process anyway.
+            }
         }
     }
 

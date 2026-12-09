@@ -114,8 +114,12 @@ internal sealed class MainForm : Form
         {
             var version = failedUpdate;
             failedUpdate = null;
+            // The database backup taken before the update is restored, so
+            // whatever the new version changed in its short run is gone.
             BeginInvoke(new Action(() => MessageBox.Show(this,
-                $"更新到 v{version} 沒有成功，已還原為 v{paths.Version}，資料和下載都不受影響。\n\n詳細記錄：{paths.UpdateLog}",
+                $"更新到 v{version} 沒有成功，已還原為 v{paths.Version}。\n\n" +
+                "書庫的檔案都還在。追蹤、設定和下載佇列回到更新前的狀態，新版執行那段時間（最多約 2 分鐘）的變更不會保留。\n\n" +
+                $"詳細記錄：{paths.UpdateLog}\n上一次執行（新版）的伺服器記錄：{server.PreviousLogFile}",
                 Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning)));
         }
     }
@@ -417,18 +421,32 @@ internal sealed class MainForm : Form
     private void InstallUpdate(string folder)
     {
         if (exiting) return;
-        var staged = Path.Combine(paths.UpdateDir, "staged") + Path.DirectorySeparatorChar;
+        // The server now waits with its downloads paused and only a restart
+        // resumes them, so every failure here quits with a message.
+        const string retry = "\n\n請重新開啟程式，下載會自動繼續；也可以從下載頁手動更新。";
         string full;
+        string staged;
         try
         {
-            full = Path.GetFullPath(folder);
+            full = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar);
+            staged = Path.GetFullPath(Path.Combine(paths.UpdateDir, "staged")).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
+            Fail($"無法開始更新：新版的位置無效（{folder}）。{retry}");
             return;
         }
         // Only the server's own staging folder, holding a whole release.
-        if (!full.StartsWith(staged, StringComparison.OrdinalIgnoreCase) || !File.Exists(Path.Combine(full, Updater.ExeName))) return;
+        if (!full.StartsWith(staged, StringComparison.OrdinalIgnoreCase))
+        {
+            Fail($"無法開始更新：新版不在預期的資料夾（{full}，應在 {staged} 裡）。{retry}");
+            return;
+        }
+        if (!File.Exists(Path.Combine(full, Updater.ExeName)))
+        {
+            Fail($"無法開始更新：新版缺少 {Updater.ExeName}。{retry}");
+            return;
+        }
         try
         {
             var updater = Updater.Prepare(paths);
@@ -437,7 +455,7 @@ internal sealed class MainForm : Form
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception)
         {
-            Fail($"無法開始更新：{ex.Message}\n\n請重新開啟程式，下載會自動繼續；也可以從下載頁手動更新。");
+            Fail($"無法開始更新：{ex.Message}{retry}");
             return;
         }
         Quit();
