@@ -45,4 +45,4 @@ Windows 上从[最新版本](https://github.com/ACaccel/lightnovel-epub-hub/rele
 
 ## 授权
 
-MIT（[LICENSE](LICENSE)）。引擎的上游工具（都是 MIT）在构建时下载。下载的内容属于各自的权利人；本项目仅供个人使用。
+MIT（[LICENSE](LICENSE)）。镜像和 Windows zip 另含第三方软件，包括引擎的上游工具（bili_novel_packer 已编译进可执行文件），许可见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)。下载的内容属于各自的权利人；本项目仅供个人使用。

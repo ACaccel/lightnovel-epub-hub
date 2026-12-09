@@ -79,6 +79,10 @@ git push origin v0.1.0
 
 CI runs every check on the tag, builds the Windows zip with that version, and the `release` job publishes a GitHub release with the zip. Installed Windows copies find it through `releases/latest` and verify the zip against the `digest` GitHub lists for the asset, so never replace a published asset by hand; publish a new version instead. The release notes are shown in the update dialog. A lightweight tag (no message) fails the job. The zip is named after the version (`lightnovel-epub-hub-0.1.0-windows-x64.zip`); `https://github.com/ACaccel/lightnovel-epub-hub/releases/latest` always opens the newest release. To redo a failed release, delete the release and the tag on GitHub, fix the cause, and tag again. The Docker deploy is unaffected: it builds from the checkout.
 
+## Third-party notices
+
+`THIRD_PARTY_NOTICES` lists the third-party software that ships and its license texts. The image carries it as `/app/THIRD_PARTY_NOTICES` and the Windows zip in its root (`scripts/build-windows.ps1` copies it). The section between the `DART PACKAGES` markers comes from `pubspec.lock`: after changing the lock file, run `scripts/third-party-notices.sh` (it uses the toolchain image `lightnovel-epub-hub-dev`, see [AGENTS.md](../AGENTS.md)) and commit the result. The rest is written by hand: when the engine requirements, an engine upstream, the OpenCC or Python version in `build-windows.ps1`, the WebView2 package or the vendored opencc-js change, update the matching block with the license text of that release.
+
 ## Monitoring
 
 LCM monitors the service as `lightnovel-epub-hub` by polling `/api/status`, which returns `indexes`, `sources`, `engines`, `upstream`, `health`, `settings`, `counts` and `bundle` (false for the service; the Windows build adds `library`). `health` holds, per source, `ok`, `since`, `reason` and `checkedAt` ([architecture.md](architecture.md) says how it is judged). The endpoint answers 200 even when a source fails: LCM judges the status code only, and restarting the service cannot fix a site. The UI shows a banner for a failing source and for a newer upstream tag. Job logs are in `data/jobs/<id>/`.

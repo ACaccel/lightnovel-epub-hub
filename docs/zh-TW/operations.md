@@ -79,6 +79,10 @@ git push origin v0.1.0
 
 CI 會對這個 tag 跑完所有檢查，用這個版本號建置 Windows zip，再由 `release` 工作發布一個附上 zip 的 GitHub release。沒有訊息的 lightweight tag 會讓這個工作失敗。zip 檔名帶有版本號（`lightnovel-epub-hub-0.1.0-windows-x64.zip`）；`https://github.com/ACaccel/lightnovel-epub-hub/releases/latest` 永遠開啟最新的 release。發布失敗時，先在 GitHub 刪掉該 release 和 tag，修正原因後再打一次 tag。Docker 部署不受影響，它是從工作目錄建置的。已安裝的 Windows 版透過 `releases/latest` 找到新版，並用 GitHub 為檔案列出的 `digest` 核對 zip，所以不要手動替換已發布的檔案，請改發布新版本。發布說明會顯示在更新對話框裡。
 
+## 第三方聲明
+
+`THIRD_PARTY_NOTICES` 列出隨附的第三方軟體與授權全文。映像檔把它放在 `/app/THIRD_PARTY_NOTICES`，Windows zip 放在根目錄（`scripts/build-windows.ps1` 負責複製）。`DART PACKAGES` 標記之間的段落由 `pubspec.lock` 產生：鎖定檔變動後，執行 `scripts/third-party-notices.sh`（使用工具鏈映像檔 `lightnovel-epub-hub-dev`，見 [AGENTS.md](../../AGENTS.md)）並提交結果。其餘內容手寫：引擎的 requirements、引擎上游、`build-windows.ps1` 裡的 OpenCC 或 Python 版本、WebView2 套件、內附的 opencc-js 有變動時，依該版本的授權文字更新對應區塊。
+
 ## 監控
 
 LCM 以 `lightnovel-epub-hub` 為名，輪詢 `/api/status` 來監控服務；該端點回傳 `indexes`、`sources`、`engines`、`upstream`、`health`、`settings`、`counts` 和 `bundle`（服務版為 false；Windows 版另有 `library`）。`health` 列出每個來源的 `ok`、`since`、`reason` 和 `checkedAt`（判定方式見 [architecture.md](architecture.md)）。來源故障時這個端點仍回 200：LCM 只看回應代碼，而重啟服務修不好網站。來源故障或有較新的上游版本時，介面會顯示橫幅。下載工作紀錄在 `data/jobs/<id>/`。

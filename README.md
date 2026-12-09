@@ -45,4 +45,4 @@ No Dart on the host; [AGENTS.md](AGENTS.md) lists the toolchain image and checks
 
 ## License
 
-MIT ([LICENSE](LICENSE)). The engines' upstream tools (both MIT) are fetched at build time. Downloaded content belongs to its rights holders; this project is for personal use.
+MIT ([LICENSE](LICENSE)). The image and the Windows zip also contain third-party software, among it the engines' upstream tools (bili_novel_packer is compiled into the binaries); their licenses are in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES). Downloaded content belongs to its rights holders; this project is for personal use.

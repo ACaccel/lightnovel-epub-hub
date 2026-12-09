@@ -220,7 +220,7 @@ try {
 
   Copy-Item web $Out -Recurse
   Copy-Item packaging\windows\*.txt $Out
-  Copy-Item LICENSE $Out
+  Copy-Item LICENSE, THIRD_PARTY_NOTICES $Out
   # Read by the server and the window to compare with the latest release;
   # 0.0.0 marks a development build, which checks only when asked.
   Set-Content -Encoding ASCII (Join-Path $Out 'VERSION') $(if ($Version) { $Version } else { '0.0.0' })

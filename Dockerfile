@@ -52,6 +52,7 @@ RUN apt-get update \
 COPY --from=build /out/ /app/
 COPY --from=engines-python /app/engines/ /app/engines/
 COPY web /app/web
+COPY LICENSE THIRD_PARTY_NOTICES /app/
 ENV HOST=0.0.0.0 \
     PORT=8445 \
     DATA_DIR=/data \
