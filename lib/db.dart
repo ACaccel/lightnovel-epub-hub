@@ -20,13 +20,31 @@ Database openMemoryDatabase() {
 }
 
 /// The schema this build writes; an import refuses anything newer.
-const schemaVersion = 11;
+const schemaVersion = 12;
 
 /// Applies schema steps up to [target]; tests pass a lower target to build
 /// an older schema and then migrate it.
+///
+/// All steps and the new `user_version` commit together. SQLite DDL is
+/// transactional, so a step that fails leaves the database at its old
+/// version, and the next start runs the same steps again instead of meeting
+/// half of them already applied.
 void migrate(Database db, {int target = schemaVersion}) {
   final current = db.select('PRAGMA user_version').first.columnAt(0) as int;
   if (current >= target) return;
+  db.execute('BEGIN IMMEDIATE');
+  try {
+    _applySteps(db, current, target);
+    db.execute('PRAGMA user_version = $target');
+    db.execute('COMMIT');
+  } catch (_) {
+    // Some errors (a full disk) already ended the transaction.
+    if (!db.autocommit) db.execute('ROLLBACK');
+    rethrow;
+  }
+}
+
+void _applySteps(Database db, int current, int target) {
   if (current < 1) _createV1(db);
   if (current < 2 && target >= 2) {
     // Queue order, changeable by the user; ties fall back to id.
@@ -108,7 +126,12 @@ void migrate(Database db, {int target = schemaVersion}) {
     // of that listing; matching prefers the 文庫 book of the same work.
     db.execute('ALTER TABLE books ADD COLUMN web INTEGER NOT NULL DEFAULT 0');
   }
-  db.execute('PRAGMA user_version = $target');
+  if (current < 12 && target >= 12) {
+    // The job list (polled every 1.5 s) looks up each job's files, and
+    // placement, deletion and conversion look files up by path.
+    db.execute('CREATE INDEX downloads_job ON downloads(job_id)');
+    db.execute('CREATE INDEX downloads_file ON downloads(file_path)');
+  }
 }
 
 void _createV1(Database db) {

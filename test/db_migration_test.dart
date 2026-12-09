@@ -55,8 +55,89 @@ void main() {
       "INSERT INTO books (source, id, title, title_norm, indexed_at) "
       "VALUES ('wenku8', 7, '书', '书', 'x')",
     );
-    expect(db.select('PRAGMA user_version').single.columnAt(0), 11);
+    expect(db.select('PRAGMA user_version').single.columnAt(0), schemaVersion);
     expect(db.select('SELECT * FROM probes'), isEmpty);
+  });
+
+  test('rows written at v1 survive every step with the new defaults', () {
+    final db = sqlite3.openInMemory();
+    addTearDown(db.close);
+    migrate(db, target: 1);
+    db.execute(
+      "INSERT INTO books (id, title, title_norm, indexed_at) VALUES (7, '书', '书', 'x')",
+    );
+    db.execute(
+      'INSERT INTO jobs (book_id, book_title, volumes_json, created_at) '
+      "VALUES (7, '书', '[]', 'x')",
+    );
+    db.execute(
+      'INSERT INTO downloads (book_id, book_title, volume_name, volume_key, '
+      "chapter_count, variant, file_path, job_id, created_at) VALUES "
+      "(7, '书', 'v', 'k', 1, 'tw', 'a/b.epub', 1, 'x')",
+    );
+    db.execute("INSERT INTO follows (book_id, book_title) VALUES (7, '书')");
+
+    migrate(db);
+
+    expect(
+      db
+          .select(
+            'SELECT source, queue_pos, progress_base, missing_images FROM jobs',
+          )
+          .single,
+      {
+        'source': 'bilinovel',
+        'queue_pos': 1,
+        'progress_base': 0,
+        'missing_images': 0,
+      },
+    );
+    expect(
+      db
+          .select('SELECT source, editions, images, job_id FROM downloads')
+          .single,
+      {'source': 'bilinovel', 'editions': '', 'images': null, 'job_id': 1},
+    );
+    expect(db.select('SELECT web, missing_at FROM books').single, {
+      'web': 0,
+      'missing_at': null,
+    });
+    expect(db.select('SELECT new_volumes, check_error FROM follows').single, {
+      'new_volumes': '[]',
+      'check_error': '',
+    });
+    final indexes = {
+      for (final r in db.select(
+        "SELECT name FROM sqlite_master WHERE type = 'index' "
+        "AND tbl_name = 'downloads'",
+      ))
+        r['name'],
+    };
+    expect(indexes, containsAll(['downloads_job', 'downloads_file']));
+  });
+
+  test('a failing step leaves the old version, and a rerun completes', () {
+    final db = sqlite3.openInMemory();
+    addTearDown(db.close);
+    migrate(db, target: 9);
+    // Step 12 creates an index of this name, so the migration fails there,
+    // after steps 10 and 11 already ran.
+    db.execute('CREATE INDEX downloads_job ON kv(value)');
+    expect(() => migrate(db), throwsA(isA<SqliteException>()));
+    expect(db.select('PRAGMA user_version').single.columnAt(0), 9);
+    expect(db.autocommit, isTrue);
+    expect(
+      db.select('PRAGMA table_info(books)').map((c) => c['name']),
+      isNot(contains('missing_at')),
+    );
+
+    db.execute('DROP INDEX downloads_job');
+    migrate(db);
+    expect(db.select('PRAGMA user_version').single.columnAt(0), schemaVersion);
+    expect(
+      db.select('PRAGMA table_info(books)').map((c) => c['name']),
+      containsAll(['missing_at', 'web']),
+    );
   });
 
   test('v8 drops bilinovel probes measured on part of the page', () {
@@ -115,7 +196,10 @@ void main() {
       final second = openAppDatabase(path);
       addTearDown(second.close);
       expect(second.select('SELECT value FROM kv').single['value'], 'b');
-      expect(second.select('PRAGMA user_version').single.columnAt(0), 11);
+      expect(
+        second.select('PRAGMA user_version').single.columnAt(0),
+        schemaVersion,
+      );
     });
   });
 
@@ -123,7 +207,7 @@ void main() {
     final db = openMemoryDatabase();
     addTearDown(db.close);
     migrate(db, target: 5);
-    expect(db.select('PRAGMA user_version').single.columnAt(0), 11);
+    expect(db.select('PRAGMA user_version').single.columnAt(0), schemaVersion);
   });
 
   test('nowIso is a UTC timestamp', () {
