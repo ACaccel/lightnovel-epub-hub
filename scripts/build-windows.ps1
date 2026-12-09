@@ -2,7 +2,8 @@
 # build"). Run on Windows from the repository root with the Dart SDK, the
 # .NET SDK (8 or later), Python 3.13 and git on PATH:
 #   powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1
-# Output: dist\lightnovel-epub-hub\ and dist\lightnovel-epub-hub-windows.zip.
+# Output: dist\lightnovel-epub-hub\ and
+# dist\lightnovel-epub-hub-<version>-windows-x64.zip.
 # -VcRuntimeDir: a folder holding the Visual C++ runtime DLLs, for build
 # machines without Visual Studio or the VC++ Redistributable installed.
 # -Version: MAJOR.MINOR.PATCH stamped into the app window's exe; CI passes the
@@ -31,7 +32,31 @@ $OpenCC = @{
 $Root = (Resolve-Path "$PSScriptRoot\..").Path
 $Out = Join-Path $Root "$Dist\lightnovel-epub-hub"
 $Cache = Join-Path $Root "$Dist\cache"
-$Zip = Join-Path $Root "$Dist\lightnovel-epub-hub-windows.zip"
+$Zip = Join-Path $Root ("$Dist\lightnovel-epub-hub-{0}-windows-x64.zip" -f $(if ($Version) { $Version } else { '0.0.0' }))
+
+# Zips $From as a top-level folder of the same name. Entry names use '/' as
+# the ZIP format requires: ZipFile.CreateFromDirectory and Compress-Archive
+# under Windows PowerShell 5.1 write '\', which other unzip tools keep as part
+# of the file name. Names must be ASCII so every unzip tool and code page
+# shows them the same.
+function New-Zip([string]$From, [string]$To) {
+  Add-Type -AssemblyName System.IO.Compression
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $base = Split-Path $From -Parent
+  $entries = Get-ChildItem $From -Recurse -File -Force | ForEach-Object {
+    @{ Path = $_.FullName; Name = $_.FullName.Substring($base.Length + 1).Replace('\', '/') }
+  }
+  $nonAscii = @($entries | Where-Object { $_.Name -match '[^\x20-\x7e]' } | ForEach-Object { $_.Name })
+  if ($nonAscii.Count -gt 0) { throw "Non-ASCII file names in the zip: $($nonAscii -join ', ')" }
+  $zip = [IO.Compression.ZipFile]::Open($To, [IO.Compression.ZipArchiveMode]::Create)
+  try {
+    foreach ($e in $entries) {
+      [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $e.Path, $e.Name, [IO.Compression.CompressionLevel]::Optimal)
+    }
+  } finally {
+    $zip.Dispose()
+  }
+}
 
 function Invoke-Checked([string]$File, [string[]]$Arguments) {
   & $File @Arguments
@@ -202,10 +227,8 @@ try {
   if (-not $ref) { throw 'bili_novel_packer ref not found in pubspec.lock' }
   Set-Content -Encoding ASCII (Join-Path $Out 'UPSTREAM_VERSION') $ref
 
-  if (Test-Path $Zip) { Remove-Item -Force $Zip }
-  Add-Type -AssemblyName System.IO.Compression.FileSystem
-  # UTF-8 entry names so the Chinese program name survives Explorer's unzip.
-  [IO.Compression.ZipFile]::CreateFromDirectory($Out, $Zip, [IO.Compression.CompressionLevel]::Optimal, $true, [Text.Encoding]::UTF8)
+  Get-ChildItem (Join-Path $Root $Dist) -Filter 'lightnovel-epub-hub-*.zip' | Remove-Item -Force
+  New-Zip $Out $Zip
   Write-Host "Built $Zip"
 }
 finally {

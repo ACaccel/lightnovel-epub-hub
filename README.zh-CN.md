@@ -18,7 +18,7 @@
 - **队列与书库**：可调整顺序的队列、每个来源同时只下载一个、重试、多选删除或打包 ZIP、列表或封面视图。点封面会打开书籍页，最上方列出这部作品已下载的文件。
 - **阅读器书目（OPDS）**：在 Readest、KOReader 等阅读器添加一次 `/opds/tw`（简体用 `/opds/cn`），就能按作品、最近下载、来源或搜索浏览书库并直接下载。会自动下载订阅书目的阅读器（Readest）只抓“最近下载”，新的一卷会自动送到手机，不会重抓整个书库。网址列在设置里。
 - **导出与导入**：在设置里把数据库导出成一个 ZIP（可选择包含书库文件），到另一台电脑导入。导入前会先列出内容；应用时先保存当前的数据再替换，书库只补上没有的文件，之后也能还原。
-- **Windows 版**：免安装的应用程序，不需要 Docker 就能在一台电脑上使用；解压后运行 `輕小說 EPUB 匯流站.exe`。它有自己的窗口，也能缩到通知区域继续下载，或在登录 Windows 时自动在后台启动。书库的文件直接用电脑上的阅读器打开或在资源管理器中显示，不用下载；书库位置可以在设置里改到任何文件夹（例如另一块硬盘或云同步文件夹）；阅读器书目只能在这台电脑使用，所以不提供。
+- **Windows 版**：免安装的应用程序，不需要 Docker 就能在一台电脑上使用；解压后运行 `lightnovel-epub-hub.exe`。它有自己的窗口，也能缩到通知区域继续下载，或在登录 Windows 时自动在后台启动。书库的文件直接用电脑上的阅读器打开或在资源管理器中显示，不用下载；书库位置可以在设置里改到任何文件夹（例如另一块硬盘或云同步文件夹）；阅读器书目只能在这台电脑使用，所以不提供。
 - **相关资源**：顶部的「资源」链接（手机版在设置里）列出阅读器（Readest，手机和电脑都有，内置朗读）、Android 朗读引擎（Edge TTS Engine），以及本站使用的开源工具。
 
 ## 运行
@@ -30,7 +30,7 @@ sudo tailscale serve --bg --https=8445 http://127.0.0.1:8445
 
 界面网址是 `https://<host>.<tailnet>.ts.net:8445`，阅读器书目是同一地址的 `/opds/tw`。没有登录机制：服务只绑定本机回环地址，访问控制交给 tailnet。
 
-Windows 上从[最新版本](https://github.com/ACaccel/lightnovel-epub-hub/releases/latest)下载 `lightnovel-epub-hub-windows.zip`（也可以用 `scripts/build-windows.ps1` 自行构建，见 [运维](docs/zh-CN/operations.md#windows-版构建)），解压后运行 `輕小說 EPUB 匯流站.exe`。它只对这台电脑提供 `http://127.0.0.1:8445`，数据存在文件夹内；书库可以在设置里搬到其他文件夹。
+Windows 上从[最新版本](https://github.com/ACaccel/lightnovel-epub-hub/releases/latest)下载 `lightnovel-epub-hub-<version>-windows-x64.zip`（也可以用 `scripts/build-windows.ps1` 自行构建，见 [运维](docs/zh-CN/operations.md#windows-版构建)），解压后运行 `lightnovel-epub-hub.exe`。它只对这台电脑提供 `http://127.0.0.1:8445`，数据存在文件夹内；书库可以在设置里搬到其他文件夹。
 
 ## 文档
 

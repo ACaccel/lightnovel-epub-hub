@@ -14,7 +14,9 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RootNamespace>LightNovelHub</RootNamespace>
-    <AssemblyName>輕小說 EPUB 匯流站</AssemblyName>
+    <!-- ASCII file name: the zip holds no Chinese names; the window, tray and
+         file properties still show the product name. -->
+    <AssemblyName>lightnovel-epub-hub</AssemblyName>
     <AssemblyTitle>輕小說 EPUB 匯流站</AssemblyTitle>
     <Product>輕小說 EPUB 匯流站</Product>
     <!-- Release builds pass the tag's version (scripts\build-windows.ps1 -Version). -->
