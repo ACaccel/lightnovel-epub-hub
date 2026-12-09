@@ -15,6 +15,14 @@ Covered, in dark and light, at 1440x900 and 390x844 where noted:
   its file checkboxes update the selection bar.
 - Phone: the panel is full screen and closing returns to the library.
 - Search, jobs and follows tabs render; every case fails on page or console errors.
+- Jobs: pausing and resuming one job and the whole queue.
+- Source health: the warning banner appears for a failing source and stays dismissed.
+- Import and export: the export link, the import summary, applying, refusing a wrong file,
+  and the OPDS address in settings.
+- App update and app window (`&bundle`, `&update`): download then restart, the read-only
+  fallback, the one-time "updated" notice, and the window settings.
+- Windows build: the bundle's library move by typed path, relative paths refused, files
+  opened in place, folder picker, and an unavailable library.
 - Links from server data allow only http(s); polling stops while the tab is hidden;
   error toasts stay until closed; a missing `dev/mock.js` does not blank the page;
   the mock answers every API route the UI calls during a walkthrough (no 404).

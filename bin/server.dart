@@ -73,8 +73,8 @@ class Config {
     final port = int.tryParse(env['PORT'] ?? '8445');
     if (port == null || port < 1 || port > 65535) errors.add('PORT is invalid');
     // The Windows build runs from its folder with no environment set; it
-    // serves this computer only (roadmap D3) and has no engine updates to
-    // announce, since its users cannot run scripts/update.sh.
+    // serves this computer only and has no engine updates to announce, since
+    // its users cannot run scripts/update.sh.
     final bundled = windowsBundleRoot != null;
     final dataDir = env['DATA_DIR'] ?? inBundle('data') ?? 'data';
     final webDir = env['WEB_DIR'] ?? inBundle('web') ?? 'web';

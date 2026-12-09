@@ -848,7 +848,7 @@ function renderPanel() {
       h('button', { type: 'button', class: bk.view === key ? 'on' : '', 'aria-pressed': String(bk.view === key), 'data-src': key === 'all' ? null : key,
         onclick: () => { bk.view = key; renderPanel(); } }, label)));
 
-  const scriptSeg = h('div', { class: 'seg', role: 'group', 'aria-label': '下載的字體' },
+  const scriptSeg = h('div', { class: 'seg', role: 'group', 'aria-label': '下載的繁簡' },
     [[true, '繁體'], [false, '简体']].map(([tw, label]) => h('button', {
       type: 'button', class: bk.opts.traditional === tw ? 'on' : '', 'aria-pressed': String(bk.opts.traditional === tw),
       onclick: () => { bk.opts.traditional = tw; if (!bk.touched) applyDefaultSelection(); renderPanel(); },
@@ -1471,7 +1471,7 @@ function renderLibrary() {
   const others = all.filter((b) => b.script !== script && !(b.refs || []).some((r) => covered.has(r)));
   const allIds = new Set(books.flatMap((b) => b.files.map((f) => f.id)));
   for (const id of state.libSel) if (!allIds.has(id)) state.libSel.delete(id);
-  const scriptSeg = h('div', { class: 'seg', role: 'group', 'aria-label': '書庫字體' },
+  const scriptSeg = h('div', { class: 'seg', role: 'group', 'aria-label': '書庫繁簡' },
     LIB_SCRIPTS.map(([key, label]) => h('button', {
       type: 'button', class: script === key ? 'on' : '', 'aria-pressed': String(script === key),
       onclick: () => { state.libScript = key; renderLibrary(); },

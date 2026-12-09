@@ -12,7 +12,7 @@ const healthProbeBooks = {'bilinovel': 1000, 'wenku8': 1};
 /// Whether each source's site still works, so the UI can warn before the
 /// user wonders why downloads fail.
 ///
-/// Two kinds of evidence (decision D6, option C):
+/// Two kinds of evidence, so neither a one-off blip nor a quiet day decides:
 /// - a daily check fetches a known book through the source's engine, and
 ///   is repeated every hour while the source is marked failing;
 /// - everyday work reports its outcome: [threshold] failures within
