@@ -131,3 +131,15 @@ def test_delete_asks_in_the_page(desktop):
     ui.confirm("刪除")
     expect(rows).not_to_have_count(before)
     ui.assert_clean()
+
+
+def test_edition_chip_marks_mixed_editions(desktop):
+    ui = desktop
+    ui.open()
+    mixed = ui.tile(BOOK).locator(".tile-ed")
+    expect(mixed).to_have_text("台版+")
+    expect(mixed).to_have_attribute("title", "譯本不一：台版 1 個檔案、網譯 1 個檔案")
+    single = ui.tile("關於我轉生變成史萊姆這檔事").locator(".tile-ed")
+    expect(single).to_have_text("台版")
+    expect(single).to_have_attribute("title", "所有檔案的譯本")
+    ui.assert_clean()
