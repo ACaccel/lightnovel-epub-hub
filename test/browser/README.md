@@ -1,0 +1,28 @@
+# Browser tests
+
+Playwright (pytest) tests for the static web UI in `web/`. They load
+`index.html?mock`, which runs the UI against `web/dev/mock.js`, so they need no
+server build and no network.
+
+Covered, in dark and light, at 1440x900 and 390x844 where noted:
+
+- Library cover grid: opening a book keeps every cover's width and vertical
+  position, keeps the grid width at 1440 (content only shifts left), and Back
+  restores positions.
+- The opened cover gets `current`; the panel's `.panel-files` card shows at
+  most 3 rows and a "顯示其餘" button that reveals the rest.
+- Tile checkbox selects files without navigating; list view expands a book and
+  its file checkboxes update the selection bar.
+- Phone: the panel is full screen and closing returns to the library.
+- Search, jobs and follows tabs render; every case fails on page or console errors.
+
+## Run
+
+```bash
+scripts/test-web.sh
+```
+
+Needs only Docker. The script runs the pinned
+`mcr.microsoft.com/playwright/python` image, installs `requirements.txt` inside
+the container, serves `web/` read-only and exits non-zero on failure (about 25 s).
+Keep the image tag and the `playwright` pin in `requirements.txt` in sync.

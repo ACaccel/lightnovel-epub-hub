@@ -467,6 +467,212 @@ def read_fixture(name: str) -> str:
         return f.read()
 
 
+class FixtureFetcher:
+    """Serves fixture pages in place of the site; `fail` maps a url to the
+    exception its request raises."""
+
+    def __init__(self, toc: list, book: str = "book_1.html", fail: dict | None = None):
+        self.toc = toc
+        self.book = book
+        self.fail = fail or {}
+
+    def get(self, url, check=None, encoding=None):
+        if url in self.fail:
+            raise self.fail[url]
+        if url == gen_epub.book_url(1):
+            return read_fixture(self.book)
+        if url == gen_epub.toc_url(1):
+            return read_fixture("toc_1.html")
+        for name, chapters in self.toc:
+            for title, chapter_url in chapters:
+                if chapter_url != url:
+                    continue
+                # Only the first chapter of the short stories carries pictures.
+                pictures = title == ILLUSTRATION_CHAPTER or (
+                    name == self.toc[2][0] and chapter_url == chapters[0][1]
+                )
+                return read_fixture(
+                    "chapter_illustrations.html" if pictures else "chapter_text.html"
+                )
+        raise FetchError(f"no fixture for {url}")
+
+    def close(self) -> None:
+        pass
+
+
+def run_command(argv: list[str], fetcher: FixtureFetcher) -> tuple[int, list[dict]]:
+    """Runs main() with the fetcher swapped in and returns the exit code and
+    the JSON lines it printed."""
+    out: list[dict] = []
+    saved = (print_json, new_fetcher, sys.stdout, sys.stderr)
+    globals()["print_json"] = out.append
+    globals()["new_fetcher"] = lambda delay=None: fetcher
+    try:
+        # main() sends upstream chatter and tracebacks to stderr.
+        with open(os.devnull, "w", encoding="utf-8") as sink:
+            sys.stderr = sink
+            code = main(argv)
+    finally:
+        globals()["print_json"], globals()["new_fetcher"] = saved[0], saved[1]
+        sys.stdout, sys.stderr = saved[2], saved[3]
+    return code, out
+
+
+def expect_error(argv: list[str], fetcher: FixtureFetcher, message: str) -> None:
+    code, out = run_command(argv, fetcher)
+    assert code != 0 and out == [{"error": message}], (argv, code, out)
+
+
+def write_spec(spec: object) -> str:
+    import tempfile
+
+    handle = tempfile.NamedTemporaryFile(
+        "w", suffix=".json", delete=False, encoding="utf-8"
+    )
+    with handle:
+        if isinstance(spec, str):
+            handle.write(spec)
+        else:
+            json.dump(spec, handle, ensure_ascii=False)
+    return handle.name
+
+
+def selftest_commands(toc: list) -> None:
+    """info, probe and inspect end to end on fixture pages: their JSON
+    output and the error messages the server shows."""
+    # Ids and error classification.
+    assert parse_id(" 12 ") == 12
+    for bad in ("0", "-3", "abc", "", "1.5"):
+        try:
+            parse_id(bad)
+            raise AssertionError(f"id {bad!r} accepted")
+        except EngineError:
+            pass
+    assert is_rate_limited(FetchError("giving up: HTTP 429"))
+    assert not is_rate_limited(FetchError("HTTP 500"))
+    chapters = [("a", "u1"), ("b", "u2")]
+    assert volume_key(chapters) == volume_key(list(chapters))
+    assert volume_key(chapters) != volume_key(chapters[::-1])
+    assert volume_key(chapters) != volume_key([("a", "u1"), ("b", "u3")])
+
+    site = FixtureFetcher(toc)
+
+    # info
+    code, out = run_command(["info", "1"], site)
+    assert code == 0 and out == [json.loads(read_fixture("expected_info_1.json"))], out
+    expect_error(["info", "abc"], site, "無效的書籍編號：abc")
+    expect_error(["info", "1"], FixtureFetcher(toc, "missing.html"), "找不到這本書")
+    expect_error(
+        ["info", "1"],
+        FixtureFetcher(toc, fail={gen_epub.book_url(1): FetchError("HTTP 500")}),
+        "抓取失敗：HTTP 500",
+    )
+    expect_error(
+        ["info", "1"],
+        FixtureFetcher(toc, fail={gen_epub.book_url(1): LoginExpired("login")}),
+        "輕小說文庫要求登入，請設定 WENKU8_COOKIE",
+    )
+    # A withdrawn book still answers without a catalog; a live one does not.
+    withdrawn = FixtureFetcher(
+        toc, "book_2.html", {gen_epub.toc_url(1): FetchError("HTTP 404")}
+    )
+    code, out = run_command(["info", "1"], withdrawn)
+    assert code == 0 and out[0]["blocked"] is True and out[0]["volumes"] == [], out
+    expect_error(
+        ["info", "1"],
+        FixtureFetcher(toc, fail={gen_epub.toc_url(1): FetchError("HTTP 404")}),
+        "抓取失敗：HTTP 404",
+    )
+
+    # probe
+    code, out = run_command(["probe", "1", "1"], site)
+    assert code == 0 and [e["id"] for e in out] == ["1"], out
+    assert out[0]["title"] == "文学少女" and out[0]["words"].isdigit(), out
+    code, out = run_command(["probe", "1", "1"], FixtureFetcher(toc, "missing.html"))
+    assert code == 0 and out == [{"id": "1", "missing": True}], out
+    expect_error(["probe", "3", "1"], site, "範圍無效：3 > 1")
+    expect_error(["probe", "0", "1"], site, "無效的書籍編號：0")
+    # One broken page is reported on its own line; a rate limit ends the scan.
+    broken = FixtureFetcher(toc, fail={gen_epub.book_url(1): ValueError("bad page")})
+    code, out = run_command(["probe", "1", "1"], broken)
+    assert code == 0 and out == [{"id": "1", "error": "bad page"}], out
+    limited = FixtureFetcher(toc, fail={gen_epub.book_url(1): FetchError("HTTP 429")})
+    expect_error(["probe", "1", "1"], limited, "抓取失敗：HTTP 429")
+
+    # inspect
+    illustrated, short = toc[0][0], toc[2][0]
+    saved = (image_alive, IMAGE_CHECK_GAP)
+    checked: list[str] = []
+
+    def fake_alive(url: str) -> bool:
+        checked.append(url)
+        return len(checked) != 2
+
+    globals()["image_alive"], globals()["IMAGE_CHECK_GAP"] = fake_alive, 0.0
+    try:
+        spec = write_spec(
+            {"bookId": "1", "volumes": [illustrated, "不存在", short], "checkImages": 2}
+        )
+        code, out = run_command(["inspect", spec], site)
+        assert code == 0 and [e["volume"] for e in out] == [illustrated, "不存在", short]
+        first, unknown, inline = out
+        assert first["illustrations"] == 14 and not first["illustrationsPartial"], first
+        assert first["creditLines"] == ["台版 转自 天使动漫论坛"], first
+        assert first["imagesChecked"] == 2 and first["imagesDead"] == 1, first
+        assert unknown == {"volume": "不存在", "error": "找不到這一卷"}, unknown
+        # No illustration chapter: pictures inside the text chapter count, as a
+        # lower bound.
+        assert inline["illustrations"] == 14 and inline["illustrationsPartial"], inline
+        assert len(checked) == 4, checked
+
+        spec = write_spec({"bookId": 1, "volumes": [illustrated], "checkImages": 0})
+        code, out = run_command(["inspect", spec], site)
+        assert code == 0 and out[0]["imagesChecked"] == 0 and len(checked) == 4, out
+
+        # One failing volume is reported in its place; a rate limit ends the call.
+        spec = write_spec({"bookId": 1, "volumes": [illustrated, short]})
+        text_url = toc[0][1][1][1]
+        failing = FixtureFetcher(toc, fail={text_url: ValueError("page broke")})
+        code, out = run_command(["inspect", spec], failing)
+        assert code == 0 and out[0] == {"volume": illustrated, "error": "page broke"}, out
+        assert out[1]["volume"] == short and "error" not in out[1], out
+        limited = FixtureFetcher(toc, fail={text_url: FetchError("HTTP 429")})
+        code, out = run_command(["inspect", spec], limited)
+        assert code == 1 and out == [{"error": "抓取失敗：HTTP 429"}], out
+    finally:
+        globals()["image_alive"], globals()["IMAGE_CHECK_GAP"] = saved
+
+    for bad_spec in (
+        "not json",
+        {"bookId": 1},
+        {"bookId": 1, "volumes": []},
+        {"bookId": 1, "volumes": [1]},
+        {"bookId": 1, "volumes": ["a"], "checkImages": -1},
+        {"bookId": 1, "volumes": ["a"], "checkImages": "1"},
+        {"volumes": ["a"]},
+    ):
+        code, out = run_command(["inspect", write_spec(bad_spec)], site)
+        assert code == 1 and list(out[0]) == ["error"], (bad_spec, out)
+    code, out = run_command(["inspect", "/nonexistent/spec.json"], site)
+    assert code == 1 and out[0]["error"].startswith("無法讀取探查設定"), out
+
+    # Download settings and the command line itself.
+    for bad_spec in (
+        {"bookId": 1, "volumes": ["a"], "outDir": "relative"},
+        {"bookId": 1, "volumes": [], "outDir": "/tmp"},
+    ):
+        try:
+            read_spec(write_spec(bad_spec))
+            raise AssertionError(f"spec {bad_spec} accepted")
+        except EngineError:
+            pass
+    good = {"bookId": "7", "volumes": ["a"], "merge": 1, "outDir": "/tmp"}
+    assert read_spec(write_spec(good)) == (7, ["a"], True, "/tmp")
+    for argv in ([], ["info"], ["info", "1", "2"], ["nope"]):
+        expect_error(argv, site, "參數錯誤")
+    expect_error(["selftest", "x"], site, "參數錯誤")
+
+
 def cmd_selftest() -> None:
     params = inspect.signature(gen_epub.build_novel).parameters
     for name in ("split", "compress", "max_side", "with_images", "only_volumes"):
@@ -522,6 +728,7 @@ def cmd_selftest() -> None:
         raise AssertionError("unknown volume accepted")
     except EngineError:
         pass
+    selftest_commands(toc)
     print("selftest ok")
 
 

@@ -90,4 +90,30 @@ void main() {
     expect(serialStatus('已动画化'), '已动画化');
     expect(serialStatus(''), '');
   });
+
+  test('booksByRef keeps the requested order and skips unknown books', () {
+    final db = openMemoryDatabase();
+    addTearDown(db.close);
+    for (final (source, id, blocked) in [
+      ('bilinovel', 1, 0),
+      ('wenku8', 1, 1),
+    ]) {
+      db.execute(
+        'INSERT INTO books (source, id, title, title_norm, tags, blocked, '
+        "work_key, indexed_at) VALUES (?, ?, '书', '书', '奇幻 恋爱', ?, 'k', 'x')",
+        [source, id, blocked],
+      );
+    }
+    final rows = booksByRef(db, [
+      (source: 'wenku8', id: 1),
+      (source: 'wenku8', id: 99),
+      (source: 'bilinovel', id: 1),
+    ]);
+    expect([for (final r in rows) r['source']], ['wenku8', 'bilinovel']);
+    expect(rows.first['blocked'], isTrue);
+    expect(rows.last['blocked'], isFalse);
+    expect(rows.first['tags'], ['奇幻', '恋爱']);
+    expect(rows.first['workKey'], 'k');
+    expect(booksByRef(db, const []), isEmpty);
+  });
 }

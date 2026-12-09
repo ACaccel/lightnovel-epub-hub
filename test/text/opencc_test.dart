@@ -19,4 +19,17 @@ void main() {
   test('empty input does not start a process', () async {
     expect(await openccConvert([], 't2s'), isEmpty);
   });
+
+  test('an unknown configuration is an OpenccException', () async {
+    await expectLater(
+      openccConvert(['书'], 'no-such-config'),
+      throwsA(isA<OpenccException>()),
+    );
+    expect(OpenccException('x').toString(), 'OpenccException: x');
+  });
+
+  test('t2s and jp2t convert in the other direction', () async {
+    expect(await openccConvert(['頭髮'], 't2s'), ['头发']);
+    expect(await openccConvert(['読'], 'jp2t'), ['讀']);
+  });
 }

@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:lightnovel_epub_hub/db.dart';
+import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
@@ -71,5 +74,61 @@ void main() {
     expect(db.select('SELECT source FROM probes').map((r) => r['source']), [
       'wenku8',
     ]);
+  });
+
+  group('openAppDatabase', () {
+    late Directory dir;
+    setUp(() => dir = Directory.systemTemp.createTempSync('db_test'));
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    test('creates the schema in WAL mode with foreign keys on', () {
+      final db = openAppDatabase(p.join(dir.path, 'app.db'));
+      addTearDown(db.close);
+      expect(db.select('PRAGMA journal_mode').single.columnAt(0), 'wal');
+      expect(db.select('PRAGMA foreign_keys').single.columnAt(0), 1);
+      final tables = {
+        for (final r in db.select(
+          "SELECT name FROM sqlite_master WHERE type = 'table'",
+        ))
+          r['name'],
+      };
+      expect(
+        tables,
+        containsAll([
+          'books',
+          'jobs',
+          'downloads',
+          'follows',
+          'kv',
+          'probes',
+          'work_links',
+          'volume_links',
+        ]),
+      );
+    });
+
+    test('reopening keeps the data and does not migrate twice', () {
+      final path = p.join(dir.path, 'app.db');
+      final first = openAppDatabase(path);
+      first.execute("INSERT INTO kv (key, value) VALUES ('a', 'b')");
+      first.close();
+      final second = openAppDatabase(path);
+      addTearDown(second.close);
+      expect(second.select('SELECT value FROM kv').single['value'], 'b');
+      expect(second.select('PRAGMA user_version').single.columnAt(0), 11);
+    });
+  });
+
+  test('migrate is a no-op at or above the target', () {
+    final db = openMemoryDatabase();
+    addTearDown(db.close);
+    migrate(db, target: 5);
+    expect(db.select('PRAGMA user_version').single.columnAt(0), 11);
+  });
+
+  test('nowIso is a UTC timestamp', () {
+    final t = DateTime.parse(nowIso());
+    expect(t.isUtc, isTrue);
+    expect(DateTime.now().toUtc().difference(t).inSeconds.abs(), lessThan(5));
   });
 }

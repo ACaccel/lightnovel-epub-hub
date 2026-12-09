@@ -131,4 +131,139 @@ void main() {
       seen.first.toJson(),
     );
   });
+
+  test('commands an engine does not support are refused up front', () async {
+    final d = engineDir('a', manifest('a', ['s']));
+    final json =
+        jsonDecode(File(p.join(d.path, 'engine.json')).readAsStringSync())
+            as Map<String, Object?>;
+    json['capabilities'] = ['info', 'download'];
+    File(p.join(d.path, 'engine.json')).writeAsStringSync(jsonEncode(json));
+    final engine = EngineRegistry.load(dir.path).require('s');
+    expect(engine.supports('probe'), isFalse);
+    await expectLater(
+      engine.probe(1, 2).toList(),
+      throwsA(isA<EngineException>()),
+    );
+    await expectLater(
+      engine.inspect(1, ['x']).toList(),
+      throwsA(isA<EngineException>()),
+    );
+  });
+
+  test(
+    'a missing executable is reported, not thrown as a process error',
+    () async {
+      final m = manifest('a', ['s'])..['command'] = ['{dir}/absent'];
+      engineDir('a', m);
+      final engine = EngineRegistry.load(dir.path).require('s');
+      await expectLater(
+        engine.info(1),
+        throwsA(
+          isA<EngineException>().having(
+            (e) => e.message,
+            'm',
+            contains('cannot start a'),
+          ),
+        ),
+      );
+      await expectLater(
+        engine.inspect(1, ['x']).toList(),
+        throwsA(
+          isA<EngineException>().having(
+            (e) => e.message,
+            'm',
+            contains('cannot start a'),
+          ),
+        ),
+      );
+    },
+  );
+
+  test('without a JSON answer the error is the last stderr line', () async {
+    final d = engineDir('a', manifest('a', ['s']));
+    File(p.join(d.path, 'run.sh')).writeAsStringSync(
+      '#!/bin/sh\necho "starting" >&2\necho "Traceback: boom" >&2\nexit 1\n',
+    );
+    final engine = EngineRegistry.load(dir.path).require('s');
+    await expectLater(
+      engine.info(1),
+      throwsA(
+        isA<EngineException>().having((e) => e.message, 'm', 'Traceback: boom'),
+      ),
+    );
+    await expectLater(
+      engine.inspect(1, ['x']).toList(),
+      throwsA(
+        isA<EngineException>().having((e) => e.message, 'm', 'Traceback: boom'),
+      ),
+    );
+  });
+
+  test('a silent failure names the exit code', () async {
+    final d = engineDir('a', manifest('a', ['s']));
+    File(p.join(d.path, 'run.sh')).writeAsStringSync('#!/bin/sh\nexit 3\n');
+    final engine = EngineRegistry.load(dir.path).require('s');
+    await expectLater(
+      engine.info(1),
+      throwsA(
+        isA<EngineException>().having(
+          (e) => e.message,
+          'm',
+          'a info exited with 3',
+        ),
+      ),
+    );
+    await expectLater(
+      engine.probe(1, 2).toList(),
+      throwsA(
+        isA<EngineException>().having(
+          (e) => e.message,
+          'm',
+          'probe exited with 3',
+        ),
+      ),
+    );
+  });
+
+  test('a slow info call times out', () async {
+    final d = engineDir('a', manifest('a', ['s']));
+    File(p.join(d.path, 'run.sh')).writeAsStringSync('#!/bin/sh\nsleep 5\n');
+    final engine = EngineClient(
+      EngineManifest.fromJson(manifest('a', ['s'])),
+      d.path,
+      infoTimeout: const Duration(milliseconds: 200),
+    );
+    await expectLater(
+      engine.info(1),
+      throwsA(
+        isA<EngineException>().having(
+          (e) => e.message,
+          'm',
+          contains('timed out'),
+        ),
+      ),
+    );
+  });
+
+  test(
+    'the registry needs its directory and skips folders without a manifest',
+    () {
+      expect(
+        () => EngineRegistry.load(p.join(dir.path, 'nowhere')),
+        throwsA(isA<FileSystemException>()),
+      );
+      Directory(p.join(dir.path, 'empty')).createSync();
+      engineDir('a', manifest('a', ['s']));
+      final reg = EngineRegistry.load(dir.path);
+      expect(reg.sources, {'s'});
+      expect(reg.engines.map((e) => e.manifest.id), ['a']);
+    },
+  );
+
+  test('EngineRegistry.of lets the first engine serve a shared source', () {
+    final a = EngineClient(EngineManifest.fromJson(manifest('a', ['s'])), '/a');
+    final b = EngineClient(EngineManifest.fromJson(manifest('b', ['s'])), '/b');
+    expect(EngineRegistry.of([a, b]).forSource('s'), same(a));
+  });
 }

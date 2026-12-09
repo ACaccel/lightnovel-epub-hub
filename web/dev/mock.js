@@ -85,6 +85,14 @@
     { id: 14, source: 'bilinovel', bookId: books[1].id, bookTitle: books[1].title, volumes: ['第1卷'], variant: 'tw', merged: false, size: 4100000, createdAt: iso(t0 - 3600e3), url: '/files/14', quality: { editions: ['tw'], sources: ['輕之國度'], images: 9, missingImages: 0 } },
     { id: 13, source: 'bilinovel', bookId: books[0].id, bookTitle: books[0].title, volumes: ['第1卷'], variant: 'tw', merged: false, size: 5200000, createdAt: iso(t0 - 86400e3), url: '/files/13', quality: { editions: ['tw'], sources: ['輕之國度'], images: 14, missingImages: 0 } },
   ];
+  // Synthetic extra books so the library grid fills several rows. Book 3 has
+  // five files, enough for the book panel to fold its file list.
+  for (let i = 2; i < books.length; i++) {
+    const n = i === 3 ? 5 : 1;
+    for (let v = 1; v <= n; v++) {
+      files.push({ id: 100 + i * 10 + v, source: 'bilinovel', bookId: books[i].id, bookTitle: books[i].title, volumes: [`第${v}卷`], variant: 'tw', merged: false, size: 2000000 + i * 100000 + v * 10000, createdAt: iso(t0 - (i * 5 + v) * 3600e3), url: `/files/${100 + i * 10 + v}` });
+    }
+  }
   let nextFile = 20;
   const probeStart = {};
 

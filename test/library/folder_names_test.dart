@@ -64,4 +64,13 @@ void main() {
       '简体/书/书 上册.epub',
     );
   });
+
+  test('epubFileName follows upstream naming', () {
+    expect(epubFileName('书', ['书 第1卷']), '书 第1卷.epub');
+    expect(epubFileName('书', ['第1卷']), '书 第1卷.epub');
+    expect(epubFileName('书', ['书']), '书.epub');
+    expect(epubFileName('书', ['']), '书.epub');
+    expect(epubFileName('书', ['第1卷', '第2卷']), '书.epub');
+    expect(epubFileName('书/名', ['第1:卷']), '书_名 第1_卷.epub');
+  });
 }

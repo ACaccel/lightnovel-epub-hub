@@ -1,0 +1,1233 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:archive/archive.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:lightnovel_epub_hub/catalog/source_indexer.dart';
+import 'package:lightnovel_epub_hub/db.dart';
+import 'package:lightnovel_epub_hub/engines/engine.dart';
+import 'package:lightnovel_epub_hub/engines/protocol.dart';
+import 'package:lightnovel_epub_hub/follow/follow_checker.dart';
+import 'package:lightnovel_epub_hub/jobs/job_runner.dart';
+import 'package:lightnovel_epub_hub/probe/probe_service.dart';
+import 'package:lightnovel_epub_hub/probe/probe_store.dart';
+import 'package:lightnovel_epub_hub/text/display_text.dart';
+import 'package:lightnovel_epub_hub/update/upstream_check.dart';
+import 'package:lightnovel_epub_hub/web/api.dart';
+import 'package:path/path.dart' as p;
+import 'package:shelf/shelf.dart';
+import 'package:sqlite3/sqlite3.dart';
+import 'package:test/test.dart';
+
+/// Engine stand-in: `info <id>` prints `info-<id>.json` from its directory
+/// and fails for any other id, as a real engine does for a missing book.
+const _engineScript = r'''#!/bin/sh
+case "$1" in
+  info)
+    f="$(dirname "$0")/info-$2.json"
+    if [ -f "$f" ]; then cat "$f"; else echo '{"error":"找不到书"}'; exit 2; fi ;;
+  *) exit 64 ;;
+esac
+''';
+
+const _toTraditional = {'书': '書', '卷': '卷', '第': '第', '简': '簡', '体': '體'};
+
+Future<List<String>> _fakeConvert(List<String> inputs) async => [
+  for (final s in inputs) s.split('').map((c) => _toTraditional[c] ?? c).join(),
+];
+
+class _FakeIndexer implements SourceIndexer {
+  @override
+  final String source;
+  _FakeIndexer(this.source);
+
+  @override
+  IndexStatus get status => IndexStatus(
+    state: IndexState.idle,
+    pagesDone: 3,
+    pagesTotal: 3,
+    bookCount: 7,
+    lastUpdated: DateTime.utc(2026, 12, 1),
+  );
+
+  @override
+  Future<void> ensureFresh() async {}
+}
+
+Map<String, Object?> _info(
+  int id,
+  String title,
+  List<String> volumes, {
+  bool blocked = false,
+  String status = '连载',
+}) => {
+  'id': '$id',
+  'title': title,
+  'author': '某',
+  'status': status,
+  'tags': ['奇幻', ''],
+  'publisher': '出版社',
+  'description': '简介',
+  'coverUrl': 'https://img.example/$id.jpg',
+  'blocked': blocked,
+  'volumes': [
+    for (final (i, v) in volumes.indexed)
+      {'name': v, 'chapterCount': 3 + i, 'key': 'k$id-$i'},
+  ],
+};
+
+/// A minimal valid EPUB with one Simplified chapter.
+List<int> _epub() {
+  final files = <String, String>{
+    'mimetype': 'application/epub+zip',
+    'META-INF/container.xml':
+        '<?xml version="1.0"?><container version="1.0" '
+        'xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
+        '<rootfile full-path="OEBPS/content.opf" '
+        'media-type="application/oebps-package+xml"/></rootfiles></container>',
+    'OEBPS/content.opf':
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<package xmlns="http://www.idpf.org/2007/opf" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+        'unique-identifier="bookId" version="3.0"><metadata>'
+        '<dc:identifier id="bookId">uuid-1</dc:identifier>'
+        '<dc:language>zh-CN</dc:language><dc:title>这是一个关于龙的故事</dc:title>'
+        '</metadata><manifest><item id="c1" href="c1.xhtml" '
+        'media-type="application/xhtml+xml"/></manifest>'
+        '<spine><itemref idref="c1"/></spine></package>',
+    'OEBPS/c1.xhtml':
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>章</title>'
+        '</head><body><p>这是一个关于龙与勇者的故事，他们学习了很多东西。</p></body></html>',
+  };
+  final archive = Archive();
+  for (final e in files.entries) {
+    archive.addFile(ArchiveFile.bytes(e.key, utf8.encode(e.value)));
+  }
+  return ZipEncoder().encode(archive);
+}
+
+void main() {
+  late Database db;
+  late Directory tmp;
+  late Directory engineDir;
+  late JobRunner runner;
+  late ProbeService probes;
+  late Api api;
+  late List<Uri> coverRequests;
+  var coverStatus = 200;
+
+  void writeInfo(int id, Map<String, Object?> info) => File(
+    p.join(engineDir.path, 'info-$id.json'),
+  ).writeAsStringSync(jsonEncode(info));
+
+  void addBook(
+    String source,
+    int id,
+    String title, {
+    String author = '某',
+    String workKey = '',
+    bool blocked = false,
+    String coverUrl = '',
+    int rank = 1,
+  }) => db.execute(
+    'INSERT INTO books (source, id, title, title_norm, author, author_norm, '
+    'tags, tags_norm, status, work_key, blocked, cover_url, update_rank, '
+    "indexed_at) VALUES (?, ?, ?, ?, ?, ?, '奇幻 冒险', '奇幻冒险', '连载中', "
+    "?, ?, ?, ?, 'x')",
+    [
+      source,
+      id,
+      title,
+      title,
+      author,
+      author,
+      workKey,
+      blocked ? 1 : 0,
+      coverUrl,
+      rank,
+    ],
+  );
+
+  int addDownload({
+    String source = 'bilinovel',
+    int bookId = 101,
+    String title = '书',
+    String volume = '第1卷',
+    String path = '繁體/书/书 第1卷.epub',
+    String variant = 'tw',
+    bool merged = false,
+    bool withFile = true,
+    int? images,
+    String editions = '',
+    String created = '2026-12-01T00:00:00Z',
+    List<int>? bytes,
+  }) {
+    if (withFile) {
+      final f = File(p.join(runner.libraryDir, path))
+        ..parent.createSync(recursive: true);
+      f.writeAsBytesSync(bytes ?? utf8.encode('epub:$path'));
+    }
+    db.execute(
+      'INSERT INTO downloads (source, book_id, book_title, volume_name, '
+      'volume_key, chapter_count, variant, merged, file_path, file_size, '
+      'created_at, editions, sources, images, missing_images) '
+      "VALUES (?, ?, ?, ?, 'k', 3, ?, ?, ?, 10, ?, ?, '台版 轉自 某組', ?, 1)",
+      [
+        source,
+        bookId,
+        title,
+        volume,
+        variant,
+        merged ? 1 : 0,
+        path,
+        created,
+        editions,
+        images,
+      ],
+    );
+    return db.lastInsertRowId;
+  }
+
+  int addJob(
+    String status, {
+    List<String> volumes = const ['第1卷'],
+    bool merge = false,
+  }) {
+    db.execute(
+      'INSERT INTO jobs (source, book_id, book_title, volumes_json, merge, '
+      'traditional, origin, status, created_at, queue_pos, message) '
+      "VALUES ('bilinovel', 101, '书', ?, ?, 1, 'manual', ?, ?, "
+      "(SELECT COALESCE(MAX(queue_pos), 0) + 1 FROM jobs), 'direct')",
+      [jsonEncode(volumes), merge ? 1 : 0, status, nowIso()],
+    );
+    return db.lastInsertRowId;
+  }
+
+  Future<Response> call(String method, String path, {Object? body}) =>
+      Future.sync(
+        () => api.handler(
+          Request(
+            method,
+            Uri.parse('http://localhost$path'),
+            body: body is String
+                ? body
+                : (body == null ? '' : jsonEncode(body)),
+          ),
+        ),
+      );
+
+  Future<Map<String, Object?>> json(
+    String method,
+    String path, {
+    Object? body,
+    int status = 200,
+  }) async {
+    final res = await call(method, path, body: body);
+    final text = await res.readAsString();
+    expect(res.statusCode, status, reason: text);
+    expect(res.headers['content-type'], 'application/json; charset=utf-8');
+    return jsonDecode(text) as Map<String, Object?>;
+  }
+
+  /// Waits until the runner has nothing queued or running, so the temporary
+  /// directory can be removed safely.
+  Future<void> idle() async {
+    for (var i = 0; i < 200; i++) {
+      final n = db
+          .select(
+            "SELECT COUNT(*) c FROM jobs WHERE status IN ('queued','running') "
+            "AND message != 'direct'",
+          )
+          .first['c'];
+      if (n == 0) return;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    fail('jobs did not settle');
+  }
+
+  setUp(() {
+    db = openMemoryDatabase();
+    tmp = Directory.systemTemp.createTempSync('api_test');
+    engineDir = Directory(p.join(tmp.path, 'engine'))..createSync();
+    final script = File(p.join(engineDir.path, 'run.sh'))
+      ..writeAsStringSync(_engineScript);
+    Process.runSync('chmod', ['+x', script.path]);
+    final manifest = EngineManifest.fromJson({
+      'id': 'fake',
+      'name': 'Fake engine',
+      'sources': ['bilinovel', 'wenku8'],
+      'upstream': {'repo': 'r', 'ref': 'v9', 'license': 'MIT'},
+      'runtime': 'sh',
+      'command': ['{dir}/run.sh'],
+      'capabilities': ['info', 'download', 'inspect'],
+    });
+    final registry = EngineRegistry.of([
+      EngineClient(manifest, engineDir.path),
+    ]);
+    // No engine directory for jobs: a started job fails at once instead of
+    // spawning a process.
+    runner = JobRunner(
+      db,
+      dataDir: tmp.path,
+      command: const JobCommand('false'),
+      engineDir: (_) => null,
+    );
+    probes = ProbeService(
+      store: ProbeStore(db),
+      inspect: (source, id, volumes) => Stream.fromIterable([
+        for (final v in volumes)
+          VolumeInspection(volume: v, creditLines: const [], illustrations: 2),
+      ]),
+      supports: (_) => true,
+      backoff: const Duration(milliseconds: 1),
+      batchGap: Duration.zero,
+    );
+    coverRequests = [];
+    coverStatus = 200;
+    api = http.runWithClient(
+      () => Api(
+        db: db,
+        dataDir: tmp.path,
+        indexers: {
+          'bilinovel': _FakeIndexer('bilinovel'),
+          'wenku8': _FakeIndexer('wenku8'),
+        },
+        engines: registry,
+        runner: runner,
+        follows: FollowChecker(
+          db,
+          fetchNovel: (source, id) => registry.require(source).info(id),
+          runner: runner,
+          spacing: Duration.zero,
+          busySpacing: Duration.zero,
+        ),
+        upstream: UpstreamCheck(db, current: 'v0.2.52', enabled: false),
+        probes: probes,
+        display: DisplayText(convert: _fakeConvert),
+      ),
+      () => MockClient((req) async {
+        coverRequests.add(req.url);
+        return http.Response.bytes([
+          0x89,
+          0x50,
+          0x4E,
+          0x47,
+          1,
+          2,
+          3,
+        ], coverStatus);
+      }),
+    );
+  });
+
+  tearDown(() async {
+    await idle();
+    for (var i = 0; i < 100; i++) {
+      if (!probes.status('bilinovel:101').running) break;
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    db.close();
+    tmp.deleteSync(recursive: true);
+  });
+
+  group('routing', () {
+    test('unknown API paths answer a JSON 404', () async {
+      expect(
+        await json('GET', '/api/nothing', status: 404),
+        containsPair('error', isA<String>()),
+      );
+      // Ids must be numeric.
+      await json('GET', '/api/jobs/abc/log', status: 404);
+      await json('GET', '/api/books/bilinovel/abc', status: 404);
+    });
+
+    test('a request body that is not JSON is a 400', () async {
+      final body = await json(
+        'PUT',
+        '/api/settings',
+        body: 'not json',
+        status: 400,
+      );
+      expect(body, {'error': isA<String>()});
+    });
+
+    test('a JSON body that is not an object is treated as empty', () async {
+      expect(await json('PUT', '/api/settings', body: [1, 2]), {
+        'defaultMerge': false,
+      });
+    });
+  });
+
+  group('status and settings', () {
+    test('status reports indexes, engines, counts and settings', () async {
+      addJob('queued');
+      addJob('done');
+      db.execute(
+        "INSERT INTO follows (source, book_id, book_title, has_update) "
+        "VALUES ('bilinovel', 1, 'a', 1), ('bilinovel', 2, 'b', 0)",
+      );
+      final s = await json('GET', '/api/status');
+      expect(s['counts'], {'activeJobs': 1, 'followUpdates': 1});
+      expect(s['settings'], {'defaultMerge': false});
+      expect(s['sources'], {'bilinovel': '嗶哩輕小說', 'wenku8': '輕小說文庫'});
+      expect(s['engines'], [
+        {
+          'id': 'fake',
+          'name': 'Fake engine',
+          'sources': ['bilinovel', 'wenku8'],
+          'ref': 'v9',
+        },
+      ]);
+      final indexes = s['indexes'] as Map;
+      expect(indexes.keys, {'bilinovel', 'wenku8'});
+      expect(indexes['wenku8'], {
+        'label': '輕小說文庫',
+        'state': 'idle',
+        'pagesDone': 3,
+        'pagesTotal': 3,
+        'bookCount': 7,
+        'lastUpdated': '2026-12-01T00:00:00.000Z',
+      });
+      expect((s['upstream'] as Map)['current'], 'v0.2.52');
+      await idle();
+    });
+
+    test('settings accept booleans only and persist', () async {
+      expect(await json('PUT', '/api/settings', body: {'defaultMerge': true}), {
+        'defaultMerge': true,
+      });
+      // A wrong type or an unknown key changes nothing.
+      expect(
+        await json(
+          'PUT',
+          '/api/settings',
+          body: {'defaultMerge': 'false', 'other': true},
+        ),
+        {'defaultMerge': true},
+      );
+      expect((await json('GET', '/api/status'))['settings'], {
+        'defaultMerge': true,
+      });
+    });
+  });
+
+  group('search', () {
+    test('an empty query lists nothing', () async {
+      expect(await json('GET', '/api/search?q=%20'), {
+        'type': 'results',
+        'items': [],
+      });
+      expect(await json('GET', '/api/search'), {
+        'type': 'results',
+        'items': [],
+      });
+    });
+
+    test('a book URL resolves to the book', () async {
+      final q = Uri.encodeQueryComponent('https://www.wenku8.net/book/55.htm');
+      expect(await json('GET', '/api/search?q=$q'), {
+        'type': 'book',
+        'source': 'wenku8',
+        'id': 55,
+      });
+    });
+
+    test('results are one entry per work with every source', () async {
+      addBook('bilinovel', 101, '魔女之书', workKey: '魔女之书');
+      addBook('wenku8', 201, '魔女之书', workKey: '魔女之书', blocked: true);
+      addBook('bilinovel', 102, '另一本魔女', workKey: '另一本魔女');
+      final r = await json('GET', '/api/search?q=${Uri.encodeComponent('魔女')}');
+      final items = (r['items'] as List).cast<Map>();
+      expect(items, hasLength(2));
+      final first = items.first;
+      expect(first['id'], 101);
+      expect(first['title'], '魔女之書');
+      expect(first['tags'], ['奇幻', '冒险']);
+      expect(first['cover'], '/api/covers/bilinovel/101');
+      expect(first['sources'], [
+        {'source': 'bilinovel', 'id': 101, 'label': '嗶哩輕小說', 'blocked': false},
+        {'source': 'wenku8', 'id': 201, 'label': '輕小說文庫', 'blocked': true},
+      ]);
+      expect((items[1]['sources'] as List), hasLength(1));
+    });
+  });
+
+  group('book page', () {
+    test('other sources of the work are paired by volume', () async {
+      addBook('bilinovel', 101, '书', workKey: '书');
+      addBook('wenku8', 201, '书', workKey: '书');
+      writeInfo(101, _info(101, '书', ['第1卷', '第2卷']));
+      writeInfo(201, _info(201, '书', ['第一卷', '第二卷', '第三卷']));
+      addDownload(images: 2, editions: 'tw');
+      db.execute(
+        "INSERT INTO follows (source, book_id, book_title, auto_download, "
+        "traditional) VALUES ('wenku8', 201, '书', 1, 0)",
+      );
+
+      final b = await json('GET', '/api/books/bilinovel/101');
+      expect(b['source'], 'bilinovel');
+      expect(b['title'], '書');
+      expect(b['rawTitle'], '书');
+      expect(b['status'], '连载');
+      expect(b['tags'], ['奇幻']);
+      expect(b['cover'], '/api/covers/bilinovel/101');
+      expect(b['follow'], isNull);
+      expect(b['follows'], {
+        'wenku8': {'id': 201, 'autoDownload': true, 'traditional': false},
+      });
+      final sources = (b['sources'] as List).cast<Map>();
+      expect([for (final s in sources) s['source']], ['bilinovel', 'wenku8']);
+      expect(sources[1]['match'], 'workKey');
+      expect(sources[1]['url'], 'https://www.wenku8.net/book/201.htm');
+      expect(sources[0]['blocked'], false);
+
+      final rows = (b['rows'] as List).cast<Map>();
+      expect(rows, hasLength(3));
+      final cell = (rows.first['cells'] as Map)['bilinovel'] as Map;
+      expect(cell['name'], '第1卷');
+      expect(cell['downloaded'], {'original': false, 'tw': true});
+      expect(cell['blocked'], false);
+      expect(cell['quality'], containsPair('images', 2));
+      expect((rows.first['cells'] as Map).keys, {'bilinovel', 'wenku8'});
+      // The third wenku8 volume has no bilinovel counterpart.
+      expect((rows[2]['cells'] as Map).keys, {'wenku8'});
+    });
+
+    test('the legacy id route serves bilinovel', () async {
+      writeInfo(101, _info(101, '书', ['第1卷']));
+      expect((await json('GET', '/api/books/101'))['source'], 'bilinovel');
+    });
+
+    test('an unsupported source is 404 and a failing engine 502', () async {
+      expect(
+        (await json('GET', '/api/books/nope/1', status: 404))['error'],
+        contains('nope'),
+      );
+      final e = await json('GET', '/api/books/bilinovel/999', status: 502);
+      expect(e['error'], contains('找不到书'));
+    });
+
+    test('one failing other source only hides itself', () async {
+      addBook('bilinovel', 101, '书', workKey: '书');
+      addBook('wenku8', 201, '书', workKey: '书');
+      writeInfo(101, _info(101, '书', ['第1卷']));
+      final b = await json('GET', '/api/books/bilinovel/101');
+      final other = (b['sources'] as List).cast<Map>()[1];
+      expect(other['source'], 'wenku8');
+      expect(other['id'], 201);
+      expect(other['title'], isNull);
+      expect(other['error'], contains('找不到书'));
+      expect((b['rows'] as List), hasLength(1));
+    });
+
+    test('a withdrawn book has every volume blocked', () async {
+      writeInfo(101, _info(101, '书', ['第1卷'], blocked: true));
+      final b = await json('GET', '/api/books/bilinovel/101');
+      final cell = ((b['rows'] as List).first['cells'] as Map)['bilinovel'];
+      expect((cell as Map)['blocked'], true);
+      expect(((b['sources'] as List).first as Map)['blocked'], true);
+    });
+
+    test('the index status wins over the page status', () async {
+      addBook('bilinovel', 101, '书');
+      db.execute("UPDATE books SET status = '完结' WHERE id = 101");
+      writeInfo(101, _info(101, '书', ['第1卷'], status: '已动画化'));
+      final b = await json('GET', '/api/books/bilinovel/101');
+      expect(b['status'], '完结');
+      expect(b['badges'], ['已动画化']);
+    });
+  });
+
+  group('links', () {
+    test('book link needs another source and stores both ways', () async {
+      await json(
+        'POST',
+        '/api/books/bilinovel/101/link',
+        body: {'otherSource': 'bilinovel', 'otherId': 5},
+        status: 400,
+      );
+      await json(
+        'POST',
+        '/api/books/bilinovel/101/link',
+        body: {},
+        status: 400,
+      );
+      await json(
+        'POST',
+        '/api/books/bilinovel/101/link',
+        body: {'url': 'https://www.wenku8.net/book/201.htm'},
+      );
+      expect(
+        db.select('SELECT * FROM work_links').single,
+        containsPair('other_id', 201),
+      );
+      await json(
+        'POST',
+        '/api/books/bilinovel/101/link',
+        body: {'otherSource': 'wenku8', 'otherId': '201', 'linked': false},
+      );
+      expect(db.select('SELECT linked FROM work_links').single['linked'], 0);
+    });
+
+    test('volume links pair, split and clear', () async {
+      addBook('bilinovel', 101, '书', workKey: '书');
+      addBook('wenku8', 201, '书', workKey: '书');
+      Map<String, Object?> ref(String s, String n) => {'source': s, 'name': n};
+
+      // Same source twice, an unknown source and a missing name are refused.
+      for (final body in [
+        {'a': ref('bilinovel', 'x'), 'b': ref('bilinovel', 'y')},
+        {'a': ref('bilinovel', 'x'), 'b': ref('nope', 'y')},
+        {'a': ref('bilinovel', ''), 'b': ref('wenku8', 'y')},
+        {'a': 'x'},
+      ]) {
+        await json(
+          'POST',
+          '/api/books/bilinovel/101/volume-link',
+          body: body,
+          status: 400,
+        );
+      }
+      await json(
+        'POST',
+        '/api/books/bilinovel/101/volume-link',
+        body: {'a': ref('bilinovel', '第1卷'), 'b': ref('wenku8', '番外')},
+      );
+      expect(db.select('SELECT linked FROM volume_links').single['linked'], 1);
+      await json(
+        'POST',
+        '/api/books/bilinovel/101/volume-link',
+        body: {
+          'a': ref('bilinovel', '第1卷'),
+          'b': ref('wenku8', '番外'),
+          'linked': false,
+        },
+      );
+      expect(db.select('SELECT linked FROM volume_links').single['linked'], 0);
+      expect(
+        await json(
+          'POST',
+          '/api/books/bilinovel/101/volume-link',
+          body: {'clear': true},
+        ),
+        {'cleared': 1},
+      );
+      expect(db.select('SELECT * FROM volume_links'), isEmpty);
+    });
+  });
+
+  group('probe', () {
+    test('an unsupported source is 404 and a failing engine 502', () async {
+      await json('POST', '/api/books/nope/1/probe', status: 404);
+      await json('GET', '/api/books/bilinovel/999/probe', status: 502);
+    });
+
+    test('start probes the volumes and reports cells', () async {
+      writeInfo(101, _info(101, '书', ['第1卷', '第2卷']));
+      final started = await json('POST', '/api/books/bilinovel/101/probe');
+      expect(started.keys, containsAll(['running', 'done', 'total', 'cells']));
+      expect(started['recommended'], contains('n1'));
+      for (var i = 0; i < 100; i++) {
+        if (!probes.status('bilinovel:101').running) break;
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      final done = await json('GET', '/api/books/bilinovel/101/probe');
+      expect(done['running'], false);
+      final cells = (done['cells'] as Map)['bilinovel'] as Map;
+      expect(cells.keys, {'第1卷', '第2卷'});
+      expect((cells['第1卷'] as Map)['illustrations'], 2);
+    });
+  });
+
+  group('covers', () {
+    test('a cached cover is served with its sniffed type', () async {
+      final f = File(p.join(tmp.path, 'cache', 'covers', 'bilinovel-5.img'))
+        ..parent.createSync(recursive: true);
+      f.writeAsBytesSync([0x47, 0x49, 0x46, 0x38, 1]);
+      final res = await call('GET', '/api/covers/5');
+      expect(res.statusCode, 200);
+      expect(res.headers['content-type'], 'image/gif');
+      expect(res.headers['cache-control'], contains('max-age'));
+      expect(coverRequests, isEmpty);
+    });
+
+    test('a missing cover is fetched once from the catalog URL', () async {
+      addBook('wenku8', 201, '书', coverUrl: 'https://img.example/201.jpg');
+      final res = await call('GET', '/api/covers/wenku8/201');
+      expect(res.statusCode, 200);
+      expect(res.headers['content-type'], 'image/png');
+      expect(coverRequests.single.toString(), 'https://img.example/201.jpg');
+      expect((await call('GET', '/api/covers/wenku8/201')).statusCode, 200);
+      expect(coverRequests, hasLength(1));
+    });
+
+    test('unknown books and failed downloads are 404', () async {
+      expect((await call('GET', '/api/covers/wenku8/1')).statusCode, 404);
+      addBook('wenku8', 201, '书', coverUrl: 'https://img.example/201.jpg');
+      coverStatus = 403;
+      expect((await call('GET', '/api/covers/wenku8/201')).statusCode, 404);
+      expect(
+        File(
+          p.join(tmp.path, 'cache', 'covers', 'wenku8-201.img'),
+        ).existsSync(),
+        isFalse,
+      );
+    });
+  });
+
+  group('jobs', () {
+    test('creating a job validates the request', () async {
+      for (final body in [
+        {
+          'source': 'nope',
+          'bookId': 1,
+          'volumes': ['a'],
+        },
+        {'bookId': 1},
+        {'bookId': 1, 'volumes': []},
+        {
+          'bookId': 1,
+          'volumes': [1, 2],
+        },
+        {
+          'volumes': ['a'],
+        },
+      ]) {
+        final e = await json('POST', '/api/jobs', body: body, status: 400);
+        expect(e['error'], isA<String>());
+      }
+      expect(db.select('SELECT * FROM jobs'), isEmpty);
+    });
+
+    test('a withdrawn book is refused and queues nothing', () async {
+      writeInfo(102, _info(102, '书', ['第1卷'], blocked: true));
+      final e = await json(
+        'POST',
+        '/api/jobs',
+        body: {
+          'bookId': 102,
+          'volumes': ['第1卷'],
+        },
+        status: 400,
+      );
+      expect(e['error'], contains('已下架'));
+      expect(e['error'], contains('嗶哩輕小說'));
+      expect(db.select('SELECT * FROM jobs'), isEmpty);
+    });
+
+    test(
+      'a job takes its title from the engine and merges when asked',
+      () async {
+        writeInfo(101, _info(101, '书', ['第1卷', '第2卷']));
+        final j = await json(
+          'POST',
+          '/api/jobs',
+          body: {
+            'bookId': 101,
+            'volumes': ['第1卷', '第2卷'],
+            'merge': true,
+          },
+        );
+        expect(j['source'], 'bilinovel');
+        expect(j['bookTitle'], '書');
+        expect(j['volumes'], ['第1卷', '第2卷']);
+        expect(j['merge'], true);
+        expect(j['traditional'], true);
+        expect(j['origin'], 'manual');
+        await idle();
+      },
+    );
+
+    test('merge needs several volumes and a title may be given', () async {
+      final j = await json(
+        'POST',
+        '/api/jobs',
+        body: {
+          'source': 'wenku8',
+          'bookId': '55',
+          'volumes': ['第1卷'],
+          'merge': true,
+          'traditional': false,
+          'bookTitle': '自定',
+        },
+      );
+      // The engine does not know book 55; the job is still queued.
+      expect(j['bookId'], 55);
+      expect(j['bookTitle'], '自定');
+      expect(j['merge'], false);
+      expect(j['traditional'], false);
+      expect(j['sourceLabel'], '輕小說文庫');
+      await idle();
+    });
+
+    test('an unreachable site falls back to a placeholder title', () async {
+      final j = await json(
+        'POST',
+        '/api/jobs',
+        body: {
+          'bookId': 77,
+          'volumes': ['第1卷'],
+        },
+      );
+      expect(j['bookTitle'], '書號 77');
+      await idle();
+    });
+
+    test('list puts running and queued first, finished newest first', () async {
+      final done1 = addJob('done');
+      final done2 = addJob('failed');
+      final running = addJob('running', volumes: ['书']);
+      final jobs = (await json('GET', '/api/jobs'))['jobs'] as List;
+      expect([for (final j in jobs) (j as Map)['id']], [running, done2, done1]);
+      expect((jobs.first as Map)['volumes'], ['書']);
+      expect((jobs.first as Map)['status'], 'running');
+      expect((jobs.first as Map)['downloadIds'], isEmpty);
+    });
+
+    test('finished jobs link to their files once', () async {
+      final id = addJob('done');
+      final d = addDownload();
+      db.execute('UPDATE downloads SET job_id = ?', [id]);
+      final jobs = (await json('GET', '/api/jobs'))['jobs'] as List;
+      expect((jobs.single as Map)['downloadIds'], [d]);
+    });
+
+    test('clear needs statuses and removes finished jobs', () async {
+      addJob('done');
+      addJob('failed');
+      final queued = addJob('queued');
+      await json('POST', '/api/jobs/clear', body: {}, status: 400);
+      await json(
+        'POST',
+        '/api/jobs/clear',
+        body: {'statuses': []},
+        status: 400,
+      );
+      expect(
+        await json(
+          'POST',
+          '/api/jobs/clear',
+          body: {
+            'statuses': ['done'],
+          },
+        ),
+        {'deleted': 1},
+      );
+      expect(db.select('SELECT id FROM jobs ORDER BY id').length, 2);
+      expect(
+        db.select('SELECT id FROM jobs WHERE id = ?', [queued]),
+        hasLength(1),
+      );
+    });
+
+    test('reorder validates its ids', () async {
+      addJob('running');
+      final b = addJob('queued');
+      final c = addJob('queued');
+      await json('POST', '/api/jobs/reorder', body: {}, status: 400);
+      await json(
+        'POST',
+        '/api/jobs/reorder',
+        body: {
+          'ids': ['x'],
+        },
+        status: 400,
+      );
+      await json(
+        'POST',
+        '/api/jobs/reorder',
+        body: {
+          'ids': [c, b],
+        },
+      );
+      expect(
+        [
+          for (final r in db.select(
+            "SELECT id FROM jobs WHERE status = 'queued' ORDER BY queue_pos, id",
+          ))
+            r['id'],
+        ],
+        [c, b],
+      );
+    });
+
+    test(
+      'cancel, delete and retry answer 409 when they do not apply',
+      () async {
+        final done = addJob('done');
+        final running = addJob('running');
+        await json('POST', '/api/jobs/$done/cancel', status: 409);
+        await json('DELETE', '/api/jobs/$running', status: 409);
+        await json('POST', '/api/jobs/$done/retry', status: 409);
+        await json('POST', '/api/jobs/9999/retry', status: 409);
+        await json('DELETE', '/api/jobs/$done');
+        expect(db.select('SELECT id FROM jobs WHERE id = ?', [done]), isEmpty);
+      },
+    );
+
+    test('retry enqueues the volumes that did not finish', () async {
+      final failed = addJob('failed', volumes: ['第1卷', '第2卷']);
+      db.execute(
+        'INSERT INTO downloads (source, book_id, book_title, volume_name, '
+        "volume_key, chapter_count, variant, file_path, job_id, created_at) "
+        "VALUES ('bilinovel', 101, '书', '第1卷', 'k', 1, 'tw', 'a.epub', ?, 'x')",
+        [failed],
+      );
+      final j = await json('POST', '/api/jobs/$failed/retry');
+      expect(j['volumes'], ['第2卷']);
+      expect(j['id'], isNot(failed));
+      await idle();
+    });
+
+    test('cancel-all counts the jobs it stopped', () async {
+      addJob('queued');
+      addJob('queued');
+      final r = await json('POST', '/api/jobs/cancel-all');
+      expect(r['cancelled'], 2);
+    });
+
+    test('the log is plain text and tolerates a missing file', () async {
+      final id = addJob('done');
+      var res = await call('GET', '/api/jobs/$id/log');
+      expect(res.headers['content-type'], 'text/plain; charset=utf-8');
+      expect(await res.readAsString(), '（沒有記錄）');
+      File(runner.logPath(id))
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('hello\n');
+      res = await call('GET', '/api/jobs/$id/log');
+      expect(await res.readAsString(), 'hello\n');
+    });
+  });
+
+  group('library', () {
+    test('lists one book per folder with every source and file', () async {
+      addBook('bilinovel', 101, '书');
+      final a = addDownload(
+        images: 4,
+        editions: 'tw',
+        created: '2026-12-02T00:00:00Z',
+      );
+      addDownload(
+        source: 'wenku8',
+        bookId: 201,
+        volume: '第2卷',
+        path: '繁體/书/书 第2卷.epub',
+        created: '2026-12-01T00:00:00Z',
+      );
+      addDownload(
+        title: '简体书',
+        path: '简体/简体书/简体书.epub',
+        variant: 'original',
+        volume: '第1卷',
+      );
+      final r = await json('GET', '/api/library');
+      final books = (r['books'] as List).cast<Map>();
+      expect(books, hasLength(2));
+      final byKey = {for (final b in books) b['key']: b};
+      final shared = byKey['繁體/书']!;
+      expect(shared['bookTitle'], '书');
+      expect(shared['script'], 'tw');
+      expect(shared['refs'], ['bilinovel:101', 'wenku8:201']);
+      expect(shared['author'], '某');
+      expect(shared['cover'], '/api/covers/bilinovel/101');
+      final files = (shared['files'] as List).cast<Map>();
+      expect(files, hasLength(2));
+      final first = files.firstWhere((f) => f['id'] == a);
+      expect(first['url'], '/files/$a');
+      expect(first['sourceLabel'], '嗶哩輕小說');
+      expect(first['volumes'], ['第1卷']);
+      expect(first['merged'], false);
+      expect(first['size'], 10);
+      expect(first['quality'], {
+        'editions': ['tw'],
+        'sources': ['台版 轉自 某組'],
+        'images': 4,
+        'missingImages': 1,
+      });
+      // Not analysed yet.
+      expect(files.firstWhere((f) => f['id'] != a)['quality'], isNull);
+      expect(byKey['简体/简体书']!['script'], 'original');
+    });
+
+    test('a book gone from the index lists without an author', () async {
+      addDownload(bookId: 5);
+      final books = (await json('GET', '/api/library'))['books'] as List;
+      expect((books.single as Map)['author'], isNull);
+    });
+
+    test('delete removes the file, its empty folder and the row', () async {
+      final id = addDownload();
+      final other = addDownload(volume: '第2卷', path: '繁體/书/书 第2卷.epub');
+      await json('DELETE', '/api/library/9999', status: 404);
+      await json('DELETE', '/api/library/$id');
+      expect(
+        File(p.join(runner.libraryDir, '繁體/书/书 第1卷.epub')).existsSync(),
+        isFalse,
+      );
+      // The folder stays while another file is in it.
+      expect(Directory(p.join(runner.libraryDir, '繁體/书')).existsSync(), isTrue);
+      await json('DELETE', '/api/library/$other');
+      expect(
+        Directory(p.join(runner.libraryDir, '繁體/书')).existsSync(),
+        isFalse,
+      );
+      expect(db.select('SELECT * FROM downloads'), isEmpty);
+    });
+
+    test('bulk delete counts the files it found', () async {
+      final a = addDownload();
+      final b = addDownload(volume: '第2卷', path: '繁體/书/书 第2卷.epub');
+      await json('POST', '/api/library/delete', body: {}, status: 400);
+      await json('POST', '/api/library/delete', body: {'ids': []}, status: 400);
+      expect(
+        await json(
+          'POST',
+          '/api/library/delete',
+          body: {
+            'ids': [a, '$b', 9999, 'x'],
+          },
+        ),
+        {'deleted': 2},
+      );
+      expect(db.select('SELECT * FROM downloads'), isEmpty);
+    });
+
+    test('files are served as EPUB attachments', () async {
+      final id = addDownload(bytes: [1, 2, 3]);
+      final res = await call('GET', '/files/$id');
+      expect(res.statusCode, 200);
+      expect(res.headers['content-type'], 'application/epub+zip');
+      expect(res.headers['content-length'], '3');
+      expect(
+        res.headers['content-disposition'],
+        allOf(
+          contains('attachment'),
+          contains(Uri.encodeComponent('书 第1卷.epub')),
+        ),
+      );
+      expect(await res.read().expand((c) => c).toList(), [1, 2, 3]);
+    });
+
+    test('a missing row or file is 404', () async {
+      await json('GET', '/files/9999', status: 404);
+      final id = addDownload(withFile: false);
+      await json('GET', '/files/$id', status: 404);
+    });
+
+    test('zip bundles the existing selected files', () async {
+      final a = addDownload(bytes: [1]);
+      final b = addDownload(
+        volume: '第2卷',
+        path: '繁體/书/书 第2卷.epub',
+        bytes: [2, 2],
+      );
+      final gone = addDownload(
+        volume: '第3卷',
+        path: '繁體/书/书 第3卷.epub',
+        withFile: false,
+      );
+      await json('GET', '/api/library/zip', status: 404);
+      await json('GET', '/api/library/zip?ids=$gone,9999,x', status: 404);
+
+      final res = await call('GET', '/api/library/zip?ids=$a,$b,$gone');
+      expect(res.statusCode, 200);
+      expect(res.headers['content-type'], 'application/zip');
+      // Named after the book folder, not the script root above it.
+      expect(
+        res.headers['content-disposition'],
+        endsWith("''${Uri.encodeComponent('书.zip')}"),
+      );
+      final bytes = await res.read().expand((c) => c).toList();
+      expect(res.headers['content-length'], '${bytes.length}');
+      final zip = ZipDecoder().decodeBytes(bytes);
+      expect(
+        {for (final f in zip) f.name: f.readBytes()!.toList()},
+        {
+          '繁體/书/书 第1卷.epub': [1],
+          '繁體/书/书 第2卷.epub': [2, 2],
+        },
+      );
+      // The temporary archive is removed once streamed.
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(Directory(p.join(tmp.path, 'cache', 'zip')).listSync(), isEmpty);
+    });
+
+    test('zip of several books keeps each book in its folder', () async {
+      final a = addDownload();
+      final b = addDownload(title: '乙', path: '繁體/乙/乙 第1卷.epub');
+      final res = await call('GET', '/api/library/zip?ids=$a,$b');
+      expect(
+        res.headers['content-disposition'],
+        endsWith("''${Uri.encodeComponent('輕小說.zip')}"),
+      );
+      final zip = ZipDecoder().decodeBytes(
+        await res.read().expand((c) => c).toList(),
+      );
+      expect([for (final f in zip) f.name]..sort(), [
+        '繁體/乙/乙 第1卷.epub',
+        '繁體/书/书 第1卷.epub',
+      ]);
+    });
+
+    test('convert validates its input and creates the other script', () async {
+      final id = addDownload(
+        path: '简体/书/书 第1卷.epub',
+        variant: 'original',
+        bytes: _epub(),
+      );
+      await json('POST', '/api/library/convert', body: {}, status: 400);
+      await json(
+        'POST',
+        '/api/library/convert',
+        body: {
+          'ids': [id],
+          'variant': 'bogus',
+        },
+        status: 400,
+      );
+      await json(
+        'POST',
+        '/api/library/convert',
+        body: {'ids': [], 'variant': 'tw'},
+        status: 400,
+      );
+      final r = await json(
+        'POST',
+        '/api/library/convert',
+        body: {
+          'ids': [id],
+          'variant': 'tw',
+        },
+      );
+      expect(r['created'], 1);
+      final variants = {
+        for (final row in db.select('SELECT variant, file_path FROM downloads'))
+          row['variant']: row['file_path'],
+      };
+      expect(variants.keys, {'original', 'tw'});
+      expect(
+        File(p.join(runner.libraryDir, variants['tw'] as String)).existsSync(),
+        isTrue,
+      );
+      // Converting again finds nothing to do.
+      expect(
+        (await json(
+          'POST',
+          '/api/library/convert',
+          body: {
+            'ids': [id],
+            'variant': 'original',
+          },
+        ))['created'],
+        0,
+      );
+    });
+  });
+
+  group('follows', () {
+    test('put creates, updates and lists a follow', () async {
+      writeInfo(101, _info(101, '书', ['第1卷']));
+      expect(
+        await json(
+          'PUT',
+          '/api/follows/bilinovel/101',
+          body: {'autoDownload': true},
+        ),
+        {'autoDownload': true, 'traditional': true},
+      );
+      var row = db.select('SELECT * FROM follows').single;
+      expect(row['book_title'], '书');
+      expect(row['auto_download'], 1);
+
+      await json(
+        'PUT',
+        '/api/follows/bilinovel/101',
+        body: {'bookTitle': '改名', 'traditional': false},
+      );
+      row = db.select('SELECT * FROM follows').single;
+      expect(row['book_title'], '改名');
+      expect(row['auto_download'], 0);
+      expect(row['traditional'], 0);
+
+      final list = await json('GET', '/api/follows');
+      expect(list['checking'], false);
+      final f = (list['follows'] as List).single as Map;
+      expect(f['rawTitle'], '改名');
+      expect(f['sourceLabel'], '嗶哩輕小說');
+      expect(f['cover'], '/api/covers/bilinovel/101');
+      expect(f['error'], isNull);
+      expect(f['hasUpdate'], false);
+    });
+
+    test('put validates the source and survives a failing engine', () async {
+      await json('PUT', '/api/follows/nope/1', status: 404);
+      await json('PUT', '/api/follows/bilinovel/404');
+      expect(
+        db.select('SELECT book_title FROM follows').single['book_title'],
+        '書號 404',
+      );
+    });
+
+    test('delete and ack', () async {
+      db.execute(
+        'INSERT INTO follows (source, book_id, book_title, has_update, '
+        "update_summary, new_volumes, changed_volumes) VALUES "
+        "('bilinovel', 1, '书', 1, 'x', '[\"第3卷\"]', '[\"第1卷\"]')",
+      );
+      var f =
+          ((await json('GET', '/api/follows'))['follows'] as List).single
+              as Map;
+      expect(f['newVolumes'], ['第3卷']);
+      expect(f['changedVolumes'], ['第1卷']);
+      await json('POST', '/api/follows/bilinovel/1/ack');
+      f =
+          ((await json('GET', '/api/follows'))['follows'] as List).single
+              as Map;
+      expect(f['hasUpdate'], false);
+      expect(f['newVolumes'], isEmpty);
+      await json('DELETE', '/api/follows/bilinovel/1');
+      expect(db.select('SELECT * FROM follows'), isEmpty);
+    });
+
+    test('rows stored before volume lists are read from the summary', () async {
+      db.execute(
+        'INSERT INTO follows (source, book_id, book_title, has_update, '
+        "update_summary, check_error) VALUES ('wenku8', 2, '书', 1, "
+        "'未下載 2 卷：第3卷、第4卷；內容有更新 1 卷：第1卷', '连接失败')",
+      );
+      final f =
+          ((await json('GET', '/api/follows'))['follows'] as List).single
+              as Map;
+      expect(f['newVolumes'], ['第3卷', '第4卷']);
+      expect(f['changedVolumes'], ['第1卷']);
+      expect(f['error'], '连接失败');
+    });
+
+    test('updates sort before quiet follows', () async {
+      db.execute(
+        'INSERT INTO follows (source, book_id, book_title, has_update) '
+        "VALUES ('bilinovel', 1, 'a', 0), ('bilinovel', 2, 'b', 1)",
+      );
+      final ids = [
+        for (final f in (await json('GET', '/api/follows'))['follows'] as List)
+          (f as Map)['bookId'],
+      ];
+      expect(ids, [2, 1]);
+    });
+
+    test('check starts a pass in the background', () async {
+      expect(await json('POST', '/api/follows/check'), {'ok': true});
+    });
+  });
+
+  test('upstream state is part of the status', () async {
+    db.execute(
+      "INSERT INTO kv (key, value) VALUES ('upstream.latest', 'v0.3.0')",
+    );
+    final s = await json('GET', '/api/status');
+    expect((s['upstream'] as Map)['updateAvailable'], true);
+  });
+}
