@@ -233,6 +233,7 @@ Future<void> main(List<String> args) async {
     db,
     current: config.upstreamVersion,
     enabled: config.upstreamCheck,
+    client: httpClient,
   );
   // After an import or its undo, the same steps as a start: resume the
   // queue, then recompute what derives from the replaced rows.

@@ -69,6 +69,13 @@ void main() {
     expect(c.status()['updateAvailable'], false);
   });
 
+  test('a build without a pinned tag never reports an update', () async {
+    final c = check((_) async => tags(['v0.3.0']), current: 'unknown');
+    await c.checkIfDue();
+    expect(c.status()['latest'], 'v0.3.0');
+    expect(c.status()['updateAvailable'], false);
+  });
+
   test('a check done within a day is not repeated', () async {
     var calls = 0;
     final c = check((_) async {

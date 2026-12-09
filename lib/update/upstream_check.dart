@@ -29,7 +29,11 @@ class UpstreamCheck {
     return {
       'current': current,
       'latest': latest,
-      'updateAvailable': latest != null && compareVersions(latest, current) > 0,
+      // A build without a pinned tag ('unknown') cannot be behind one.
+      'updateAvailable':
+          latest != null &&
+          _versionParts(current) != null &&
+          compareVersions(latest, current) > 0,
       'checkedAt': _kv('upstream.checked_at'),
     };
   }
