@@ -15,6 +15,9 @@ Covered, in dark and light, at 1440x900 and 390x844 where noted:
   its file checkboxes update the selection bar.
 - Phone: the panel is full screen and closing returns to the library.
 - Search, jobs and follows tabs render; every case fails on page or console errors.
+- Links from server data allow only http(s); polling stops while the tab is hidden;
+  error toasts stay until closed; a missing `dev/mock.js` does not blank the page;
+  the mock answers every API route the UI calls during a walkthrough (no 404).
 
 ## Run
 

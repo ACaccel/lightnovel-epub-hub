@@ -227,7 +227,7 @@
       if (!b) return err('找不到這本書', 404);
       if (b.id === books[3].id && !handle.failedOnce) { handle.failedOnce = true; return err('無法從站台取得書籍資料', 502); }
       const f = follows.get(b.id);
-      const srcs = sourcesOf(b).map((x) => ({ ...x, title: b.title, url: '#', match: x.source === 'bilinovel' ? null : 'workKey' }));
+      const srcs = sourcesOf(b).map((x) => ({ ...x, title: b.title, url: x.source === 'bilinovel' ? `https://www.bilinovel.com/novel/${x.id}.html` : `https://www.wenku8.net/book/${x.id}.htm`, match: x.source === 'bilinovel' ? null : 'workKey' }));
       if (m[1] === 'wenku8') srcs.reverse();
       return json({ ...b, source: m[1], id: Number(m[2]), rawTitle: b.title, publisher: 'Mock 文庫', badges: b.id === books[0].id ? ['已動畫化'] : [],
         sources: srcs, rows: rowsOf(b), preference: settings.sourcePreference, follow: f ? { autoDownload: f.autoDownload, traditional: f.traditional } : null });

@@ -12,6 +12,8 @@ function h(tag, attrs, ...kids) {
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v == null || v === false) continue;
     if (k === 'class') e.className = v;
+    // Through the CSSOM, so a strict style-src (no inline attributes) still applies it.
+    else if (k === 'style') e.style.cssText = v;
     else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
     else if (PROP_ATTRS.has(k)) e[k] = v;
     else e.setAttribute(k, v === true ? '' : v);
@@ -115,11 +117,25 @@ function lsSet(k, v) { try { localStorage.setItem(k, v); } catch { /* storage un
 
 // ---------- api / toast ----------
 
+// Links from server data may come from upstream sites; only web addresses are
+// followed, so a javascript: or data: URL never becomes a link.
+function safeHttpUrl(value) {
+  if (typeof value !== 'string') return null;
+  try {
+    const u = new URL(value, location.href);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : null;
+  } catch { return null; }
+}
+
+// An error stays until dismissed, since a failure can be missed in a few
+// seconds; other messages leave on their own.
 function toast(msg, kind, link) {
-  const el = h('div', { class: 'toast' + (kind === 'error' ? ' error' : ''), role: kind === 'error' ? 'alert' : 'status' }, msg);
+  const isError = kind === 'error';
+  const el = h('div', { class: 'toast' + (isError ? ' error' : ''), role: isError ? 'alert' : 'status' }, msg);
   if (link) el.append(h('a', { href: link.href }, link.text));
+  if (isError) el.append(h('button', { type: 'button', class: 'toast-close', 'aria-label': '關閉訊息', onclick: () => el.remove() }, '×'));
   $('#toasts').append(el);
-  setTimeout(() => el.remove(), kind === 'error' ? 6000 : 4000);
+  if (!isError) setTimeout(() => el.remove(), 4000);
 }
 
 // Asks before an action the user may not mean, in the page's own dialog:
@@ -331,7 +347,7 @@ function renderHealth(s) {
 }
 
 // The Windows build: its reader catalog serves this computer only, so it is
-// not offered (roadmap D16), and its library folder can be moved (D15).
+// not offered, and its library folder can be moved.
 function renderLibraryLocation(s) {
   $('#opds-sec').hidden = !!s.bundle;
   $('#library-sec').hidden = !s.library;
@@ -874,7 +890,7 @@ function renderPanel() {
   // Corrections of the automatic cross-source match stay folded away.
   const sourcesBox = h('div', { class: 'sources-box' },
     d.sources.map((x) => h('span', { class: 'src-item', 'data-src': x.source },
-      x.url ? h('a', { class: 'ext', href: x.url, target: '_blank', rel: 'noopener', title: `在新分頁開啟${x.label}` }, x.label, ' ↗') : x.label,
+      safeHttpUrl(x.url) ? h('a', { class: 'ext', href: safeHttpUrl(x.url), target: '_blank', rel: 'noopener', title: `在新分頁開啟${x.label}` }, x.label, ' ↗') : x.label,
       x.blocked ? h('span', { class: 'chip danger' }, '已下架') : null,
       x.error ? h('span', { class: 'chip warn', title: x.error }, '讀取失敗') : null,
       x.pending ? h('span', { class: 'chip', title: '這個來源回應較慢，讀到後會自動補上' }, '讀取中') : null)),
@@ -1056,9 +1072,11 @@ async function loadJobs() {
   renderJobs();
 }
 
+// A hidden tab does not poll; it refreshes once when it becomes visible again.
 function schedulePoll() {
   clearTimeout(jobTimer);
-  const fast = state.jobs.some((j) => j.status === 'running' || (j.status === 'queued' && !state.queuePaused)) && !document.hidden;
+  if (document.hidden) return;
+  const fast = state.jobs.some((j) => j.status === 'running' || (j.status === 'queued' && !state.queuePaused));
   jobTimer = setTimeout(async () => {
     await Promise.all([loadJobs(), loadStatus()]);
     if (state.tab === 'follows') loadFollows(true);
@@ -1372,7 +1390,14 @@ function tickElapsed() {
   }
   for (const id of etaMarks.keys()) if (!seen.has(id)) etaMarks.delete(id);
 }
-setInterval(tickElapsed, 1000);
+let tickTimer = null;
+function startTicker() {
+  if (!tickTimer) tickTimer = setInterval(tickElapsed, 1000);
+}
+function stopTicker() {
+  clearInterval(tickTimer);
+  tickTimer = null;
+}
 
 async function showLog(job) {
   const dlg = $('#dlg-log');
@@ -1610,8 +1635,8 @@ function newVolumesBadge(b) {
 }
 
 // The Windows app window opens library files where they are, since the
-// library sits on the same computer and a download would only copy them
-// (roadmap D14). A browser, including the app's fallback, downloads them.
+// library sits on the same computer and a download would only copy them.
+// A browser, including the app's fallback, downloads them.
 const opensInPlace = () => !!(appHost && state.status?.library);
 
 function libraryFilePath(f) {
@@ -2084,8 +2109,10 @@ function drawUpdateDialog() {
   $('#update-sub').textContent = `目前版本 v${u.current}`;
   $('#update-notes').textContent = u.notes || '';
   const page = $('#update-page');
-  page.hidden = !u.pageUrl;
-  if (u.pageUrl) page.href = u.pageUrl;
+  const pageUrl = safeHttpUrl(u.pageUrl);
+  page.hidden = !pageUrl;
+  if (pageUrl) page.href = pageUrl;
+  else page.removeAttribute('href');
 
   let note = '';
   let warn = !!u.error;
@@ -2315,7 +2342,10 @@ function setLang(lang) {
 // ---------- init ----------
 
 async function init() {
-  if (new URLSearchParams(location.search).has('mock')) await import('./dev/mock.js');
+  if (new URLSearchParams(location.search).has('mock')) {
+    // The deployed image leaves web/dev out; carry on against the real API.
+    try { await import('./dev/mock.js'); } catch (err) { console.warn('mock data is not available, using the real API', err); }
+  }
   await applyLang();
   // Both scripts are shown with the current one marked, so the control reads
   // as a state rather than as the action of switching away from it.
@@ -2356,7 +2386,18 @@ async function init() {
   });
   window.addEventListener('hashchange', applyRoute);
   window.addEventListener('resize', updateTopHeight);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) schedulePoll(); });
+  document.addEventListener('visibilitychange', async () => {
+    if (document.hidden) {
+      clearTimeout(jobTimer);
+      stopTicker();
+      return;
+    }
+    startTicker();
+    clearTimeout(jobTimer);
+    await Promise.all([loadJobs(), loadStatus()]);
+    if (state.tab === 'follows') loadFollows(true);
+    schedulePoll();
+  });
 
   initSettings();
   initAppWindow();
@@ -2368,6 +2409,7 @@ async function init() {
   const r = parseHash();
   if (!r.book && r.q) input.value = r.q;
   applyRoute();
+  if (!document.hidden) startTicker();
   schedulePoll();
 }
 
