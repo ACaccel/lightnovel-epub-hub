@@ -63,7 +63,7 @@ Same volume on both sites (文學少女 1):
 
 | Source | Notes |
 |---|---|
-| ESJ Zone (esjzone.cc) | Mostly fan translations, many of the web serial. Some chapters are password-protected, and some pages need a login. go-novel-dl has the most complete support (login, automatic chapter-password unlock); novel-downloader also supports it. Either could be wrapped as an engine. Expect the web-serial edition, without illustrations. |
+| ESJ Zone (esjzone.cc) | Evaluated 2026-12-10 and not added. Without a login every listing and tag search shows only the 原創 (Chinese original) category, so the fan translations of Japanese novels that overlap with the other sources appear to need an account (unverified). The site is slow and unreliable (0.6 to 40 s per page, intermittent 520/522), with no Cloudflare and no rate limit seen. Tools: novel-downloader (MIT) worked with a long timeout, keeps original images and nests volumes, but exits 0 on failure and needs a config file; go-novel-dl (AGPL) caps its ESJ timeout at 10 to 12 s in code (9 of 12 runs failed), leaves failed chapters empty, re-encodes images to JPEG and converts to Simplified by default. Neither unlocks password chapters on its own or downloads a single volume; volumes are author-written markup, so mapping them to chapter ranges is heuristic. |
 | 輕之國度 (lightnovel.us) | Original posting place for many 台版 scans. Cloudflare-protected, and some posts need a login and points. No maintained tool found. |
 | 天使動漫 (tsdm) | Needs a login and points. No tool found. |
 | 真白萌 (masiro.me) | Registration closed; mostly fan translations. |
