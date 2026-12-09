@@ -245,6 +245,9 @@ Future<void> main(List<String> args) async {
       await backfillQuality(db, runner.libraryDir);
     },
   );
+  // An import replaces the jobs table and job directories, so nothing may
+  // start while it is applied; the held queue looks again by itself.
+  runner.canStart = () => !transfer.working;
   // Only the app window can install an update, so a server started on its
   // own does not offer one.
   final appUpdate = shell && config.appVersion != null

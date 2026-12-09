@@ -28,7 +28,8 @@ Future<void> main(List<String> args) async {
       exitCode = 3;
       return;
     case 'sleep':
-      await Future<void>.delayed(const Duration(seconds: 5));
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
+      File('${Platform.environment['ENGINE_DIR']}/survived').createSync();
       return;
   }
   switch (args.isEmpty ? '' : args.first) {
@@ -287,13 +288,13 @@ void main() {
     );
   });
 
-  test('a slow info call times out', () async {
+  test('a slow info call times out and ends the engine', () async {
     final d = engineDir('a', manifest('a', ['s']));
     File(p.join(d.path, 'mode')).writeAsStringSync('sleep');
     final engine = EngineClient(
       EngineManifest.fromJson(manifest('a', ['s'])),
       d.path,
-      infoTimeout: const Duration(milliseconds: 200),
+      infoTimeout: const Duration(milliseconds: 500),
     );
     await expectLater(
       engine.info(1),
@@ -305,6 +306,9 @@ void main() {
         ),
       ),
     );
+    // An engine left running would wake up and leave this file.
+    await Future<void>.delayed(const Duration(seconds: 2));
+    expect(File(p.join(d.path, 'survived')).existsSync(), isFalse);
   });
 
   test(

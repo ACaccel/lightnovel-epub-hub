@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../db.dart';
+import '../engines/protocol.dart';
 import '../epub/quality.dart';
 import '../library/location.dart';
 import '../library/placement.dart';
@@ -90,11 +91,16 @@ class JobRunner {
   /// Where finished files go; jobs wait while it is unavailable or moving.
   final LibraryLocation library;
 
-  /// How often a queue held for an unavailable library looks again.
-  final Duration libraryRetry;
+  /// How often a held queue looks again: one whose library is unavailable,
+  /// or that [canStart] holds.
+  final Duration heldRetry;
+
+  /// Whether jobs may start now. The server holds the queue while an import
+  /// replaces the database and job directories under it.
+  bool Function() canStart = _always;
 
   final Map<String, _Running> _running = {};
-  Timer? _waitForLibrary;
+  Timer? _retryHeld;
 
   JobRunner(
     this.db, {
@@ -104,8 +110,10 @@ class JobRunner {
     this.keepJobDirs = const Duration(days: 7),
     this.onFinished,
     LibraryLocation? library,
-    this.libraryRetry = const Duration(seconds: 30),
+    this.heldRetry = const Duration(seconds: 30),
   }) : library = library ?? LibraryLocation(dataDir);
+
+  static bool _always() => true;
 
   String get libraryDir => library.dir;
   String jobDir(int id) => p.join(dataDir, 'jobs', '$id');
@@ -365,7 +373,6 @@ class JobRunner {
   }
 
   /// Starts the next queued job of every source that has none running.
-  /// Starts queued jobs that can run now.
   void resume() => _pump();
 
   void _pump() {
@@ -373,12 +380,12 @@ class JobRunner {
       "SELECT * FROM jobs WHERE status = 'queued' ORDER BY queue_pos, id",
     );
     if (queued.isEmpty || queuePaused) return;
-    // A library on a drive that is not plugged in: keep the queue and look
-    // again shortly. A move ends with resume().
-    if (!library.ready) {
+    // A library on a drive that is not plugged in, or an import in progress:
+    // keep the queue and look again shortly. A move ends with resume().
+    if (!library.ready || !canStart()) {
       if (!library.moving) {
-        _waitForLibrary ??= Timer(libraryRetry, () {
-          _waitForLibrary = null;
+        _retryHeld ??= Timer(heldRetry, () {
+          _retryHeld = null;
           _pump();
         });
       }
@@ -400,150 +407,239 @@ class JobRunner {
   Future<void> _runJob(Row row, _Running running) async {
     final id = row['id'] as int;
     final source = row['source'] as String;
-    final dir = Directory(jobDir(id))..createSync(recursive: true);
-    final log = File(logPath(id)).openWrite(mode: FileMode.append);
-    final engine = engineDir(source);
-    if (engine == null) {
-      await log.close();
-      db.execute(
-        "UPDATE jobs SET status = 'failed', message = ?, finished_at = ? "
-        'WHERE id = ?',
-        ['沒有可用的下載引擎：$source', nowIso(), id],
+    IOSink? log;
+    // Set once the job's final status is written; later steps only tidy up.
+    var settled = false;
+    try {
+      final dir = Directory(jobDir(id))..createSync(recursive: true);
+      log = File(logPath(id)).openWrite(mode: FileMode.append);
+      final engine = engineDir(source);
+      if (engine == null) {
+        await _closeLog(log);
+        log = null;
+        _fail(id, '沒有可用的下載引擎：$source');
+        settled = true;
+        return;
+      }
+      // A job interrupted by a restart resumes with the volumes it has not
+      // stored yet. A merged file only exists once every volume is in, so a
+      // merged job starts over.
+      final merge = row['merge'] == 1;
+      final finished = merge ? const <String>{} : _storedVolumes(id);
+      final volumes = [
+        for (final v
+            in (jsonDecode(row['volumes_json'] as String) as List)
+                .cast<String>())
+          if (!finished.contains(v)) v,
+      ];
+      final earlierMissing = merge ? 0 : _storedMissingImages(id);
+      final base = merge ? 0 : _storedChapters(id);
+      final spec = JobSpec(
+        source: source,
+        bookId: row['book_id'] as int,
+        bookTitle: row['book_title'] as String,
+        volumes: volumes,
+        merge: merge,
+        traditional: row['traditional'] == 1,
+        engineDir: engine,
+        workDir: dir.path,
       );
-      return;
-    }
-    // A job interrupted by a restart resumes with the volumes it has not
-    // stored yet. A merged file only exists once every volume is in, so a
-    // merged job starts over.
-    final merge = row['merge'] == 1;
-    final finished = merge ? const <String>{} : _storedVolumes(id);
-    final volumes = [
-      for (final v
-          in (jsonDecode(row['volumes_json'] as String) as List).cast<String>())
-        if (!finished.contains(v)) v,
-    ];
-    final earlierMissing = merge ? 0 : _storedMissingImages(id);
-    final base = merge ? 0 : _storedChapters(id);
-    final spec = JobSpec(
-      source: source,
-      bookId: row['book_id'] as int,
-      bookTitle: row['book_title'] as String,
-      volumes: volumes,
-      merge: merge,
-      traditional: row['traditional'] == 1,
-      engineDir: engine,
-      workDir: dir.path,
-    );
-    final specFile = File(p.join(dir.path, 'spec.json'))
-      ..writeAsStringSync(jsonEncode(spec.toJson()));
+      final specFile = File(p.join(dir.path, 'spec.json'))
+        ..writeAsStringSync(jsonEncode(spec.toJson()));
 
-    db.execute(
-      "UPDATE jobs SET status = 'running', started_at = ?, message = '', "
-      'progress_base = ?, progress_done = ?, progress_total = 0 WHERE id = ?',
-      [nowIso(), base, base, id],
-    );
-    String? error;
-    var missingImages = earlierMissing;
-    if (finished.isNotEmpty) {
-      log.writeln('resuming: ${finished.length} volume(s) already stored');
-    }
+      db.execute(
+        "UPDATE jobs SET status = 'running', started_at = ?, message = '', "
+        'progress_base = ?, progress_done = ?, progress_total = 0 WHERE id = ?',
+        [nowIso(), base, base, id],
+      );
+      String? error;
+      // A result the server could not handle (a full disk, a library file
+      // held open by a reader); unlike [error] it says nothing about the site.
+      String? failure;
+      var missingImages = earlierMissing;
+      if (finished.isNotEmpty) {
+        log.writeln('resuming: ${finished.length} volume(s) already stored');
+      }
 
-    if (volumes.isNotEmpty) {
-      try {
-        final process = await Process.start(command.executable, [
-          ...command.leadingArgs,
-          specFile.path,
-        ]);
+      if (volumes.isNotEmpty) {
+        final Process process;
+        try {
+          process = await Process.start(command.executable, [
+            ...command.leadingArgs,
+            specFile.path,
+          ]);
+        } on ProcessException catch (e) {
+          throw StateError('無法啟動下載程序：${e.message}');
+        }
         running.process = process;
         if (running.stop != null) killTree(process);
+        final jobLog = log;
+        void handle(Map<String, Object?> event) {
+          switch (event['type']) {
+            case 'total':
+              db.execute(
+                'UPDATE jobs SET progress_total = ?, book_title = ? WHERE id = ?',
+                [base + (event['chapters'] as int), event['bookTitle'], id],
+              );
+            case 'label':
+              db.execute('UPDATE jobs SET current_label = ? WHERE id = ?', [
+                event['label'],
+                id,
+              ]);
+            case 'progress':
+              db.execute('UPDATE jobs SET progress_done = ? WHERE id = ?', [
+                base + (event['done'] as int),
+                id,
+              ]);
+            case 'file':
+              missingImages += _recordDownload(id, spec, event);
+            case 'missingImages':
+              missingImages += event['count'] as int? ?? 0;
+            case 'error':
+              error = event['message'] as String?;
+          }
+        }
+
         final stdoutDone = process.stdout
-            .transform(utf8.decoder)
+            .transform(const Utf8Decoder(allowMalformed: true))
             .transform(const LineSplitter())
             .forEach((line) {
               if (!line.startsWith(eventPrefix)) {
-                log.writeln(line);
+                jobLog.writeln(line);
                 return;
               }
-              final event =
+              // After a failure the job is ending; later files stay out of
+              // the library rather than land half recorded.
+              if (failure != null) return;
+              try {
+                handle(
                   jsonDecode(line.substring(eventPrefix.length))
-                      as Map<String, Object?>;
-              switch (event['type']) {
-                case 'total':
-                  db.execute(
-                    'UPDATE jobs SET progress_total = ?, book_title = ? WHERE id = ?',
-                    [base + (event['chapters'] as int), event['bookTitle'], id],
-                  );
-                case 'label':
-                  db.execute('UPDATE jobs SET current_label = ? WHERE id = ?', [
-                    event['label'],
-                    id,
-                  ]);
-                case 'progress':
-                  db.execute('UPDATE jobs SET progress_done = ? WHERE id = ?', [
-                    base + (event['done'] as int),
-                    id,
-                  ]);
-                case 'file':
-                  missingImages += _recordDownload(id, spec, event);
-                case 'missingImages':
-                  missingImages += event['count'] as int? ?? 0;
-                case 'error':
-                  error = event['message'] as String?;
+                      as Map<String, Object?>,
+                );
+              } catch (e, st) {
+                failure = '無法處理下載結果：${errorText(e)}';
+                jobLog.writeln('$e\n$st');
+                killTree(process);
               }
             });
         final stderrDone = process.stderr
-            .transform(utf8.decoder)
-            .forEach(log.write);
-        final exitCode = await process.exitCode;
-        await Future.wait([stdoutDone, stderrDone]);
-        if (exitCode != 0 && error == null && running.stop == null) {
-          error = '下載程序異常結束（exit $exitCode）';
+            .transform(const Utf8Decoder(allowMalformed: true))
+            .forEach(jobLog.write);
+        try {
+          // Waiting on all three at once keeps an error of either stream
+          // from going unhandled while the process still runs.
+          final results = await Future.wait<Object?>([
+            process.exitCode,
+            stdoutDone,
+            stderrDone,
+          ]);
+          final exitCode = results.first as int;
+          if (exitCode != 0 && error == null && running.stop == null) {
+            error = '下載程序異常結束（exit $exitCode）';
+          }
+        } finally {
+          running.process = null;
         }
-      } catch (e) {
-        error = '無法啟動下載程序：$e';
-      } finally {
+      }
+      if (running.stop case _Stop.pause || _Stop.requeue) {
+        final paused = running.stop == _Stop.pause;
+        log.writeln(paused ? 'paused' : 'stopped: the queue was paused');
+        await _closeLog(log);
+        log = null;
+        _settle(id, paused ? 'paused' : 'queued');
+        settled = true;
+        return;
+      }
+      await _closeLog(log);
+      log = null;
+      final producedFiles =
+          db.select(
+                'SELECT COUNT(DISTINCT file_path) n FROM downloads WHERE job_id = ?',
+                [id],
+              ).first['n']
+              as int;
+
+      final status = running.stop == _Stop.cancel
+          ? 'cancelled'
+          : failure != null || error != null
+          ? 'failed'
+          : 'done';
+      final message = switch (status) {
+        'done' when missingImages > 0 =>
+          '已完成，產生 $producedFiles 個檔案；$missingImages 張插圖下載失敗',
+        'done' => '已完成，產生 $producedFiles 個檔案',
+        'cancelled' => '已取消',
+        _ => failure ?? error ?? '',
+      };
+      db.execute(
+        'UPDATE jobs SET status = ?, message = ?, finished_at = ?, '
+        'missing_images = ? WHERE id = ?',
+        [status, message, nowIso(), missingImages, id],
+      );
+      settled = true;
+      if (status != 'cancelled' && failure == null) {
+        onFinished?.call(source, error);
+      }
+      if (status == 'done') _clearStage(dir);
+    } catch (e, st) {
+      // Anything unexpected ends this job only: an error escaping here would
+      // either requeue the same job forever or end the server.
+      stderr.writeln('job $id: $e\n$st');
+      if (running.process case final process?) {
+        try {
+          killTree(process);
+        } catch (_) {
+          // The process may already be gone.
+        }
         running.process = null;
       }
-    }
-    if (running.stop case _Stop.pause || _Stop.requeue) {
-      final paused = running.stop == _Stop.pause;
-      log.writeln(paused ? 'paused' : 'stopped: the queue was paused');
-      await log.close();
-      _settle(id, paused ? 'paused' : 'queued');
-      return;
-    }
-    await log.close();
-    final producedFiles =
-        db.select(
-              'SELECT COUNT(DISTINCT file_path) n FROM downloads WHERE job_id = ?',
-              [id],
-            ).first['n']
-            as int;
-
-    final status = running.stop == _Stop.cancel
-        ? 'cancelled'
-        : error != null
-        ? 'failed'
-        : 'done';
-    final message = switch (status) {
-      'done' when missingImages > 0 =>
-        '已完成，產生 $producedFiles 個檔案；$missingImages 張插圖下載失敗',
-      'done' => '已完成，產生 $producedFiles 個檔案',
-      'cancelled' => '已取消',
-      _ => error ?? '',
-    };
-    db.execute(
-      'UPDATE jobs SET status = ?, message = ?, finished_at = ?, '
-      'missing_images = ? WHERE id = ?',
-      [status, message, nowIso(), missingImages, id],
-    );
-    if (status != 'cancelled') onFinished?.call(source, error);
-    final stage = Directory(p.join(dir.path, 'stage'));
-    if (status == 'done' && stage.existsSync()) {
-      // Keep only the logs; the EPUBs already live in the library.
-      for (final f in stage.listSync(recursive: true).whereType<File>()) {
-        if (f.path.endsWith('.epub')) f.deleteSync();
+      if (log != null) {
+        try {
+          log.writeln('$e\n$st');
+        } catch (_) {
+          // The log itself may be what failed.
+        }
+        await _closeLog(log);
       }
+      if (!settled) {
+        try {
+          _fail(id, '下載任務發生錯誤：${errorText(e)}');
+        } catch (e2) {
+          stderr.writeln('job $id: cannot record the failure: $e2');
+        }
+      }
+    }
+  }
+
+  void _fail(int id, String message) => db.execute(
+    "UPDATE jobs SET status = 'failed', message = ?, finished_at = ? "
+    'WHERE id = ?',
+    [message, nowIso(), id],
+  );
+
+  /// Closes a job log; a log that cannot be written must not fail the job.
+  static Future<void> _closeLog(IOSink log) async {
+    try {
+      await log.close();
+    } catch (e) {
+      stderr.writeln('cannot write a job log: $e');
+    }
+  }
+
+  /// Empties a finished job's stage directory, where the engine kept its
+  /// cache and the EPUBs now in the library, but keeps the engine's own log
+  /// files for as long as the job directory lives.
+  static void _clearStage(Directory jobDir) {
+    final stage = Directory(p.join(jobDir.path, 'stage'));
+    try {
+      if (!stage.existsSync()) return;
+      for (final entry in stage.listSync()) {
+        if (entry is File && entry.path.endsWith('.log')) continue;
+        entry.deleteSync(recursive: true);
+      }
+    } on FileSystemException catch (e) {
+      // Old job directories are removed later anyway.
+      stderr.writeln('cannot clear ${stage.path}: $e');
     }
   }
 

@@ -113,13 +113,15 @@ Writes raw EPUBs under `outDir` and reports on stdout with lines prefixed `@@ENG
 
 Other stdout and stderr lines are kept as the job log. Exit 0 only when every requested volume produced an `output`.
 
+`outDir` stays the same when a paused or restarted job runs again, so an engine may keep a cache there (it is also the engine's working directory). EPUBs from an earlier attempt are deleted before the engine starts; once the job is done, everything in `outDir` except top-level `*.log` files is deleted.
+
 ### `selftest` (optional)
 
 Runs offline checks (fixtures, imports) and exits 0 on success. Smoke tests run it in every candidate image.
 
 ### Errors
 
-On failure an engine exits non-zero and prints `{"error": "<user-facing message>"}` as its last stdout line.
+On failure an engine exits non-zero and prints `{"error": "<user-facing message>"}` as its last stdout line. A failing `download` first sends the same message as an `error` event; the job falls back to the plain line when no event came.
 
 ## Post-processing
 

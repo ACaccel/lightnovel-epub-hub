@@ -126,32 +126,10 @@ class EngineClient {
     if (!supports('probe')) {
       throw EngineException('${manifest.id} does not support probe');
     }
-    final argv = command('probe', ['$from', '$to']);
-    final process = await Process.start(
-      argv.first,
-      argv.skip(1).toList(),
-      environment: environment,
-    );
-    final stderrText = process.stderr.transform(utf8.decoder).join();
-    String? error;
-    await for (final line
-        in process.stdout
-            .transform(utf8.decoder)
-            .transform(const LineSplitter())) {
-      final json = _tryJson(line);
-      if (json == null) continue;
-      if (json.containsKey('id')) {
-        yield ProbeEntry.fromJson(json);
-      } else if (json['error'] is String) {
-        error = json['error'] as String;
-      }
-    }
-    final code = await process.exitCode;
-    if (code != 0) {
-      throw EngineException(
-        error ?? _lastLine(await stderrText) ?? 'probe exited with $code',
-      );
-    }
+    yield* _stream('probe', [
+      '$from',
+      '$to',
+    ], isEntry: (json) => json.containsKey('id')).map(ProbeEntry.fromJson);
   }
 
   /// Streams one inspection per requested volume, in order; the engine
@@ -165,8 +143,6 @@ class EngineClient {
       throw EngineException('${manifest.id} does not support inspect');
     }
     final tmp = Directory.systemTemp.createTempSync('inspect');
-    Process? process;
-    var exited = false;
     try {
       final spec = File(p.join(tmp.path, 'spec.json'))
         ..writeAsStringSync(
@@ -176,29 +152,41 @@ class EngineClient {
             'checkImages': checkImages,
           }),
         );
-      final argv = command('inspect', [spec.path]);
-      try {
-        // Engines may write logs to their cwd (upstream bili_novel_packer
-        // does), so keep that out of the server's directory.
-        process = await Process.start(
-          argv.first,
-          argv.skip(1).toList(),
-          workingDirectory: tmp.path,
-          environment: environment,
-        );
-      } on ProcessException catch (e) {
-        throw EngineException('cannot start ${manifest.id}: ${e.message}');
-      }
-      final stderrText = process.stderr.transform(utf8.decoder).join();
+      // Engines may write logs to their cwd (upstream bili_novel_packer
+      // does), so keep that out of the server's directory.
+      yield* _stream(
+        'inspect',
+        [spec.path],
+        isEntry: (json) => json['volume'] is String,
+        workingDirectory: tmp.path,
+      ).map(VolumeInspection.fromJson);
+    } finally {
+      tmp.deleteSync(recursive: true);
+    }
+  }
+
+  /// Runs [subcommand] and streams its JSON stdout lines that [isEntry]
+  /// accepts; other lines are logs, except an `{"error": …}` line, which
+  /// becomes the error when the engine fails.
+  Stream<Map<String, Object?>> _stream(
+    String subcommand,
+    List<String> args, {
+    required bool Function(Map<String, Object?> json) isEntry,
+    String? workingDirectory,
+  }) async* {
+    final process = await _start(subcommand, args, workingDirectory);
+    var exited = false;
+    try {
+      final stderrText = process.stderr.transform(_decoder).join();
       String? error;
       await for (final line
           in process.stdout
-              .transform(utf8.decoder)
+              .transform(_decoder)
               .transform(const LineSplitter())) {
         final json = _tryJson(line);
         if (json == null) continue;
-        if (json['volume'] is String) {
-          yield VolumeInspection.fromJson(json);
+        if (isEntry(json)) {
+          yield json;
         } else if (json['error'] is String) {
           error = json['error'] as String;
         }
@@ -207,13 +195,14 @@ class EngineClient {
       exited = true;
       if (code != 0) {
         throw EngineException(
-          error ?? _lastLine(await stderrText) ?? 'inspect exited with $code',
+          error ??
+              _lastLine(await stderrText) ??
+              '$subcommand exited with $code',
         );
       }
     } finally {
       // A listener that stops early must not leave the engine running.
-      if (!exited) process?.kill();
-      tmp.deleteSync(recursive: true);
+      if (!exited) process.kill();
     }
   }
 
@@ -221,36 +210,54 @@ class EngineClient {
     String subcommand,
     List<String> args,
   ) async {
-    final argv = command(subcommand, args);
-    final ProcessResult result;
+    final process = await _start(subcommand, args, null);
+    final stdoutText = process.stdout.transform(_decoder).join();
+    final stderrText = process.stderr.transform(_decoder).join();
+    final int code;
     try {
-      result = await Process.run(
-        argv.first,
-        argv.skip(1).toList(),
-        stdoutEncoding: utf8,
-        stderrEncoding: utf8,
-        environment: environment,
-      ).timeout(infoTimeout);
+      code = await process.exitCode.timeout(infoTimeout);
     } on TimeoutException {
+      // An engine waiting out a rate limit would otherwise sleep on, and
+      // keep the limit going with its retries.
+      process.kill();
       throw EngineException('${manifest.id} $subcommand timed out');
-    } on ProcessException catch (e) {
-      throw EngineException('cannot start ${manifest.id}: ${e.message}');
     }
-    final lines = (result.stdout as String)
+    final lines = (await stdoutText)
         .split('\n')
         .map((l) => l.trim())
         .where((l) => l.isNotEmpty)
         .toList();
     final last = lines.isEmpty ? null : _tryJson(lines.last);
-    if (result.exitCode != 0 || last == null || last['error'] is String) {
+    if (code != 0 || last == null || last['error'] is String) {
       throw EngineException(
         (last?['error'] as String?) ??
-            _lastLine(result.stderr as String) ??
-            '${manifest.id} $subcommand exited with ${result.exitCode}',
+            _lastLine(await stderrText) ??
+            '${manifest.id} $subcommand exited with $code',
       );
     }
     return last;
   }
+
+  Future<Process> _start(
+    String subcommand,
+    List<String> args,
+    String? workingDirectory,
+  ) async {
+    final argv = command(subcommand, args);
+    try {
+      return await Process.start(
+        argv.first,
+        argv.skip(1).toList(),
+        workingDirectory: workingDirectory,
+        environment: environment,
+      );
+    } on ProcessException catch (e) {
+      throw EngineException('cannot start ${manifest.id}: ${e.message}');
+    }
+  }
+
+  // Malformed output must not fail the call before its exit code is read.
+  static const _decoder = Utf8Decoder(allowMalformed: true);
 }
 
 /// All engines found under one directory, indexed by the sources they serve.

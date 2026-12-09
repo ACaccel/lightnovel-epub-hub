@@ -11,8 +11,6 @@ import 'package:lightnovel_epub_hub/engines/engine.dart';
 import 'package:lightnovel_epub_hub/health/source_health.dart';
 import 'package:lightnovel_epub_hub/text/opencc.dart';
 
-/// A book every source is expected to keep listing.
-
 Future<void> main(List<String> args) async {
   final offline = args.contains('--offline');
   final engines = EngineRegistry.load(

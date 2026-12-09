@@ -43,10 +43,12 @@ Future<void> main(List<String> args) async {
   try {
     await _run(spec);
     _emit({'type': 'done'});
+    await stdout.flush();
     exit(0);
   } catch (e, st) {
     stderr.writeln('$e\n$st');
-    _emit({'type': 'error', 'message': '$e'});
+    _emit({'type': 'error', 'message': errorText(e)});
+    await stdout.flush();
     exit(1);
   }
 }
@@ -54,10 +56,31 @@ Future<void> main(List<String> args) async {
 void _emit(Map<String, Object?> event) =>
     stdout.writeln('$eventPrefix${jsonEncode(event)}');
 
+/// The message of an engine's plain `{"error": …}` line (docs/engines.md),
+/// for an engine that fails without an `error` event.
+String? _errorLine(String line) {
+  final text = line.trim();
+  if (!text.startsWith('{')) return null;
+  try {
+    return switch (jsonDecode(text)) {
+      {'error': final String message} => message,
+      _ => null,
+    };
+  } on FormatException {
+    return null;
+  }
+}
+
 Future<void> _run(JobSpec spec) async {
-  final stage = Directory(p.join(spec.workDir, 'stage'));
-  if (stage.existsSync()) stage.deleteSync(recursive: true);
-  stage.createSync(recursive: true);
+  final stage = Directory(p.join(spec.workDir, 'stage'))
+    ..createSync(recursive: true);
+  // An engine may keep a cache in its stage directory (wenku8 keeps fetched
+  // chapters and images there), which lets a paused or restarted job go on
+  // where it stopped. EPUBs of an earlier attempt go, so that none of them
+  // is reported again.
+  for (final f in stage.listSync(recursive: true).whereType<File>()) {
+    if (f.path.endsWith('.epub')) f.deleteSync();
+  }
 
   final engine = EngineClient(
     EngineManifest.fromJson(
@@ -91,56 +114,98 @@ Future<void> _run(JobSpec spec) async {
   _engine = process;
 
   String? engineError;
+  String? plainError;
+  // The first failure on this side (an unreadable event, a file that cannot
+  // be post-processed); it stops the engine, since the job fails anyway.
+  (Object, StackTrace)? failure;
+  void fail(Object e, StackTrace st) {
+    if (failure != null) return;
+    failure = (e, st);
+    stderr.writeln('$e\n$st');
+    process.kill();
+  }
+
   var outputs = 0;
+  final produced = <String>{};
   final publishing = <Future<void>>[];
+  void handle(Map<String, Object?> event) {
+    switch (event['type']) {
+      case 'total':
+        _emit({
+          'type': 'total',
+          'chapters': event['chapters'],
+          'bookTitle': folderTitle,
+        });
+      case 'label' || 'progress':
+        _emit(event);
+      case 'warning':
+        stdout.writeln('warning: ${event['message'] ?? ''}');
+        if (event['missingImages'] case final int n when n > 0) {
+          _emit({'type': 'missingImages', 'count': n});
+        }
+      case 'output':
+        outputs++;
+        final names = (event['volumes'] as List).cast<String>();
+        produced.addAll(names);
+        publishing.add(
+          _publish(
+            spec,
+            info,
+            folderTitle,
+            File(event['path'] as String),
+            [
+              for (final n in names)
+                if (volumes[n] != null) volumes[n]!,
+            ],
+            File(p.join(spec.workDir, 'publish', '$outputs.epub')),
+          ).catchError(fail),
+        );
+      case 'error':
+        engineError = event['message'] as String?;
+    }
+  }
+
   final stdoutDone = process.stdout
-      .transform(utf8.decoder)
+      .transform(const Utf8Decoder(allowMalformed: true))
       .transform(const LineSplitter())
       .forEach((line) {
         if (!line.startsWith(engineEventPrefix)) {
           stdout.writeln(line);
+          plainError = _errorLine(line) ?? plainError;
           return;
         }
-        final event =
+        try {
+          handle(
             jsonDecode(line.substring(engineEventPrefix.length))
-                as Map<String, Object?>;
-        switch (event['type']) {
-          case 'total':
-            _emit({
-              'type': 'total',
-              'chapters': event['chapters'],
-              'bookTitle': folderTitle,
-            });
-          case 'label' || 'progress':
-            _emit(event);
-          case 'warning':
-            stdout.writeln('warning: ${event['message'] ?? ''}');
-            if (event['missingImages'] case final int n when n > 0) {
-              _emit({'type': 'missingImages', 'count': n});
-            }
-          case 'output':
-            outputs++;
-            final names = (event['volumes'] as List).cast<String>();
-            publishing.add(
-              _publish(spec, info, folderTitle, File(event['path'] as String), [
-                for (final n in names)
-                  if (volumes[n] != null) volumes[n]!,
-              ], File(p.join(spec.workDir, 'publish', '$outputs.epub'))),
-            );
-          case 'error':
-            engineError = event['message'] as String?;
+                as Map<String, Object?>,
+          );
+        } catch (e, st) {
+          fail(e, st);
         }
       });
   final stderrDone = process.stderr
-      .transform(utf8.decoder)
+      .transform(const Utf8Decoder(allowMalformed: true))
       .forEach(stderr.write);
-  final code = await process.exitCode;
-  await Future.wait([stdoutDone, stderrDone]);
+  final results = await Future.wait<Object?>([
+    process.exitCode,
+    stdoutDone,
+    stderrDone,
+  ]);
+  final code = results.first as int;
   await Future.wait(publishing);
+  if (failure case (final e, final st)?) Error.throwWithStackTrace(e, st);
   if (code != 0) {
-    throw StateError(engineError ?? '下載引擎異常結束（exit $code）');
+    throw StateError(engineError ?? plainError ?? '下載引擎異常結束（exit $code）');
   }
   if (outputs == 0) throw StateError('下載引擎沒有產生任何 EPUB 檔案');
+  // A merged file names every volume in it, so this holds for both layouts.
+  final absent = [
+    for (final n in spec.volumes)
+      if (!produced.contains(n)) n,
+  ];
+  if (absent.isNotEmpty) {
+    throw StateError('下載引擎沒有產生這些分卷：${absent.join('、')}');
+  }
 }
 
 Future<void> _publish(
@@ -158,7 +223,7 @@ Future<void> _publish(
     script,
   );
   staged.parent.createSync(recursive: true);
-  final result = await postprocessEpub(
+  await postprocessEpub(
     epub.path,
     staged.path,
     script: script,
@@ -171,7 +236,6 @@ Future<void> _publish(
     'staged': staged.absolute.path,
     'path': path,
     'variant': script.variant,
-    'language': result.language,
     'merged': volumes.length > 1,
     'quality': quality.toJson(),
     'volumes': [

@@ -145,7 +145,6 @@ void main() {
       'staged': staged.path,
       'path': '书/v1.epub',
       'variant': 'tw',
-      'language': 'zh-TW',
       'merged': false,
       'quality': {
         'editions': editions,
@@ -277,7 +276,7 @@ void main() {
       command: const JobCommand('false'),
       engineDir: (_) => dataDir.path,
       library: LibraryLocation(dataDir.path, configurable: true),
-      libraryRetry: const Duration(milliseconds: 20),
+      heldRetry: const Duration(milliseconds: 20),
     )..start();
     await Future<void>.delayed(const Duration(milliseconds: 100));
     expect(job(id)['status'], 'queued');
@@ -384,6 +383,101 @@ void main() {
       expect(runner.queuePaused, isFalse);
       expect(job(id)['status'], 'paused');
     });
+  });
+
+  Future<void> waitFor(bool Function() done) async {
+    for (var i = 0; i < 200 && !done(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+    }
+    expect(done(), isTrue);
+  }
+
+  test('a job that cannot be prepared fails and the queue goes on', () async {
+    db.execute(
+      'INSERT INTO jobs (book_id, book_title, volumes_json, merge, '
+      "traditional, origin, status, created_at) VALUES (1, '书', 'not json', "
+      "0, 1, 'manual', 'queued', ?)",
+      [nowIso()],
+    );
+    final broken = db.lastInsertRowId;
+    final next = addJob('queued', ['v1']);
+    addDownload(next, 'v1');
+    runner.start();
+    await waitFor(() => job(next)['status'] == 'done');
+    expect(job(broken)['status'], 'failed');
+    expect(job(broken)['message'], startsWith('下載任務發生錯誤：'));
+  });
+
+  test('a file the server cannot store fails only that job', () async {
+    final reports = <String?>[];
+    runner = JobRunner(
+      db,
+      dataDir: dataDir.path,
+      command: JobCommand(jobProgram.first, [
+        ...jobProgram.skip(1),
+        'emit',
+        jsonEncode({
+          'type': 'file',
+          'staged': p.join(dataDir.path, 'absent.epub'),
+          'path': '书/v1.epub',
+          'variant': 'tw',
+          'merged': false,
+          'volumes': [
+            {'name': 'v1', 'key': 'k', 'chapterCount': 3},
+          ],
+        }),
+      ]),
+      engineDir: (_) => dataDir.path,
+      onFinished: (_, error) => reports.add(error),
+    );
+    final id = runner.enqueue(
+      const NewJob(
+        source: 'bilinovel',
+        bookId: 1,
+        bookTitle: '书',
+        volumes: ['v1'],
+        merge: false,
+        traditional: true,
+      ),
+    );
+    await waitFor(() => job(id)['status'] == 'failed');
+    expect(job(id)['message'], startsWith('無法處理下載結果：'));
+    expect(db.select('SELECT 1 FROM downloads'), isEmpty);
+    // A local failure says nothing about the site's health.
+    expect(reports, isEmpty);
+    expect(runner.busy, isFalse);
+  });
+
+  test('holds the queue while canStart says no', () async {
+    final id = addJob('queued', ['v1']);
+    addDownload(id, 'v1');
+    var allowed = false;
+    runner = JobRunner(
+      db,
+      dataDir: dataDir.path,
+      command: const JobCommand('false'),
+      engineDir: (_) => dataDir.path,
+      heldRetry: const Duration(milliseconds: 20),
+    )..canStart = () => allowed;
+    runner.start();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(job(id)['status'], 'queued');
+    // Allowed again: the held queue looks again by itself.
+    allowed = true;
+    await waitFor(() => job(id)['status'] == 'done');
+  });
+
+  test('a finished job keeps only the logs of its stage', () async {
+    final id = addJob('running', ['v1']);
+    addDownload(id, 'v1');
+    final stage = Directory(p.join(runner.jobDir(id), 'stage'));
+    Directory(p.join(stage.path, 'out', 'cache')).createSync(recursive: true);
+    File(p.join(stage.path, 'out', 'cache', '1.html')).writeAsStringSync('x');
+    File(p.join(stage.path, 'a.epub')).writeAsStringSync('x');
+    File(p.join(stage.path, 'bili_novel.log')).writeAsStringSync('x');
+    runner.start();
+    await waitFor(() => job(id)['status'] == 'done');
+    expect(stage.listSync().map((e) => p.basename(e.path)), ['bili_novel.log']);
   });
 
   test('retryOf returns null for done jobs or nothing left', () {

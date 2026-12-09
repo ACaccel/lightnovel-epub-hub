@@ -21,13 +21,6 @@ import 'package:http/http.dart' as http;
 import '../engines/protocol.dart';
 import '../epub/quality.dart';
 
-/// Progress callbacks fired while packing.
-class PackProgress {
-  final void Function(String chapterName)? onChapter;
-  final void Function()? onImage;
-  const PackProgress({this.onChapter, this.onImage});
-}
-
 /// Thin facade over upstream's BiliNovelSource and NovelPacker.
 class UpstreamClient {
   final up.BiliNovelSource _source = up.BiliNovelSource();
@@ -82,12 +75,17 @@ class UpstreamClient {
 
   /// Packs the selected volumes into EPUB files under the current working
   /// directory (upstream decides the relative file names).
+  ///
+  /// [onTotal] gets the chapter count of the selected volumes once the
+  /// catalog is read, so a download reads the book page and catalog only
+  /// once, at upstream's pace.
   Future<void> pack({
     required int bookId,
     required List<String> volumeNames,
     required bool merge,
-    PackProgress progress = const PackProgress(),
+    void Function(int chapters)? onTotal,
     void Function(String volumeName)? onVolumeStart,
+    void Function(String chapterName)? onChapter,
     void Function(List<String> volumeNames)? onOutputDone,
   }) async {
     final (novel, catalog) = await _load(bookId);
@@ -101,10 +99,11 @@ class UpstreamClient {
     if (missing.isNotEmpty) {
       throw StateError('找不到分卷：${missing.join('、')}');
     }
+    onTotal?.call(selected.fold(0, (n, v) => n + v.chapters.length));
     final web = http.Client();
     final source = _ProgressSource(
       _source,
-      progress,
+      onChapter,
       pageTitle: (url) async {
         await _titlePages.wait();
         return parseBiliPageTitle(await _getText(web, url));
@@ -601,14 +600,14 @@ String restoreMaskedTitle(String catalogName, String pageTitle) {
 /// Decorator that reports progress without changing upstream behaviour.
 class _ProgressSource implements up.LightNovelSource {
   final up.LightNovelSource _inner;
-  final PackProgress _progress;
+  final void Function(String chapterName)? _onChapter;
 
   /// Reads a chapter page's own title; used only for masked names.
   final Future<String?> Function(String url) _pageTitle;
 
   _ProgressSource(
     this._inner,
-    this._progress, {
+    this._onChapter, {
     required Future<String?> Function(String url) pageTitle,
   }) : _pageTitle = pageTitle;
 
@@ -645,14 +644,10 @@ class _ProgressSource implements up.LightNovelSource {
         // download goes on with that heading masked.
       }
     }
-    _progress.onChapter?.call(chapter.chapterName);
+    _onChapter?.call(chapter.chapterName);
     return doc;
   }
 
   @override
-  Future<Uint8List> getImage(String url) async {
-    final data = await _inner.getImage(url);
-    _progress.onImage?.call();
-    return data;
-  }
+  Future<Uint8List> getImage(String url) => _inner.getImage(url);
 }

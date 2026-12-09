@@ -41,7 +41,10 @@ Future<void> main(List<String> args) async {
     exit(0);
   } catch (e, st) {
     stderr.writeln('$e\n$st');
-    stdout.writeln(jsonEncode({'error': '$e'}));
+    final message = errorText(e);
+    // A download reports through events; the job reads the error from one.
+    if (args case ['download', _]) _emit({'type': 'error', 'message': message});
+    stdout.writeln(jsonEncode({'error': message}));
     await stdout.flush();
     exit(1);
   }
@@ -116,35 +119,23 @@ Future<void> _download(Map<String, Object?> spec) async {
     ..createSync(recursive: true);
   Directory.current = outDir;
 
-  final client = UpstreamClient();
-  final info = await client.fetchNovel(bookId);
-  final byName = {for (final v in info.volumes) v.name: v};
-  _emit({
-    'type': 'total',
-    'chapters': names.fold<int>(
-      0,
-      (sum, n) => sum + (byName[n]?.chapterCount ?? 0),
-    ),
-  });
-
   var done = 0;
   final seen = <String>{};
-  var produced = 0;
-  await client.pack(
+  final packed = <String>{};
+  await UpstreamClient().pack(
     bookId: bookId,
     volumeNames: names,
     merge: merge,
+    onTotal: (chapters) => _emit({'type': 'total', 'chapters': chapters}),
     onVolumeStart: (label) => _emit({'type': 'label', 'label': label}),
-    progress: PackProgress(
-      onChapter: (_) => _emit({'type': 'progress', 'done': ++done}),
-    ),
+    onChapter: (_) => _emit({'type': 'progress', 'done': ++done}),
     onOutputDone: (volumes) {
       final files = outDir
           .listSync(recursive: true)
           .whereType<File>()
           .where((f) => f.path.endsWith('.epub') && seen.add(f.path));
       for (final f in files) {
-        produced++;
+        packed.addAll(volumes);
         _emit({
           'type': 'output',
           'path': p.absolute(f.path),
@@ -153,5 +144,9 @@ Future<void> _download(Map<String, Object?> spec) async {
       }
     },
   );
-  if (produced == 0) throw StateError('上游沒有產生任何 EPUB 檔案');
+  if (packed.isEmpty) throw StateError('上游沒有產生任何 EPUB 檔案');
+  final absent = names.where((n) => !packed.contains(n)).toList();
+  if (absent.isNotEmpty) {
+    throw StateError('上游沒有產生這些分卷：${absent.join('、')}');
+  }
 }
