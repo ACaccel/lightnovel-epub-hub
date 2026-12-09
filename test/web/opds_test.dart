@@ -119,6 +119,10 @@ void main() {
       ['/opds/tw/recent', '/opds/tw/works', '/opds/tw/sources'],
     );
     expect(link(doc.rootElement, 'search'), '/opds/tw/opensearch.xml');
+    expect(
+      link(doc.rootElement, 'http://opds-spec.org/sort/new'),
+      '/opds/tw/recent',
+    );
   });
 
   test('recent lists the files of that script newest first', () async {

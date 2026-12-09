@@ -95,6 +95,7 @@ class Opds {
       title: tw ? '繁體書庫' : '简体书库',
       updated: updated,
       search: code,
+      newest: '/opds/$code/recent',
       entries: [
         _navEntry(
           id: '$code:recent',
@@ -457,6 +458,7 @@ class Opds {
     required DateTime updated,
     required List<void Function(XmlBuilder)> entries,
     String? search,
+    String? newest,
   }) {
     final b = XmlBuilder()..processing('xml', 'version="1.0" encoding="UTF-8"');
     b.element(
@@ -485,6 +487,19 @@ class Opds {
               'rel': 'search',
               'href': '/opds/$search/opensearch.xml',
               'type': _openSearch,
+            },
+          );
+        }
+        // Marks the newest files, so a reader that subscribes to this
+        // catalog (Readest's auto download) follows only that feed instead
+        // of crawling every work.
+        if (newest != null) {
+          b.element(
+            'link',
+            attributes: {
+              'rel': 'http://opds-spec.org/sort/new',
+              'href': newest,
+              'type': _acquisition,
             },
           );
         }
