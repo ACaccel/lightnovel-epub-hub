@@ -16,9 +16,10 @@
       <label class="sr" for="q">搜尋</label>
       <input id="q" type="search" autofocus placeholder="書名、作者或網址" enterkeyhint="search" spellcheck="false">
     </form>
-    <nav class="site-links" aria-label="前往網站">
+    <nav class="site-links" aria-label="外部連結">
       <a class="site-link" data-src="bilinovel" href="https://www.bilinovel.com/" target="_blank" rel="noopener" title="在新分頁開啟嗶哩輕小說">嗶哩 ↗</a>
       <a class="site-link" data-src="wenku8" href="https://www.wenku8.net/" target="_blank" rel="noopener" title="在新分頁開啟輕小說文庫">輕庫 ↗</a>
+      <button type="button" class="site-link" data-open-resources title="閱讀器、朗讀和本站使用的工具">資源</button>
     </nav>
     <div id="lang-seg" class="seg lang-seg" role="group" aria-label="介面文字"></div>
     <button type="button" id="btn-settings" class="icon-btn" aria-label="設定" title="設定">
@@ -52,6 +53,36 @@
     <p class="muted small">開啟書籍時會套用這些預設值。</p>
     <label class="switch"><input type="checkbox" id="set-merge"><span>合併成單一檔案</span></label>
     <p class="muted small">每一卷的來源由品質探查推薦，可在書籍面板逐卷更改。</p>
+    <div class="dlg-actions"><button type="button" class="btn ghost" data-open-resources>相關資源</button><button class="btn">關閉</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-resources">
+  <form method="dialog">
+    <h2>相關資源</h2>
+    <h3>閱讀</h3>
+    <ul class="res-list">
+      <li><a href="https://readest.com/" target="_blank" rel="noopener">Readest ↗</a>
+        <span>開源電子書閱讀器，支援 Windows、macOS、Linux、Android、iOS 和網頁版，內建朗讀。</span></li>
+      <li><a href="https://calibre-ebook.com/" target="_blank" rel="noopener">Calibre ↗</a>
+        <span>電腦上的書庫管理：整理系列、書名和作者，或轉成 Kindle 等裝置的格式。</span></li>
+    </ul>
+    <h3>朗讀（TTS）</h3>
+    <ul class="res-list">
+      <li><a href="https://github.com/Initsnow/edge-tts-android/releases/latest" target="_blank" rel="noopener">Edge TTS Engine ↗</a>
+        <span>Android 系統朗讀引擎，讓使用系統朗讀的 App 都能用 Microsoft Edge 的自然語音。一般手機下載 arm64-v8a 版的 APK。需要網路；它連的是非官方開放的服務，可能突然失效。</span></li>
+    </ul>
+    <h3>本站使用的工具</h3>
+    <ul class="res-list">
+      <li><a href="https://github.com/Montaro2017/bili_novel_packer" target="_blank" rel="noopener">bili_novel_packer ↗</a>
+        <span>嗶哩輕小說的下載引擎。</span></li>
+      <li><a href="https://github.com/mojimoon/wenku8" target="_blank" rel="noopener">mojimoon/wenku8 ↗</a>
+        <span>輕小說文庫的下載引擎。</span></li>
+      <li><a href="https://github.com/BYVoid/OpenCC" target="_blank" rel="noopener">OpenCC ↗</a>
+        <span>書籍的繁簡轉換。</span></li>
+      <li><a href="https://github.com/nk2028/opencc-js" target="_blank" rel="noopener">opencc-js ↗</a>
+        <span>简体模式下在瀏覽器裡轉換畫面文字。</span></li>
+    </ul>
     <div class="dlg-actions"><button class="btn">關閉</button></div>
   </form>
 </dialog>

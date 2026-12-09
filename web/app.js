@@ -1651,6 +1651,13 @@ function initSettings() {
       } catch { e.target.checked = !e.target.checked; }
     });
   }
+  // Phones hide the header site links, so the settings dialog also opens the resources.
+  for (const btn of document.querySelectorAll('[data-open-resources]')) {
+    btn.addEventListener('click', () => {
+      dlg.close();
+      $('#dlg-resources').showModal();
+    });
+  }
   for (const d of document.querySelectorAll('dialog')) {
     d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
   }

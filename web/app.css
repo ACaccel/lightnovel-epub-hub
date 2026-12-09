@@ -191,8 +191,16 @@ dialog { border: 1px solid var(--line); border-radius: 14px; background: var(--s
 dialog::backdrop { background: rgba(0,0,0,.45); }
 dialog h2 { font-size: 17px; margin-bottom: 6px; }
 dialog form { display: block; }
-.dlg-actions { display: flex; justify-content: flex-end; margin-top: 14px; }
+.dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 #dlg-log { width: min(94vw, 720px); }
+#dlg-resources { width: min(92vw, 520px); }
+#dlg-resources h3 { font-size: 14px; color: var(--muted); margin: 14px 0 4px; }
+.res-list { list-style: none; margin: 0; padding: 0; }
+.res-list li { padding: 6px 0; }
+.res-list li + li { border-top: 1px solid var(--line); }
+.res-list a { color: var(--accent); font-weight: 600; text-decoration: none; }
+.res-list a:hover { text-decoration: underline; }
+.res-list span { display: block; font-size: 13px; color: var(--muted); margin-top: 2px; }
 #log-text { max-height: 60vh; overflow: auto; background: var(--bg); padding: 10px; border-radius: 8px; font-size: 12px; white-space: pre-wrap; word-break: break-all; margin: 8px 0 0; }
 
 @media (max-width: 599px) {
@@ -235,6 +243,7 @@ ul.ended { list-style: none; margin: 0; padding: 0; }
 .btn.ghost:hover { color: var(--text); border-color: var(--line); }
 .site-link { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); text-decoration: none; font-size: 14px; padding: 8px 10px; border-radius: 8px; white-space: nowrap; flex: none; }
 .site-link:hover { color: var(--text); background: var(--bg); }
+button.site-link { background: none; border: 0; font: inherit; font-size: 14px; cursor: pointer; }
 .site-links { display: inline-flex; flex: none; }
 /* Phones need the width for the search box; book pages link both sites. */
 @media (max-width: 599px) { .site-links { display: none; } }
