@@ -62,9 +62,20 @@ Windows 文件夹会改变这些默认值（见 [Windows 版构建](#windows-版
 
 `scripts/build-windows.ps1`（PowerShell 5.1 以上，在 `PATH` 有 Dart SDK、.NET SDK 8 以上、Python 3.13 和 git 的 Windows 上运行）会产生 `dist\lightnovel-epub-hub\` 和 `dist\lightnovel-epub-hub-windows.zip`。它编译服务器、job 和 bilinovel 引擎，从 `packaging/windows/app/` 构建应用程序窗口（NuGet 依 `packages.lock.json` 以锁定模式还原），取得固定版本的 wenku8 上游并把依赖包装进 embeddable Python，再加入 OpenCC 和它需要的 Microsoft C++ 运行时 DLL（`-VcRuntimeDir` 指定放这些 DLL 的文件夹；没指定时从 Visual Studio 的可再发行文件夹和 `System32` 中取最新的版本）。这些 DLL 必须有 Microsoft 签名，版本也不能比编译 OpenCC 的工具集旧（从 `opencc.exe` 读出）；版本太旧时 OpenCC 会因访问冲突而崩溃。Python 和 OpenCC 的下载文件会比对固定的 SHA-256，并缓存在 `dist\cache\`。
 
-CI 的 `windows` 任务会运行构建、`dart test` 和 `bin\smoke.exe --offline`，并把 zip 保留为 artifact 14 天。用户运行 `輕小說 EPUB 匯流站.exe`；`使用說明.txt` 说明 SmartScreen、缩到通知区域、数据文件夹、更新和移除。窗口把服务器输出写到 `data\logs\server.log`，偏好设置存在 `data\window.json`，WebView2 的配置文件放在 `data\webview\`。登录时自动启动是用户级的 Run 项 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\lightnovel-epub-hub`，以 `--background` 启动程序（只有通知区域图标，第一次打开窗口时才加载网页）。在设置里选的书库文件夹记在 `data\library.json`（`{"dir": "D:\\輕小說"}`）；没有这个文件时，书库在 `data\library\`。启动时那个文件夹不存在（例如外置硬盘没接上），界面会显示横幅，队列中的下载会等待，每 30 秒再检查一次。`bin\server.exe` 仍可单独在控制台运行（这时会打开默认浏览器），窗口出问题时可以用来排查。
+CI 的 `windows` 任务会运行构建、`dart test` 和 `bin\smoke.exe --offline`，并把 zip 保留为 artifact 14 天；推送版本 tag 时还会把它发布成 release（见[发布版本](#发布版本)）。`-Version` 会把版本号写进应用程序窗口的 exe，其他构建则标示 0.0.0。用户运行 `輕小說 EPUB 匯流站.exe`；`使用說明.txt` 说明 SmartScreen、缩到通知区域、数据文件夹、更新和移除。窗口把服务器输出写到 `data\logs\server.log`，偏好设置存在 `data\window.json`，WebView2 的配置文件放在 `data\webview\`。登录时自动启动是用户级的 Run 项 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\lightnovel-epub-hub`，以 `--background` 启动程序（只有通知区域图标，第一次打开窗口时才加载网页）。在设置里选的书库文件夹记在 `data\library.json`（`{"dir": "D:\\輕小說"}`）；没有这个文件时，书库在 `data\library\`。启动时那个文件夹不存在（例如外置硬盘没接上），界面会显示横幅，队列中的下载会等待，每 30 秒再检查一次。`bin\server.exe` 仍可单独在控制台运行（这时会打开默认浏览器），窗口出问题时可以用来排查。
 
 在文件夹内，上表的设置默认改用文件夹自己的 `data\`、`web\`、`engines\`、`bin\job.exe` 和 `opencc\`；`HOST` 固定为 `127.0.0.1`，上游版本检查关闭。环境变量仍可覆盖路径。
+
+## 发布版本
+
+版本号格式是 `vMAJOR.MINOR.PATCH`，开发阶段用 0.x。在 `main` 上挑一个 CI 通过的提交，打一个 annotated tag，tag 的消息就是 release notes。接着推送这个 tag：
+
+```bash
+git tag -a v0.1.0 -F notes.md
+git push origin v0.1.0
+```
+
+CI 会对这个 tag 跑完所有检查，用这个版本号构建 Windows zip，再由 `release` 任务发布一个附上 zip 的 GitHub release。没有消息的 lightweight tag 会让这个任务失败。最新的 zip 固定在 `https://github.com/ACaccel/lightnovel-epub-hub/releases/latest/download/lightnovel-epub-hub-windows.zip`。发布失败时，先在 GitHub 删掉该 release 和 tag，修正原因后再打一次 tag。Docker 部署不受影响，它是从工作目录构建的。
 
 ## 监控
 

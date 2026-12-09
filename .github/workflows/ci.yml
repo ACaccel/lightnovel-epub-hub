@@ -64,8 +64,11 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
+      # A v* tag is a release: its version goes into the app window's exe.
       - name: Build the portable folder and zip
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1
+        run: |
+          $version = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME.Substring(1) } else { '' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1 -Version "$version"
 
       - name: Test
         env:
@@ -81,3 +84,34 @@ jobs:
           name: lightnovel-epub-hub-windows
           path: dist/lightnovel-epub-hub-windows.zip
           retention-days: 14
+
+  # Publishes a GitHub release for a v* tag once every check above passed.
+  # The notes are the annotated tag's message; the zip keeps one name so
+  # releases/latest/download/lightnovel-epub-hub-windows.zip always works.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7.0.0
+        with:
+          name: lightnovel-epub-hub-windows
+          path: dist
+
+      # The notes come from the API, not a checkout: a shallow checkout of a
+      # tag can lose its annotation.
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME")
+          if [ "$(jq -r .object.type <<<"$ref")" != tag ]; then
+            echo "::error::$GITHUB_REF_NAME is not an annotated tag; its message is the release notes"
+            exit 1
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/git/tags/$(jq -r .object.sha <<<"$ref")" --jq .message > notes.md
+          gh release create "$GITHUB_REF_NAME" dist/lightnovel-epub-hub-windows.zip \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md

@@ -5,11 +5,17 @@
 # Output: dist\lightnovel-epub-hub\ and dist\lightnovel-epub-hub-windows.zip.
 # -VcRuntimeDir: a folder holding the Visual C++ runtime DLLs, for build
 # machines without Visual Studio or the VC++ Redistributable installed.
+# -Version: MAJOR.MINOR.PATCH stamped into the app window's exe; CI passes the
+# release tag's version, other builds keep the project's 0.0.0.
 param(
   [string]$Dist = 'dist',
-  [string]$VcRuntimeDir = ''
+  [string]$VcRuntimeDir = '',
+  [string]$Version = ''
 )
 $ErrorActionPreference = 'Stop'
+if ($Version -and $Version -notmatch '^\d+\.\d+\.\d+$') {
+  throw "-Version must be MAJOR.MINOR.PATCH, got '$Version'"
+}
 $ProgressPreference = 'SilentlyContinue'
 
 # Third-party runtimes bundled into the zip, pinned by version and hash.
@@ -66,7 +72,9 @@ function Build-App([string]$Into) {
   if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
   $project = 'packaging\windows\app\LightNovelHub.csproj'
   Invoke-Checked dotnet @('restore', $project, '--locked-mode', '--verbosity', 'quiet')
-  Invoke-Checked dotnet @('build', $project, '--no-restore', '-c', 'Release', '-o', $tmp, '--verbosity', 'quiet', '-nologo')
+  $build = @('build', $project, '--no-restore', '-c', 'Release', '-o', $tmp, '--verbosity', 'quiet', '-nologo')
+  if ($Version) { $build += "-p:Version=$Version" }
+  Invoke-Checked dotnet $build
   Copy-Item (Get-ChildItem $tmp -Filter '*.exe').FullName $Into
   Copy-Item "$tmp\Microsoft.Web.WebView2.Core.dll", "$tmp\Microsoft.Web.WebView2.WinForms.dll", "$tmp\WebView2-*.txt" (Join-Path $Into 'bin')
   $loader = @("$tmp\WebView2Loader.dll", "$tmp\runtimes\win-x64\native\WebView2Loader.dll") | Where-Object { Test-Path $_ } | Select-Object -First 1

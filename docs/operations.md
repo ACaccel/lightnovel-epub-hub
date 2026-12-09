@@ -61,9 +61,20 @@ The Windows folder changes these defaults ([Windows build](#windows-build)).
 
 `scripts/build-windows.ps1` (PowerShell 5.1 or later, on Windows with the Dart SDK, the .NET SDK 8 or later, Python 3.13 and git on `PATH`) writes `dist\lightnovel-epub-hub\` and `dist\lightnovel-epub-hub-windows.zip`. It compiles the server, job and bilinovel engine, builds the app window from `packaging/windows/app/` (NuGet restore in locked mode against `packages.lock.json`), fetches the pinned wenku8 upstream and installs its wheels into an embeddable Python, and adds OpenCC with the Microsoft C++ runtime DLLs it needs (`-VcRuntimeDir` names a folder that holds them; otherwise the newest of Visual Studio's redistributable folders and `System32`). The DLLs must carry Microsoft's signature and be at least as new as the toolset OpenCC was built with, read from `opencc.exe`; an older runtime makes OpenCC crash with an access violation. Python and OpenCC downloads are checked against pinned SHA-256 hashes and cached in `dist\cache\`.
 
-The CI `windows` job runs the build, `dart test` and `bin\smoke.exe --offline`, and keeps the zip as an artifact for 14 days. Users start `輕小說 EPUB 匯流站.exe`; `使用說明.txt` covers SmartScreen, closing to the tray, the data folder, updating and removal. The window writes the server's output to `data\logs\server.log`, keeps its preferences in `data\window.json` and WebView2's profile in `data\webview\`. Starting at login is the per-user Run entry `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\lightnovel-epub-hub`, which starts the program with `--background` (tray only; the page loads when the window first opens). A library folder chosen in settings is stored in `data\library.json` (`{"dir": "D:\\輕小說"}`); without it the library is `data\library\`. When that folder is missing at start (an unplugged drive), the UI shows a banner and queued downloads wait, checking again every 30 s. `bin\server.exe` still runs alone in a console (it then opens the default browser), which helps when the window fails.
+The CI `windows` job runs the build, `dart test` and `bin\smoke.exe --offline`, and keeps the zip as an artifact for 14 days; a version tag also publishes it as a release (see [Releases](#releases)). `-Version` stamps that version into the app window's exe; other builds say 0.0.0. Users start `輕小說 EPUB 匯流站.exe`; `使用說明.txt` covers SmartScreen, closing to the tray, the data folder, updating and removal. The window writes the server's output to `data\logs\server.log`, keeps its preferences in `data\window.json` and WebView2's profile in `data\webview\`. Starting at login is the per-user Run entry `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\lightnovel-epub-hub`, which starts the program with `--background` (tray only; the page loads when the window first opens). A library folder chosen in settings is stored in `data\library.json` (`{"dir": "D:\\輕小說"}`); without it the library is `data\library\`. When that folder is missing at start (an unplugged drive), the UI shows a banner and queued downloads wait, checking again every 30 s. `bin\server.exe` still runs alone in a console (it then opens the default browser), which helps when the window fails.
 
 Inside the folder the configuration below defaults to the folder's own `data\`, `web\`, `engines\`, `bin\job.exe` and `opencc\`; `HOST` is always `127.0.0.1` and the upstream check is off. Environment variables still override the paths.
+
+## Releases
+
+Versions are `vMAJOR.MINOR.PATCH`, 0.x while the project is in development. Tag a commit on `main` whose CI passed with an annotated tag; its message becomes the release notes. Then push the tag:
+
+```bash
+git tag -a v0.1.0 -F notes.md
+git push origin v0.1.0
+```
+
+CI runs every check on the tag, builds the Windows zip with that version, and the `release` job publishes a GitHub release with the zip. A lightweight tag (no message) fails the job. The newest zip is always at `https://github.com/ACaccel/lightnovel-epub-hub/releases/latest/download/lightnovel-epub-hub-windows.zip`. To redo a failed release, delete the release and the tag on GitHub, fix the cause, and tag again. The Docker deploy is unaffected: it builds from the checkout.
 
 ## Monitoring
 

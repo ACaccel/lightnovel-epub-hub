@@ -30,7 +30,7 @@ sudo tailscale serve --bg --https=8445 http://127.0.0.1:8445
 
 The UI is at `https://<host>.<tailnet>.ts.net:8445`, the reader catalog at `/opds/tw` on the same address. There is no login: the service binds to loopback and the tailnet controls access.
 
-On Windows, unzip `lightnovel-epub-hub-windows.zip` (built by CI or `scripts/build-windows.ps1`, see [operations](docs/operations.md#windows-build)) and start `輕小說 EPUB 匯流站.exe`. It serves `http://127.0.0.1:8445` to this PC only and keeps its data in the folder; the library can move to another folder from settings.
+On Windows, download `lightnovel-epub-hub-windows.zip` from the [latest release](https://github.com/ACaccel/lightnovel-epub-hub/releases/latest) (or build it with `scripts/build-windows.ps1`, see [operations](docs/operations.md#windows-build)), unzip it and start `輕小說 EPUB 匯流站.exe`. It serves `http://127.0.0.1:8445` to this PC only and keeps its data in the folder; the library can move to another folder from settings.
 
 ## Documentation
 

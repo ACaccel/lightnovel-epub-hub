@@ -13,7 +13,10 @@ docker build -t lightnovel-epub-hub:candidate . && docker run --rm lightnovel-ep
 docker run --rm -v "$PWD":/app -w /app node:22-alpine node --check web/app.js
 scripts/test-web.sh   # browser tests of web/ on mock data (test/browser/)
 docker run --rm -v "$PWD":/repo zricethezav/gitleaks:v8.24.2 git /repo --gitleaks-ignore-path /repo/.gitleaksignore   # secrets in history
+docker run --rm -v "$PWD":/repo -w /repo rhysd/actionlint:1.7.7   # after editing .github/workflows/
 ```
+
+Releases: an annotated `vX.Y.Z` tag on `main` makes CI publish the Windows zip ([operations](docs/operations.md#releases)). Push tags only when the user asks.
 
 ## Map
 

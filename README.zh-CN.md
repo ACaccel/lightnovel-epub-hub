@@ -30,7 +30,7 @@ sudo tailscale serve --bg --https=8445 http://127.0.0.1:8445
 
 界面网址是 `https://<host>.<tailnet>.ts.net:8445`，阅读器书目是同一地址的 `/opds/tw`。没有登录机制：服务只绑定本机回环地址，访问控制交给 tailnet。
 
-Windows 上解压 `lightnovel-epub-hub-windows.zip`（由 CI 或 `scripts/build-windows.ps1` 构建，见 [运维](docs/zh-CN/operations.md#windows-版构建)），再运行 `輕小說 EPUB 匯流站.exe`。它只对这台电脑提供 `http://127.0.0.1:8445`，数据存在文件夹内；书库可以在设置里搬到其他文件夹。
+Windows 上从[最新版本](https://github.com/ACaccel/lightnovel-epub-hub/releases/latest)下载 `lightnovel-epub-hub-windows.zip`（也可以用 `scripts/build-windows.ps1` 自行构建，见 [运维](docs/zh-CN/operations.md#windows-版构建)），解压后运行 `輕小說 EPUB 匯流站.exe`。它只对这台电脑提供 `http://127.0.0.1:8445`，数据存在文件夹内；书库可以在设置里搬到其他文件夹。
 
 ## 文档
 
