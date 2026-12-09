@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -10,16 +11,33 @@ final String _openccBin =
     inBundle(r'opencc\bin\opencc.exe') ??
     'opencc';
 
+/// A hung opencc would otherwise stall a job or the indexer for good. Two
+/// minutes covers a whole book (about 1 MB converts in a few seconds) with
+/// a wide margin; larger inputs get a second more per 100 KB.
+Duration _timeoutFor(int payloadBytes) =>
+    const Duration(minutes: 2) + Duration(seconds: payloadBytes ~/ 100000);
+
 /// Converts every string in [inputs] with the OpenCC [config]
 /// (e.g. `s2tw`, `t2s`) using a single opencc process.
 ///
 /// Items may contain newlines: each item is JSON-encoded onto its own line
 /// first. JSON escapes are ASCII, which OpenCC leaves untouched, so the
 /// encoding survives the conversion and is decoded back afterwards.
-Future<List<String>> openccConvert(List<String> inputs, String config) async {
+Future<List<String>> openccConvert(
+  List<String> inputs,
+  String config, {
+  Duration? timeout,
+}) async {
   if (inputs.isEmpty) return const [];
   final payload = inputs.map(jsonEncode).join('\n');
   final process = await Process.start(_openccBin, ['-c', '$config.json']);
+  final limit = timeout ?? _timeoutFor(payload.length);
+  var timedOut = false;
+  // Covers the stdin write too: a hung opencc stops reading and would block it.
+  final watchdog = Timer(limit, () {
+    timedOut = true;
+    process.kill(ProcessSignal.sigkill);
+  });
   final stdoutFuture = process.stdout.transform(utf8.decoder).join();
   final stderrFuture = process.stderr.transform(utf8.decoder).join();
   try {
@@ -30,7 +48,9 @@ Future<List<String>> openccConvert(List<String> inputs, String config) async {
     // code and stderr below say why.
   }
   final exitCode = await process.exitCode;
+  watchdog.cancel();
   final output = await stdoutFuture;
+  if (timedOut) throw OpenccException('opencc did not finish within $limit');
   if (exitCode != 0) {
     throw OpenccException(
       'opencc exited with $exitCode: ${await stderrFuture}',

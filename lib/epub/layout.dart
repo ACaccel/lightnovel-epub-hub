@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
 import 'cover_match.dart';
+import 'href.dart';
 
 /// Gives upstream's web-like EPUB the conventions of a published Chinese
 /// ebook. Works on upstream's markup but degrades to a no-op for anything it
@@ -287,6 +288,8 @@ class _Book {
     if (cover == null || coverHref == null) return;
     final coverBytes = read(_resolve(coverHref));
     if (coverBytes == null) return;
+    final coverImage = CoverImage.decode(coverBytes);
+    if (coverImage == null) return;
 
     for (final path in _spinePaths()) {
       final images = xhtmlDocs[path]!.descendantElements
@@ -295,7 +298,7 @@ class _Book {
           .whereType<String>()
           .map(
             (src) => p.posix.normalize(
-              p.posix.join(p.posix.dirname(path), Uri.decodeFull(src)),
+              p.posix.join(p.posix.dirname(path), decodeHref(src)),
             ),
           )
           .where((image) => items[image] != cover)
@@ -306,7 +309,7 @@ class _Book {
         final item = items[image];
         final bytes = read(image);
         if (item == null || bytes == null) continue;
-        if (!isLargerSameImage(coverBytes, bytes)) continue;
+        if (!coverImage.isSmallerRenderingOf(bytes)) continue;
         _setProps(cover, _props(cover)..remove('cover-image'));
         _setProps(item, _props(item)..add('cover-image'));
         final id = item.getAttribute('id');
@@ -484,7 +487,7 @@ class _Book {
   }
 
   String _resolve(String href) => p.posix.normalize(
-    p.posix.join(opfDir, Uri.decodeFull(href.split('#').first)),
+    p.posix.join(opfDir, decodeHref(href.split('#').first)),
   );
 
   String _inOpfDir(String name) =>

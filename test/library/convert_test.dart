@@ -142,4 +142,27 @@ void main() {
       0,
     );
   });
+
+  test('removes stale .part files of a crashed conversion', () async {
+    final folder = Directory(p.join(library.path, '繁體', '書'))
+      ..createSync(recursive: true);
+    final stale = File(p.join(folder.path, 'a.epub.part'))
+      ..writeAsStringSync('x');
+    stale.setLastModifiedSync(DateTime.now().subtract(const Duration(days: 1)));
+    final fresh = File(p.join(folder.path, 'b.epub.part'))
+      ..writeAsStringSync('x');
+    final book = File(p.join(folder.path, 'c.epub'))..writeAsStringSync('x');
+
+    await convertLibraryFiles(
+      db,
+      library.path,
+      const [],
+      Script.traditional,
+      sourceLabel: (s) => s,
+    );
+
+    expect(stale.existsSync(), isFalse);
+    expect(fresh.existsSync(), isTrue);
+    expect(book.existsSync(), isTrue);
+  });
 }

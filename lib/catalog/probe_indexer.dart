@@ -106,7 +106,7 @@ class ProbeIndexer implements SourceIndexer {
     var failures = 0;
     while (true) {
       final to = id + batchSize - 1;
-      final entries = await probe(id, to).toList();
+      final entries = await _retryErrors(await probe(id, to).toList());
       final known = _maxId();
       for (final e in entries) {
         if (e.error != null) {
@@ -130,6 +130,25 @@ class ProbeIndexer implements SourceIndexer {
       onBatch?.call(id);
       if (misses >= missStop) break;
     }
+  }
+
+  /// Probes each id that failed once more. An id that errors is not stored,
+  /// yet the walk moves past it, so without this it would stay unindexed
+  /// until the next full pass. A batch that mostly failed means the site is
+  /// down; retrying it would only double the load.
+  Future<List<ProbeEntry>> _retryErrors(List<ProbeEntry> entries) async {
+    final failed = entries.where((e) => e.error != null).length;
+    if (failed == 0 || failed * 2 >= entries.length) return entries;
+    return [
+      for (final e in entries)
+        if (e.error == null)
+          e
+        else
+          (await probe(
+            e.id,
+            e.id,
+          ).toList()).firstWhere((r) => r.id == e.id, orElse: () => e),
+    ];
   }
 
   Future<void> _store(List<ProbeEntry> entries) async {

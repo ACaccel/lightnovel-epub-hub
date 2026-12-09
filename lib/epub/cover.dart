@@ -4,6 +4,8 @@ import 'package:archive/archive_io.dart';
 import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
+import 'href.dart';
+
 /// The cover image of the EPUB at [path]: the manifest item marked
 /// `cover-image` (EPUB 3), else the item the `cover` meta names (EPUB 2).
 /// Null when the file has none or cannot be read as an EPUB.
@@ -39,7 +41,7 @@ List<int>? epubCover(String path) {
     final href = cover?.getAttribute('href');
     if (href == null) return null;
     final entry = p.posix.normalize(
-      p.posix.join(p.posix.dirname(opfPath), Uri.decodeFull(href)),
+      p.posix.join(p.posix.dirname(opfPath), decodeHref(href)),
     );
     return archive.findFile(entry)?.readBytes();
   } catch (_) {

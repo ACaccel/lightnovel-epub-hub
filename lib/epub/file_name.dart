@@ -1,38 +1,56 @@
-import '../text/display_text.dart';
-import '../text/opencc.dart';
-
-/// Converts a file or folder name to Traditional Chinese, keeping its
-/// extension untouched.
-Future<String> traditionalFileName(
-  String name, {
-  TextConverter? convert,
-}) async {
-  final dot = name.lastIndexOf('.');
-  final hasExt = dot > 0 && dot < name.length - 1 && name.length - dot <= 6;
-  final base = hasExt ? name.substring(0, dot) : name;
-  final ext = hasExt ? name.substring(dot) : '';
-  final converted = (await (convert ?? (i) => openccConvert(i, 's2tw'))([
-    base,
-  ])).single;
-  return '$converted$ext';
-}
+import 'dart:convert';
 
 final RegExp _unsafeChars = RegExp(r'[/\\:*?"<>|\x00-\x1F\x7F]');
-const int _maxNameChars = 150;
+
+/// Longest name [safeFileName] returns, in UTF-8 bytes. File systems allow
+/// 255 bytes per name and CJK takes 3 bytes per character, so a limit in
+/// characters is not enough. The margin leaves room for the edition label or
+/// counter that library placement may insert later.
+const int maxSafeNameBytes = 200;
+
+// Device names Windows refuses as a file name, with or without an extension.
+final RegExp _reservedName = RegExp(
+  r'^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$',
+  caseSensitive: false,
+);
+
+// A short alphanumeric extension such as `.epub`, kept when the name is cut.
+final RegExp _extension = RegExp(r'\.[A-Za-z0-9]{1,5}$');
+
+const String _emptyName = 'untitled';
 
 /// Makes [name] usable as a file name on common file systems.
 ///
 /// Replaces reserved and control characters with `_`, trims leading/trailing
-/// dots and spaces, and limits the length by code points so surrogate pairs
-/// are never split.
-String safeFileName(String name) {
-  var result = name.replaceAll(_unsafeChars, '_');
-  result = _trim(result);
-  final runes = result.runes.toList();
-  if (runes.length > _maxNameChars) {
-    result = _trim(String.fromCharCodes(runes.take(_maxNameChars)));
+/// dots and spaces, prefixes Windows device names with `_`, and limits the
+/// length to [maxSafeNameBytes] of UTF-8 on code point boundaries, so
+/// surrogate pairs are never split and a trailing extension survives. A name
+/// that would be empty becomes [fallback] (`untitled` by default), so joining
+/// it into a path never drops a level.
+String safeFileName(String name, {String fallback = _emptyName}) {
+  var result = _trim(name.replaceAll(_unsafeChars, '_'));
+  if (utf8.encode(result).length > maxSafeNameBytes) {
+    final ext = _extension.firstMatch(result)?.group(0) ?? '';
+    final base = _cut(
+      result.substring(0, result.length - ext.length),
+      maxSafeNameBytes - utf8.encode(ext).length,
+    );
+    result = _trim(base) + ext;
   }
-  return result;
+  if (result.isEmpty) return fallback;
+  final stem = result.split('.').first.trimRight();
+  return _reservedName.hasMatch(stem) ? '_$result' : result;
+}
+
+String _cut(String s, int maxBytes) {
+  var bytes = 0;
+  final out = StringBuffer();
+  for (final rune in s.runes) {
+    bytes += utf8.encode(String.fromCharCode(rune)).length;
+    if (bytes > maxBytes) break;
+    out.writeCharCode(rune);
+  }
+  return out.toString();
 }
 
 String _trim(String s) => s.replaceAll(RegExp(r'^[. ]+|[. ]+$'), '');

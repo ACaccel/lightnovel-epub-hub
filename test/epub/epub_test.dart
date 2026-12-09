@@ -303,12 +303,59 @@ void main() {
     });
   });
 
-  group('file names', () {
-    test('traditionalFileName keeps extension', () async {
-      expect(await traditionalFileName('龙与勇者 第1卷.epub'), '龍與勇者 第1卷.epub');
-      expect(await traditionalFileName('龙与勇者'), '龍與勇者');
+  group('malformed input', () {
+    List<int> edited(
+      List<int> epub,
+      String name,
+      List<int> Function(List<int> old) change,
+    ) {
+      final archive = Archive();
+      for (final f in ZipDecoder().decodeBytes(epub)) {
+        final bytes = f.readBytes()!;
+        archive.add(
+          ArchiveFile.bytes(f.name, f.name == name ? change(bytes) : bytes)
+            ..compression = f.name == 'mimetype'
+                ? CompressionType.none
+                : CompressionType.deflate,
+        );
+      }
+      return ZipEncoder().encodeBytes(archive);
+    }
+
+    test('a chapter that is not UTF-8 is left untouched', () async {
+      final bad = [...utf8.encode('<html><body>'), 0xFF, 0xFE, 0x80];
+      final (r, a, _) = await run(
+        edited(
+          _buildEpub(_simplified, '龙与勇者'),
+          'OEBPS/chapter000001.xhtml',
+          (_) => bad,
+        ),
+        script: Script.traditional,
+      );
+      expect(a.findFile('OEBPS/chapter000001.xhtml')!.readBytes(), bad);
+      expect(r.language, 'zh-TW');
     });
 
+    test('a malformed percent escape in an href does not fail', () async {
+      String swap(String s) =>
+          s.replaceAll('images/000001.jpg', 'images/1%.jpg');
+      final epub = _buildEpub(_simplified, '龙与勇者');
+      final withOpf = edited(
+        epub,
+        'OEBPS/content.opf',
+        (old) => utf8.encode(swap(utf8.decode(old))),
+      );
+      final both = edited(
+        withOpf,
+        'OEBPS/chapter000001.xhtml',
+        (old) => utf8.encode(swap(utf8.decode(old))),
+      );
+      final (_, a, _) = await run(both, script: Script.traditional);
+      expect(_text(a, 'OEBPS/content.opf'), contains('images/1%.jpg'));
+    });
+  });
+
+  group('file names', () {
     test('safeFileName replaces reserved characters and trims', () {
       expect(
         safeFileName(' a/b\\c:d*e?f"g<h>i|j\u0001k. '),
@@ -317,11 +364,31 @@ void main() {
       expect(safeFileName('..hidden..'), 'hidden');
     });
 
-    test('safeFileName limits length by code points', () {
-      final long = '龍' * 200;
-      expect(safeFileName(long).runes.length, 150);
-      final emoji = '😀' * 200;
-      expect(safeFileName(emoji).runes.length, 150);
+    test('safeFileName limits length by bytes on code point boundaries', () {
+      for (final unit in ['龍', '😀', 'a']) {
+        final name = safeFileName(unit * 200);
+        expect(utf8.encode(name).length, lessThanOrEqualTo(maxSafeNameBytes));
+        expect(name.runes.every((r) => String.fromCharCode(r) == unit), isTrue);
+      }
+    });
+
+    test('safeFileName keeps the extension of a long name', () {
+      final name = safeFileName('${'龍' * 200}.epub');
+      expect(name, endsWith('.epub'));
+      expect(utf8.encode(name).length, lessThanOrEqualTo(maxSafeNameBytes));
+    });
+
+    test('safeFileName prefixes Windows device names', () {
+      expect(safeFileName('CON'), '_CON');
+      expect(safeFileName('nul.epub'), '_nul.epub');
+      expect(safeFileName('Com1.tar.gz'), '_Com1.tar.gz');
+      expect(safeFileName('console'), 'console');
+      expect(safeFileName('COM0'), 'COM0');
+    });
+
+    test('safeFileName never returns an empty name', () {
+      expect(safeFileName(''), 'untitled');
+      expect(safeFileName(' . .. '), 'untitled');
     });
   });
 }

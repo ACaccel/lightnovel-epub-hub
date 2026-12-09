@@ -20,6 +20,16 @@ void main() {
     expect(await openccConvert([], 't2s'), isEmpty);
   });
 
+  test(
+    'a conversion that outlives its time limit is killed and reported',
+    () async {
+      await expectLater(
+        openccConvert(['书'], 's2tw', timeout: Duration.zero),
+        throwsA(isA<OpenccException>()),
+      );
+    },
+  );
+
   test('an unknown configuration is an OpenccException', () async {
     await expectLater(
       openccConvert(['书'], 'no-such-config'),

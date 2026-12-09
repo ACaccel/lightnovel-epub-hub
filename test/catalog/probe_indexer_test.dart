@@ -72,8 +72,33 @@ void main() {
     await ix.ensureFresh();
     expect(ix.status.state, IndexState.error);
     expect(ix.status.error, contains('連續'));
-    expect(probed, lessThanOrEqualTo(10));
+    expect(probed, lessThanOrEqualTo(15));
     expect(ix.status.bookCount, 3);
+  });
+
+  test('an id that errored once is probed again and stored', () async {
+    final db = openMemoryDatabase();
+    final attempts = <int, int>{};
+    final ix = ProbeIndexer(
+      db,
+      source: 'wenku8',
+      probe: (a, b) async* {
+        for (var id = a; id <= b; id++) {
+          attempts[id] = (attempts[id] ?? 0) + 1;
+          yield id > 6
+              ? ProbeEntry(id: id, missing: true)
+              : id == 3 && attempts[id] == 1
+              ? ProbeEntry(id: id, error: 'timeout')
+              : ProbeEntry(id: id, title: '书$id', author: '作者');
+        }
+      },
+      batchSize: 5,
+      missStop: 6,
+    );
+    await ix.buildFull();
+    expect(ix.status.state, IndexState.idle);
+    expect(attempts[3], 2);
+    expect(db.select('SELECT 1 FROM books WHERE id = 3'), isNotEmpty);
   });
 
   test(

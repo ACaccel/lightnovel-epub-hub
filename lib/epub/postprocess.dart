@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
 import '../text/script.dart';
+import 'href.dart';
 import 'layout.dart';
 import 'script_detect.dart';
 
@@ -101,6 +102,9 @@ Future<PostprocessResult> _process(
       (isXhtml ? xhtmlDocs : xmlDocs)[name] = doc;
     } on XmlException {
       // Leave unparseable entries untouched rather than failing the book.
+    } on FormatException {
+      // Not UTF-8: converting would have to guess, so leave it as it is.
+      stderr.writeln('postprocess: skipping $name (invalid UTF-8)');
     }
   }
 
@@ -371,7 +375,7 @@ bool _fixOpf(
       if (type == null || href == null || !type.startsWith('image/')) continue;
       final entry =
           entries[p.posix.normalize(
-            p.posix.join(opfDir, Uri.decodeFull(href.split('#').first)),
+            p.posix.join(opfDir, decodeHref(href.split('#').first)),
           )];
       if (entry == null) continue;
       final sniffed = _sniffImage(entry.readBytes()!);

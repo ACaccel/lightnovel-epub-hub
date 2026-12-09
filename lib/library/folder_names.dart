@@ -45,7 +45,7 @@ Future<String> libraryPath(
 String epubFileName(String title, List<String> volumeNames) {
   final t = safeFileName(title);
   if (volumeNames.length != 1) return '$t.epub';
-  final v = safeFileName(volumeNames.single);
+  final v = safeFileName(volumeNames.single, fallback: '');
   if (v.isEmpty || v == t) return '$t.epub';
   return v.startsWith(t) ? '$v.epub' : '$t $v.epub';
 }

@@ -20,6 +20,7 @@ Future<int> convertLibraryFiles(
   Script script, {
   required String Function(String source) sourceLabel,
 }) async {
+  _sweepPartFiles(libraryDir, script);
   var created = 0;
   for (final path in paths.toSet()) {
     final rows = db.select('SELECT * FROM downloads WHERE file_path = ?', [
@@ -107,4 +108,25 @@ Future<int> convertLibraryFiles(
     created++;
   }
   return created;
+}
+
+/// Removes `.epub.part` files that a crash left in [script]'s folders. They
+/// are never reused or listed, so nothing else would delete them. Recent
+/// ones may belong to a conversion that is still running.
+void _sweepPartFiles(String libraryDir, Script script) {
+  final root = Directory(p.join(libraryDir, script.root));
+  if (!root.existsSync()) return;
+  final cutoff = DateTime.now().subtract(const Duration(hours: 1));
+  try {
+    for (final folder in root.listSync().whereType<Directory>()) {
+      for (final f in folder.listSync().whereType<File>()) {
+        if (f.path.endsWith('.epub.part') &&
+            f.lastModifiedSync().isBefore(cutoff)) {
+          f.deleteSync();
+        }
+      }
+    }
+  } on FileSystemException {
+    // A cleanup that fails must not stop the conversion.
+  }
 }

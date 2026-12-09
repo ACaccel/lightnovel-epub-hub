@@ -88,4 +88,15 @@ void main() {
     await migrateLibraryLayout(db, library.path, toSimplified: _fake);
     expect(paths(), ['简体/书/书 上册(2).epub', '简体/书/书 上册.epub']);
   });
+
+  test('adopts a file moved just before an interrupted run ended', () async {
+    store('書/書 上冊.epub', 'tw');
+    // The rename happened, the database update did not.
+    final moved = File(p.join(library.path, '繁體', '書', '書 上冊.epub'))
+      ..parent.createSync(recursive: true);
+    File(p.join(library.path, '書', '書 上冊.epub')).renameSync(moved.path);
+
+    await migrateLibraryLayout(db, library.path, toSimplified: _fake);
+    expect(paths(), ['繁體/書/書 上冊.epub']);
+  });
 }

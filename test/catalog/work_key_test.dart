@@ -23,6 +23,34 @@ void main() {
     },
   );
 
+  // Stored keys are recomputed only when catalogKeysVersion changes. If this
+  // list needs editing, the rules changed: bump the version in the same commit.
+  test('catalog keys match the rules of version 3', () async {
+    expect(catalogKeysVersion, 3);
+    expect(
+      await workKeys([
+        'TIGER×DRAGON！(龙与虎)',
+        'ＴＩＧＥＲ×DRAGON！',
+        '狼與香辛料（狼與辛香料）',
+        '平坂読',
+        '柳生忍法帖(第二部)',
+        '𝓲 Ａｂｃ１２３',
+        '【推荐】',
+        '書 [Web版]',
+      ]),
+      [
+        'tigerdragon',
+        'tigerdragon',
+        '狼与香辛料',
+        '平坂读',
+        '柳生忍法帖第二部',
+        'iabc123',
+        '推荐',
+        '书',
+      ],
+    );
+  });
+
   test('stripAlias keeps titles whose whole text is bracketed', () {
     expect(stripAlias('【推荐】'), '【推荐】');
     expect(stripAlias('书 (  )'), '书');

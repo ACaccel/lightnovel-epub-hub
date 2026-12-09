@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:lightnovel_epub_hub/library/folder_names.dart';
 import 'package:lightnovel_epub_hub/text/script.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 const _toTraditional = {'来': '來', '书': '書', '册': '冊'};
@@ -64,6 +67,25 @@ void main() {
       '简体/书/书 上册.epub',
     );
   });
+
+  test(
+    'a 90 character CJK title stays within 255 bytes per component',
+    () async {
+      final title = '長' * 90;
+      final path = await libraryPath(
+        title,
+        epubFileName(title, ['$title 第1卷']),
+        Script.traditional,
+        convert: _fake({}),
+      );
+      final parts = p.posix.split(path);
+      expect(parts, hasLength(3));
+      for (final part in parts) {
+        expect(utf8.encode(part).length, lessThanOrEqualTo(255), reason: part);
+      }
+      expect(path, endsWith('.epub'));
+    },
+  );
 
   test('epubFileName follows upstream naming', () {
     expect(epubFileName('书', ['书 第1卷']), '书 第1卷.epub');

@@ -14,13 +14,35 @@ const _sameThreshold = 0.012;
 /// once both are reduced to a small signature. Undecodable input is never a
 /// match.
 bool isLargerSameImage(List<int> cover, List<int> candidate) {
-  final small = _decode(cover);
-  final large = _decode(candidate);
-  if (small == null || large == null) return false;
-  if (large.width <= small.width || large.height <= small.height) return false;
-  final ratio = (large.width / large.height) / (small.width / small.height);
-  if ((ratio - 1).abs() > 0.04) return false;
-  return _difference(_signature(small), _signature(large)) < _sameThreshold;
+  final small = CoverImage.decode(cover);
+  return small != null && small.isSmallerRenderingOf(candidate);
+}
+
+/// A decoded cover with its signature, computed once so that comparing it
+/// with several candidates does not decode the cover again.
+class CoverImage {
+  final int _width, _height;
+  final List<double> _signatureValues;
+
+  CoverImage._(this._width, this._height, this._signatureValues);
+
+  /// Null when [bytes] is not a decodable image.
+  static CoverImage? decode(List<int> bytes) {
+    final image = _decode(bytes);
+    if (image == null) return null;
+    return CoverImage._(image.width, image.height, _signature(image));
+  }
+
+  /// Whether [candidate] is a larger rendering of this picture (see
+  /// [isLargerSameImage]).
+  bool isSmallerRenderingOf(List<int> candidate) {
+    final large = _decode(candidate);
+    if (large == null) return false;
+    if (large.width <= _width || large.height <= _height) return false;
+    final ratio = (large.width / large.height) / (_width / _height);
+    if ((ratio - 1).abs() > 0.04) return false;
+    return _difference(_signatureValues, _signature(large)) < _sameThreshold;
+  }
 }
 
 img.Image? _decode(List<int> bytes) {

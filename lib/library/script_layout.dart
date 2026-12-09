@@ -54,12 +54,20 @@ Future<int> migrateLibraryLayout(
 
   var moved = 0;
   for (final r in rows) {
-    final target = _free(
-      db,
-      libraryDir,
-      simplifiedPaths[r.path] ?? p.posix.join(Script.traditional.root, r.path),
-    );
     final from = File(p.join(libraryDir, r.path));
+    final desired =
+        simplifiedPaths[r.path] ??
+        p.posix.join(Script.traditional.root, r.path);
+    // A crash between the rename and the database update leaves the file at
+    // its new place while the row still names the old one. Adopt it instead
+    // of moving the row to a numbered name next to it.
+    final adopt =
+        !from.existsSync() &&
+        File(p.join(libraryDir, desired)).existsSync() &&
+        db.select('SELECT 1 FROM downloads WHERE file_path = ? LIMIT 1', [
+          desired,
+        ]).isEmpty;
+    final target = adopt ? desired : _free(db, libraryDir, desired);
     final to = File(p.join(libraryDir, target));
     if (from.existsSync()) {
       to.parent.createSync(recursive: true);
