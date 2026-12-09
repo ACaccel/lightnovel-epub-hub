@@ -1,6 +1,6 @@
 # Project instructions
 
-Dart 3 service (shelf + sqlite3 + OpenCC CLI) that drives download engines (bili_novel_packer for bilinovel, mojimoon/wenku8 in Python for wenku8). Overview, configuration and operations are in [README.md](README.md).
+Dart 3 service (shelf + sqlite3 + OpenCC CLI) that drives download engines (bili_novel_packer for bilinovel, mojimoon/wenku8 in Python for wenku8). Overview in [README.md](README.md).
 
 ## Commands (no host Dart; use the dev image)
 
@@ -18,14 +18,23 @@ docker run --rm -v "$PWD":/repo zricethezav/gitleaks:v8.24.2 git /repo --gitleak
 - `bin/server.dart`: HTTP server and hourly scheduler. `bin/job.dart`: one download (child process, drives an engine). `bin/smoke.dart`: post-build check of every engine. `bin/engine_bilinovel.dart`: the bilinovel engine.
 - `engines/<id>/`: engine manifests and adapters; protocol in [docs/engines.md](docs/engines.md). `lib/engines/`: manifest, registry and subprocess client.
 - `lib/upstream/adapter.dart`: the **only** importer of `package:bili_novel_packer`. `engines/wenku8/adapter.py`: the only code touching mojimoon/wenku8.
+- `lib/db.dart`: schema, migrations, the one shared connection.
 - `lib/sources/`: source registry and default-source preference.
-- `lib/catalog/`: bilinovel listing indexer, wenku8 probe indexer, normalization, search, cross-source matching and volume alignment (`works.dart`).
-- `lib/epub/`: post-processing (OpenCC, language, media types, `<center>`).
-- `lib/library/`: library layout (`繁體/`, `简体/` roots, `script_layout.dart` migrates older layouts), file placement that keeps other sources and editions, script conversion.
-- `lib/probe/`: pre-download probe queue and cache (engine `inspect`). `lib/text/script.dart`: the two scripts and their OpenCC configs.
-- `lib/jobs/`: queue and child-process protocol.
-- `lib/follow/`: update detection. `lib/update/`: upstream tag check.
-- `lib/web/api.dart`: JSON API. `web/`: static UI, plain JS with no build step; `web/dev/mock.js` runs with `?mock`; `web/vendor/` holds opencc-js (MIT) for the 简体 UI.
+- `lib/catalog/`: `indexer.dart` + `listing_parser.dart` (bilinovel listing crawl), `probe_indexer.dart` (wenku8 id probe), `source_indexer.dart` (indexer interface and status), `normalize.dart`, `search.dart`, `book_ref.dart` (book URL parser), `work_key.dart` (title key and alias rules), `works.dart` (cross-source matching, volume alignment).
+- `lib/epub/`: post-processing: `postprocess.dart` (OpenCC, language, media types, `<center>`), `layout.dart`, `quality.dart` (edition and credit line), `cover_match.dart`, `script_detect.dart`, `file_name.dart`.
+- `lib/library/`: `folder_names.dart` (`繁體/`, `简体/` roots and names), `script_layout.dart` (migrates older layouts), `placement.dart` (file identity; keeps other sources and editions), `convert.dart` (script conversion of finished files), `quality_backfill.dart`, `zip_names.dart` (ZIP entry names within the 260-byte limit).
+- `lib/probe/`: pre-download probe queue and cache (engine `inspect`).
+- `lib/text/`: `script.dart` (the two scripts and their OpenCC configs), `opencc.dart` (OpenCC CLI wrapper), `display_text.dart` (cached display conversion).
+- `lib/jobs/`: queue and child-process protocol. `lib/follow/`: update detection. `lib/update/`: upstream tag check.
+- `lib/web/`: `api.dart` (JSON API), `settle.dart` (time-limited parallel lookups), `static_files.dart` (cache headers for `web/`).
+- `web/`: static UI, plain JS with no build step; `web/dev/mock.js` runs with `?mock`; `web/vendor/` holds opencc-js (MIT) for the 简体 UI. The book panel never reflows the page (`body.has-panel` in `web/app.css`).
+
+## Docs
+
+- [docs/architecture.md](docs/architecture.md): read before changing component boundaries, data flow, library layout or the web panel; check its Key Decisions first.
+- [docs/operations.md](docs/operations.md): read before changing configuration variables, Docker or compose files, `scripts/`, or the deploy and rollback flow.
+- [docs/engines.md](docs/engines.md): read before adding or changing an engine. [docs/sources.md](docs/sources.md): read before adding a source.
+- Update the matching doc in the same change as the code.
 
 ## Rules
 

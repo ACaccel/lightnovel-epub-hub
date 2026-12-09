@@ -2,8 +2,6 @@
 
 [English](README.md) | 繁體中文 | [简体中文](README.zh-CN.md)
 
-> 本文是 [README.md](README.md) 的翻譯，內容以英文版為準。
-
 自架網頁服務：在嗶哩輕小說（bilinovel）和輕小說文庫（wenku8）搜尋輕小說，並下載成 EPUB。下載交給未經修改的開源工具，包裝成**引擎**（[docs/zh-TW/engines.md](docs/zh-TW/engines.md)）：[bili_novel_packer](https://github.com/Montaro2017/bili_novel_packer) 和 [mojimoon/wenku8](https://github.com/mojimoon/wenku8)（[選用原因](docs/zh-TW/sources.md)）。
 
 ## 功能
@@ -26,55 +24,18 @@ docker compose up -d --build
 sudo tailscale serve --bg --https=8445 http://127.0.0.1:8445
 ```
 
-介面網址是 `https://<host>.<tailnet>.ts.net:8445`。沒有登入機制：服務只綁定本機回環位址，存取控制交給 tailnet。LCM 以 `lightnovel-epub-hub` 監控（`/api/status`）。
+介面網址是 `https://<host>.<tailnet>.ts.net:8445`。沒有登入機制：服務只綁定本機回環位址，存取控制交給 tailnet。
 
-資料在 `./data`：`app.db`（SQLite）、`library/繁體/<書名>/` 和 `library/简体/<书名>/`（EPUB，名稱用各自的字體；舊版配置會在啟動時搬過來）、`jobs/<id>/`（紀錄，保留 7 天）、`cache/`、`logs/`。
+## 文件
 
-## 設定
-
-| 變數 | 預設值 | 用途 |
-|---|---|---|
-| `HOST` / `PORT` | `127.0.0.1` / `8445` | 監聽位址（映像檔：`0.0.0.0`） |
-| `DATA_DIR` / `WEB_DIR` / `ENGINES_DIR` | `data` / `web` / `engines` | 路徑 |
-| `JOB_BIN` | `dart run bin/job.dart` | 下載工作執行檔 |
-| `WENKU8_COOKIE` | 未設定 | 選用；下載不需要 |
-| `UPSTREAM_VERSION` / `UPSTREAM_VERSION_FILE` | 由映像檔提供 | 介面顯示的上游鎖定版本 |
-| `UPSTREAM_CHECK` | 開啟 | 設為 `0` 停用每日上游版本檢查 |
-| `OPENCC_BIN` | `opencc` | OpenCC 指令 |
-
-## 升級引擎
-
-```bash
-scripts/update.sh bilinovel v0.2.53   # 或：scripts/update.sh wenku8 <commit>
-git push
-scripts/rollback.sh                   # 必要時回到前一版映像檔
-```
-
-`update.sh` 會先建置並跑 smoke test（每個引擎的離線 selftest、每個來源實際查一本書、OpenCC、SQLite），通過後才切換執行中的服務並 commit。上游改了介面時，只改該引擎的轉接程式。
-
-## 設計
-
-- 每個引擎是獨立程序，透過同一套命令列協定溝通，各有自己的執行環境和鎖定版本。只有 `lib/upstream/adapter.dart` 和 `engines/wenku8/adapter.py` 接觸上游程式碼。
-- 下載工作執行 `bin/job.dart`：驅動引擎，再用 `lib/epub/` 後處理每個 EPUB，不論來源。接著由伺服器決定檔案位置：來源、版本和分卷都相同的重新下載會取代原檔；其他情況會在檔名加上「［版本・來源］」。
-- 服務重啟而中斷的下載工作，只會重下還沒存好的卷；合併成單一檔案的工作則整本重下。
-- 探查使用引擎的 `inspect` 指令：每個來源同時一個程序，來源之間並行。書籍頁停止輪詢 30 秒後，該書的探查就暫停。遇到網站限制請求頻率時，該來源暫停（2 分鐘，連續發生時加倍，最多 32 分鐘），排隊的卷保留。網站依 IP 限制請求頻率，所以書籍頁查詢某個來源時，該來源不會開始新的探查批次；3 秒後仍未讀到的來源會顯示「讀取中」，讀到後自動補上。
-- 書目：兩個來源都每天檢查、每週完整重讀一次。嗶哩爬列表頁（每頁 6 秒；每天從最新頁讀到沒有新變動的頁為止，中途失敗會從斷點續讀，另外重讀「Web轻小说」分類列表來標記 web 版）。輕庫只對登入使用者提供書單，所以逐一探測書籍頁（每天只查比已知最大書號更新的書號，已知書籍的變動要等每週重掃；書不見時，要隔一天以上的下一輪再次確認不見才刪除）。
-- 作品比對依正規化書名（日文漢字與繁體都轉成簡體；書名結尾的括號視為別名，但標示續集、外傳或短篇集的括號保留）；對不上時，作者相同且其中一個書名包含另一個也算同一部。兩本書必須互相是對方的最佳候選，所以來源把 web 版和文庫版分成兩本書時（書名標「(Web)」，或嗶哩歸在「Web轻小说」分類），只有文庫版會配對。手動連結存在 `work_links`。
-- 分卷先依副標題對齊（書名與卷號之後的文字，容許少量譯名差異），再依卷號。若有數組副標題配對和卷號矛盾，代表兩站編號方式不同（一站把短篇集和正篇一起編號，另一站分開），其餘分卷就不再依卷號配對，留給手動卷連結。
+- [docs/zh-TW/architecture.md](docs/zh-TW/architecture.md)：元件、資料流、關鍵決策。
+- [docs/zh-TW/operations.md](docs/zh-TW/operations.md)：部署、設定、監控、升級引擎、復原、移除。
+- [docs/zh-TW/engines.md](docs/zh-TW/engines.md)：引擎協定與設定檔。
+- [docs/zh-TW/sources.md](docs/zh-TW/sources.md)：選用這些來源和工具的原因。
 
 ## 開發
 
 主機不需要 Dart；工具鏈映像檔和檢查指令見 [AGENTS.md](AGENTS.md)。不啟動後端測試介面：以靜態方式提供 `web/`，開啟 `index.html?mock`。
-
-## 移除
-
-```bash
-sudo tailscale serve --https=8445 off
-lcm resource retire lightnovel-epub-hub --reason uninstall --confirm lightnovel-epub-hub  # 接著 unmanage，並刪掉 seed-inventory 的那一行
-docker compose down --rmi all
-docker image rm lightnovel-epub-hub-dev lightnovel-epub-hub:previous 2>/dev/null
-rm -rf ~/lightnovel-epub-hub   # 包含已下載的 EPUB
-```
 
 ## 授權
 

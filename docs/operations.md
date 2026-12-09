@@ -1,0 +1,80 @@
+# Operations
+
+English | [繁體中文](zh-TW/operations.md) | [简体中文](zh-CN/operations.md)
+
+How to deploy, configure, monitor, update and remove the service. Design is in [architecture.md](architecture.md).
+
+## Deploy
+
+First run:
+
+```bash
+docker compose up -d --build
+sudo tailscale serve --bg --https=8445 http://127.0.0.1:8445
+```
+
+The UI is at `https://<host>.<tailnet>.ts.net:8445`. There is no login: the service binds to loopback and the tailnet controls access.
+
+Deploying a new version without downtime risk:
+
+1. Build the candidate: `docker build -t lightnovel-epub-hub:candidate .`
+2. Smoke test it (offline selftest of every engine, one live lookup per source, OpenCC, SQLite): `docker run --rm --read-only --tmpfs /tmp lightnovel-epub-hub:candidate /app/bin/smoke`
+3. Keep the running image: `docker tag lightnovel-epub-hub:current lightnovel-epub-hub:previous`
+4. Promote: `docker tag lightnovel-epub-hub:candidate lightnovel-epub-hub:current`
+5. Restart on it: `docker compose up -d --no-build`
+
+A restart interrupts running downloads. They resume at the first unfinished volume when the service is back; a job that merges volumes into one file starts over. Deploy when the queue is idle if that matters.
+
+## Data
+
+Everything is in `./data` (mounted at `/data`):
+
+| Path | Content |
+|---|---|
+| `app.db` | SQLite: catalog, jobs, downloads, probes, settings |
+| `library/繁體/<書名>/`, `library/简体/<书名>/` | EPUBs, names in each script. Older layouts are moved at start. |
+| `jobs/<id>/` | Job logs, kept 7 days |
+| `cache/`, `logs/` | Caches and logs |
+
+To back up, stop the service (or copy while idle) and copy `data/`. Restoring is copying it back.
+
+## Configuration
+
+Read at startup; an invalid value stops the server with exit code 78.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `HOST` / `PORT` | `127.0.0.1` / `8445` | Listen address (image: `0.0.0.0`) |
+| `DATA_DIR` / `WEB_DIR` / `ENGINES_DIR` | `data` / `web` / `engines` | Paths |
+| `JOB_BIN` | `dart run bin/job.dart` | Job executable |
+| `WENKU8_COOKIE` | unset | Optional; not needed for downloads |
+| `UPSTREAM_VERSION` / `UPSTREAM_VERSION_FILE` | from image | Pinned upstream tag shown in the UI |
+| `UPSTREAM_CHECK` | on | `0` disables the daily upstream tag check |
+| `OPENCC_BIN` | `opencc` | OpenCC CLI |
+
+## Monitoring
+
+LCM monitors the service as `lightnovel-epub-hub` by polling `/api/status`, which returns `indexes`, `sources`, `engines`, `upstream`, `settings` and `counts`. The UI shows a banner when a newer upstream tag exists. Job logs are in `data/jobs/<id>/`.
+
+## Updating engines
+
+```bash
+scripts/update.sh bilinovel v0.2.53   # or: scripts/update.sh wenku8 <commit>
+git push
+```
+
+`update.sh` pins the new ref, builds a candidate, runs the smoke test, and only then swaps the running service (steps 3 to 5 above) and commits the pin. If a step fails it restores the pin and leaves the service alone. If upstream changed its API, fix only that engine's adapter ([engines.md](engines.md)).
+
+## Recovery
+
+`scripts/rollback.sh` points `lightnovel-epub-hub:current` back at `:previous` and restarts without building. The image it replaces is kept as `:rolled-back`. The pin commit made by `update.sh` stays; `git revert` it if that upstream version should not be retried. Rollback does not touch `data/`.
+
+## Uninstall
+
+```bash
+sudo tailscale serve --https=8445 off
+lcm resource retire lightnovel-epub-hub --reason uninstall --confirm lightnovel-epub-hub  # then unmanage and drop its seed-inventory line
+docker compose down --rmi all
+docker image rm lightnovel-epub-hub-dev lightnovel-epub-hub:previous 2>/dev/null
+rm -rf ~/lightnovel-epub-hub   # includes downloaded EPUBs
+```

@@ -2,8 +2,6 @@
 
 [English](../engines.md) | 繁體中文 | [简体中文](../zh-CN/engines.md)
 
-> 本文是 [engines.md](../engines.md) 的翻譯，內容以英文版為準。
-
 伺服器本身不抓取網站。每個**引擎**把一個上游工具包裝在下列協定之後，以獨立程序執行。新增或升級工具時，只會動到它的 `engines/<id>/` 目錄；Dart 引擎另外還有自己的 `bin/engine_<id>.dart` 進入點。
 
 ## 目錄結構

@@ -1,0 +1,80 @@
+# 运维
+
+[English](../operations.md) | [繁體中文](../zh-TW/operations.md) | 简体中文
+
+如何部署、设置、监控、升级和移除这项服务。设计见 [architecture.md](architecture.md)。
+
+## 部署
+
+第一次运行：
+
+```bash
+docker compose up -d --build
+sudo tailscale serve --bg --https=8445 http://127.0.0.1:8445
+```
+
+界面网址是 `https://<host>.<tailnet>.ts.net:8445`。没有登录机制：服务只绑定本机回环地址，访问控制交给 tailnet。
+
+部署新版本、降低出错风险的步骤：
+
+1. 构建候选镜像：`docker build -t lightnovel-epub-hub:candidate .`
+2. 跑 smoke test（每个引擎的离线 selftest、每个来源实际查一本书、OpenCC、SQLite）：`docker run --rm --read-only --tmpfs /tmp lightnovel-epub-hub:candidate /app/bin/smoke`
+3. 保留运行中的镜像：`docker tag lightnovel-epub-hub:current lightnovel-epub-hub:previous`
+4. 升为正式版：`docker tag lightnovel-epub-hub:candidate lightnovel-epub-hub:current`
+5. 以新镜像重启：`docker compose up -d --no-build`
+
+重启会中断运行中的下载。服务回来后，下载会从第一个未完成的卷继续；合并成单一文件的工作则整本重下。需要的话，请在队列闲置时部署。
+
+## 数据
+
+所有数据都在 `./data`（挂载到 `/data`）：
+
+| 路径 | 内容 |
+|---|---|
+| `app.db` | SQLite：书目、工作、下载、探查、设置 |
+| `library/繁體/<書名>/`、`library/简体/<书名>/` | EPUB，名称用各自的字体。旧版配置会在启动时搬过来。 |
+| `jobs/<id>/` | 下载工作日志，保留 7 天 |
+| `cache/`、`logs/` | 缓存与日志 |
+
+备份时先停止服务（或在闲置时复制），再复制 `data/`。还原就是复制回去。
+
+## 设置
+
+启动时读取；值无效时服务器会以结束码 78 停止。
+
+| 变量 | 默认值 | 用途 |
+|---|---|---|
+| `HOST` / `PORT` | `127.0.0.1` / `8445` | 监听地址（镜像：`0.0.0.0`） |
+| `DATA_DIR` / `WEB_DIR` / `ENGINES_DIR` | `data` / `web` / `engines` | 路径 |
+| `JOB_BIN` | `dart run bin/job.dart` | 下载工作运行档 |
+| `WENKU8_COOKIE` | 未设置 | 选用；下载不需要 |
+| `UPSTREAM_VERSION` / `UPSTREAM_VERSION_FILE` | 由镜像提供 | 界面显示的上游固定版本 |
+| `UPSTREAM_CHECK` | 打开 | 设为 `0` 禁用每日上游版本检查 |
+| `OPENCC_BIN` | `opencc` | OpenCC 命令 |
+
+## 监控
+
+LCM 以 `lightnovel-epub-hub` 为名，轮询 `/api/status` 来监控服务；该端点返回 `indexes`、`sources`、`engines`、`upstream`、`settings` 和 `counts`。有较新的上游版本时，界面会显示横幅。下载工作日志在 `data/jobs/<id>/`。
+
+## 升级引擎
+
+```bash
+scripts/update.sh bilinovel v0.2.53   # 或：scripts/update.sh wenku8 <commit>
+git push
+```
+
+`update.sh` 会固定新版本、构建候选镜像、跑 smoke test，通过后才切换运行中的服务（上述步骤 3 到 5）并 commit 固定的版本。任何一步失败，就还原版本固定并保持服务不动。上游改了接口时，只改该引擎的适配器（[engines.md](engines.md)）。
+
+## 复原
+
+`scripts/rollback.sh` 把 `lightnovel-epub-hub:current` 指回 `:previous`，不构建直接重启。被取代的镜像保留为 `:rolled-back`。`update.sh` 产生的版本固定 commit 会留着；若不想再试那个上游版本，用 `git revert` 还原。复原不会动 `data/`。
+
+## 移除
+
+```bash
+sudo tailscale serve --https=8445 off
+lcm resource retire lightnovel-epub-hub --reason uninstall --confirm lightnovel-epub-hub  # 接着 unmanage，并删掉 seed-inventory 的那一行
+docker compose down --rmi all
+docker image rm lightnovel-epub-hub-dev lightnovel-epub-hub:previous 2>/dev/null
+rm -rf ~/lightnovel-epub-hub   # 包含已下载的 EPUB
+```

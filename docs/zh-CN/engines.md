@@ -2,8 +2,6 @@
 
 [English](../engines.md) | [繁體中文](../zh-TW/engines.md) | 简体中文
 
-> 本文是 [engines.md](../engines.md) 的翻译，内容以英文版为准。
-
 服务器本身不抓取网站。每个**引擎**把一个上游工具包装在下列协议之后，以独立进程运行。添加或升级工具时，只会动到它的 `engines/<id>/` 目录；Dart 引擎另外还有自己的 `bin/engine_<id>.dart` 进入点。
 
 ## 目录结构

@@ -1,0 +1,67 @@
+# Architecture
+
+English | [繁體中文](zh-TW/architecture.md) | [简体中文](zh-CN/architecture.md)
+
+lightnovel-epub-hub is one Dart server process with a SQLite database, a static web UI, and download engines that run as child processes. It searches a local index of two sites (bilinovel, wenku8), compares their editions volume by volume, and downloads EPUBs into a library split by script (繁體, 简体). Setup is in [README.md](../README.md), running it in [operations.md](operations.md), the engine protocol in [engines.md](engines.md), and why these upstream tools in [sources.md](sources.md).
+
+## Components
+
+| Component | Where | Role |
+|---|---|---|
+| Server | `bin/server.dart`, `lib/web/` | JSON API, static files, hourly scheduler. One isolate, one SQLite connection (`lib/db.dart`). |
+| Job process | `bin/job.dart`, `lib/jobs/` | One download. The server starts it per job and talks to it through a JSON input file and tagged stdout lines (`job_protocol.dart`). |
+| Engines | `engines/<id>/`, `lib/engines/` | One upstream tool each, behind a CLI protocol ([engines.md](engines.md)). `lib/engines/` holds the manifest, registry and subprocess client. |
+| Upstream adapters | `lib/upstream/adapter.dart`, `engines/wenku8/adapter.py` | The only code that touches upstream tools. |
+| Catalog | `lib/catalog/` | Per-source indexers, normalization, search, cross-source matching and volume alignment. |
+| Probe | `lib/probe/` | Samples volumes before download through the engines' `inspect` command, with a cache. |
+| Post-processing | `lib/epub/` | Turns raw engine EPUBs into the final file, for every source. |
+| Library | `lib/library/` | Folder layout per script, file placement, script conversion. |
+| Follow and update checks | `lib/follow/`, `lib/update/` | New or changed volumes of followed works; upstream tag check. |
+| Web UI | `web/` | Plain JS, no build step. `?mock` runs it without a backend. |
+
+## Data flow
+
+1. **Index.** Each source has an indexer. bilinovel listing pages are crawled; wenku8 book pages are probed one id at a time. Both write to the `books` table, and search reads only that table, because the sites' own search needs a captcha or login.
+2. **Book page.** `works.dart` groups books of both sources into one work (title and author matching, manual `work_links`) and aligns their volumes (subtitle first, then number, manual `volume_links`). Lookups for each source run in parallel with a time limit (`lib/web/settle.dart`), so a slow source shows as loading instead of blocking the page.
+3. **Probe.** Opening a book queues its volumes for `inspect`. The result (edition, illustration count, dead images) is cached in `probes`, and `recommendSource` in `lib/sources/preference.dart` picks a source per volume.
+4. **Job.** A download is a row in `jobs`. `JobRunner` runs one job per source at a time, each in its own `bin/job.dart` process, which drives the engine's `download` command.
+5. **Post-processing.** The job process rewrites every EPUB with `lib/epub/`: script conversion with OpenCC, language and media types, layout, cover, quality analysis, file name.
+6. **Placement.** The server stores the file under `library/<script>/<book>/` and records it in `downloads`. A re-download with the same source, edition and volumes replaces its file; any other file keeps its place and gets `［edition・source］` added to its name. Script conversion later adds a copy in the other script root without contacting the site.
+
+## Behavior worth knowing
+
+- A job interrupted by a restart resumes with the volumes not stored yet. A merged job (all volumes in one file) starts over.
+- Probes run one process per source at a time, sources in parallel. A book's probing pauses when its page stops polling for 30 s. A rate limit pauses the source (2 min, doubling up to 32 min) and keeps its volumes queued. While a book page looks up a source, that source starts no new probe batch, since the sites rate-limit per address.
+- Catalogs: both sources are checked daily and read in full weekly. bilinovel listing pages are crawled at 6 s per page (daily until a page has nothing new, resuming after a failed run), plus the Web轻小说 listing to mark web versions. wenku8 lists books only to logged-in users, so its ids are probed one at a time; daily only ids past the highest known one, and a book found missing is deleted only when a pass a day or more later finds it missing again.
+- Works match by normalized title (Japanese kanji forms and Traditional folded to Simplified; a trailing bracket counts as an alias unless it names a sequel, side story or collection), or by the same author with one title containing the other. A match must be each book's best candidate seen from both sides, so a web version listed as a book of its own never matches the 文庫 one.
+- Volumes align by subtitle first (allowing small translation differences), then by number. When several subtitle pairs contradict the numbers, the sources number the work differently and the remaining volumes are left for a manual volume link.
+
+## Constraints
+
+- Both sites rate-limit per address and wenku8 sits behind Cloudflare, so the engines' pacing and the probe rules above are limits, not tuning.
+- Tests never hit the network; engine fixtures are checked by each engine's `selftest`.
+- The image runs read-only as UID 1000 with only `/data` and `/tmp` writable.
+- The server is single-isolate and shares one SQLite connection. Anything that blocks for long belongs in a child process.
+
+## Key Decisions
+
+**Each engine is a separate process behind one CLI protocol.**
+Upstream tools bring their own language, dependencies and failure modes; a process boundary keeps them from the server and from each other, and a new source adds a directory. Rejected: linking upstream libraries into the server.
+
+**Never patch upstream; couple only in `lib/upstream/adapter.dart` and `engines/wenku8/adapter.py`.**
+Patches rot with every upstream release and make `scripts/update.sh` unsafe. Upstream quirks are fixed in the adapter or in `lib/epub/`. Rejected: forking the tools.
+
+**All post-processing lives in `lib/epub/`, for every source.**
+Engines return raw EPUBs, so layout, script, cover and quality behave the same whatever the source and survive an engine swap. Rejected: per-engine fixes.
+
+**Separate `繁體/` and `简体/` library roots, with names in each script.**
+A reader should see one script only, and file and folder names must read naturally in it. A book can exist in both. Rejected: one tree with a script suffix on files, which mixes scripts in every listing.
+
+**SQLite holds all state; the library holds only EPUB files.**
+One file holds catalog, jobs, downloads, probes and settings, so the data directory is `app.db` plus `library/`, and one connection in one isolate avoids locking. Rejected: a server database, which needs another container for a personal service.
+
+**The book side panel never resizes or reflows the page.**
+Content keeps its width and only shifts left to clear the panel (`body.has-panel` rules in `web/app.css`); it narrows only when the window cannot hold both. Library covers open the panel instead of expanding in the grid, so the grid never jumps. Rejected: expanding a cover inside the grid, which split its row and shrank the cover, and a panel that widened the page, which resized every cover.
+
+**Loopback bind plus tailnet instead of an app login.**
+The service binds to `127.0.0.1` (compose publishes the port on loopback only) and `tailscale serve` exposes it to the tailnet, so access control is the network's. Rejected: accounts and sessions, which add attack surface and state for a single-user tool. Exposing the port beyond loopback removes all protection.
