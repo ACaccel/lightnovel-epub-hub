@@ -20,6 +20,7 @@ namespace LightNovelHub;
 internal sealed class ServerProcess : IDisposable
 {
     private const int TailLines = 15;
+    private const string UpdatePrefix = "update-ready ";
 
     private readonly AppPaths paths;
     private readonly Process process;
@@ -66,6 +67,12 @@ internal sealed class ServerProcess : IDisposable
 
     /// <summary>The server's exit code. Raised on a pool thread.</summary>
     public event Action<int>? Exited;
+
+    /// <summary>
+    /// The server staged a release in this folder and asks to install it
+    /// (<c>update-ready &lt;folder&gt;</c>). Raised on a pool thread.
+    /// </summary>
+    public event Action<string>? UpdateReady;
 
     public string LogFile => Path.Combine(paths.Logs, "server.log");
 
@@ -119,6 +126,7 @@ internal sealed class ServerProcess : IDisposable
     {
         if (line == null) return;
         string? url = null;
+        string? update = null;
         lock (gate)
         {
             log.WriteLine(line);
@@ -129,8 +137,13 @@ internal sealed class ServerProcess : IDisposable
                 ready = true;
                 url = line.Substring("ready ".Length).Trim();
             }
+            else if (line.StartsWith(UpdatePrefix, StringComparison.Ordinal))
+            {
+                update = line.Substring(UpdatePrefix.Length).Trim();
+            }
         }
         if (url != null) Ready?.Invoke(url);
+        if (update != null) UpdateReady?.Invoke(update);
     }
 }
 

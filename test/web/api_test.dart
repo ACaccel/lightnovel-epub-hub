@@ -18,6 +18,7 @@ import 'package:lightnovel_epub_hub/probe/probe_store.dart';
 import 'package:lightnovel_epub_hub/text/display_text.dart';
 import 'package:lightnovel_epub_hub/transfer/transfer.dart';
 import 'package:lightnovel_epub_hub/library/location.dart';
+import 'package:lightnovel_epub_hub/update/app_update.dart';
 import 'package:lightnovel_epub_hub/update/upstream_check.dart';
 import 'package:lightnovel_epub_hub/web/api.dart';
 import 'package:path/path.dart' as p;
@@ -1454,6 +1455,64 @@ void main() {
         display: api.display,
         bundle: true,
       );
+    });
+
+    test('the app update API exists only in the app window', () async {
+      await json('GET', '/api/app-update', status: 404);
+      await json('POST', '/api/app-update/check', status: 404);
+      expect(
+        (await json('GET', '/api/status')).containsKey('appUpdate'),
+        false,
+      );
+
+      final feed = Uri.parse('https://example.test/latest');
+      api = Api(
+        db: db,
+        dataDir: tmp.path,
+        indexers: api.indexers,
+        engines: api.engines,
+        runner: runner,
+        follows: api.follows,
+        upstream: api.upstream,
+        probes: api.probes,
+        transfer: api.transfer,
+        health: api.health,
+        display: api.display,
+        bundle: true,
+        appUpdate: AppUpdater(
+          db,
+          bundleRoot: tmp.path,
+          dataDir: tmp.path,
+          current: '0.1.0',
+          runner: runner,
+          busy: () => false,
+          announce: (_) {},
+          feed: feed,
+          client: MockClient((_) async => http.Response('', 503)),
+        ),
+      );
+      final s = await json('GET', '/api/status');
+      expect((s['appUpdate'] as Map)['current'], '0.1.0');
+      final err = await json('POST', '/api/app-update/check', status: 502);
+      expect(err['error'], contains('HTTP 503'));
+      await json('POST', '/api/app-update/download', status: 409);
+      final cross = await api.handler(
+        Request(
+          'POST',
+          Uri.parse('http://localhost/api/app-update/apply'),
+          headers: {'sec-fetch-site': 'cross-site'},
+        ),
+      );
+      expect(cross.statusCode, 403);
+      await json('POST', '/api/app-update/apply', status: 409);
+      await json('POST', '/api/app-update/auto', body: {}, status: 400);
+      final off = await json(
+        'POST',
+        '/api/app-update/auto',
+        body: {'enabled': false},
+      );
+      expect(off['auto'], false);
+      expect((await json('GET', '/api/app-update'))['auto'], false);
     });
 
     test('status reports the library folder', () async {

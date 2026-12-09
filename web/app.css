@@ -506,3 +506,13 @@ details.menu > summary::-webkit-details-marker { display: none; }
 }
 .fw-act .btn, .fw-checked { white-space: nowrap; }
 .fw-new { flex-wrap: nowrap; }
+
+/* App update (Windows build) */
+.app-update-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin: 6px 0 8px; }
+.app-update-row .muted { flex: 1; }
+.update-notes { white-space: pre-wrap; max-height: 40vh; overflow: auto; font-size: 14px; line-height: 1.6; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; }
+.update-notes:empty { display: none; }
+#update-progress { width: 100%; }
+#dlg-update { width: min(92vw, 520px); }
+#update-msg.warn { color: var(--danger); }
+.banner .btn.link { font-size: inherit; padding: 0 4px; }

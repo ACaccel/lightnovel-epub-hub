@@ -38,6 +38,7 @@
 <div id="health-banner" class="banner danger" role="alert" hidden></div>
 <div id="library-banner" class="banner danger" role="alert" hidden></div>
 <div id="banner" class="banner" hidden></div>
+<div id="update-banner" class="banner" hidden></div>
 
 <main id="main">
   <section id="view-search" data-view="search" aria-live="polite"></section>
@@ -61,6 +62,12 @@
       <p class="muted small">下載會在背景繼續，從通知區域的圖示開啟或結束。取消勾選時，關閉視窗就結束程式。</p>
       <label class="switch"><input type="checkbox" id="set-start-at-login"><span>登入 Windows 時自動啟動</span></label>
       <p class="muted small">在背景啟動並縮到通知區域，不開視窗，追蹤的檢查和自動下載會照常執行。</p>
+    </div>
+    <div id="app-update-sec" hidden>
+      <h2 class="dlg-sec">軟體版本</h2>
+      <div class="app-update-row"><span>目前版本 <b id="app-version"></b></span><span id="app-update-line" class="muted small"></span><button type="button" class="btn small" id="btn-app-check">檢查更新</button></div>
+      <label class="switch"><input type="checkbox" id="set-app-auto"><span>自動檢查更新</span></label>
+      <p class="muted small">每天向 GitHub 查詢一次有沒有新版本。有新版本時只會提示，按「更新」才會下載和安裝。</p>
     </div>
     <div id="library-sec" hidden>
       <h2 class="dlg-sec">書庫位置</h2>
@@ -133,6 +140,21 @@
         <span>简体模式下在瀏覽器裡轉換畫面文字。</span></li>
     </ul>
     <div class="dlg-actions"><button class="btn">關閉</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-update" aria-labelledby="update-title">
+  <form method="dialog">
+    <h2 id="update-title">更新</h2>
+    <p class="muted small" id="update-sub"></p>
+    <div id="update-notes" class="update-notes" tabindex="0"></div>
+    <progress id="update-progress" max="1" hidden></progress>
+    <p id="update-msg" class="small" hidden></p>
+    <div class="dlg-actions">
+      <a class="btn ghost" id="update-page" target="_blank" rel="noopener">下載頁 ↗</a>
+      <button class="btn ghost" value="cancel">稍後</button>
+      <button type="button" class="btn primary" id="btn-update-go" hidden></button>
+    </div>
   </form>
 </dialog>
 

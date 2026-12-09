@@ -54,6 +54,7 @@ Read at startup; an invalid value stops the server with exit code 78.
 | `UPSTREAM_VERSION` / `UPSTREAM_VERSION_FILE` | from image | Pinned upstream tag shown in the UI |
 | `UPSTREAM_CHECK` | on | `0` disables the daily upstream tag check |
 | `OPENCC_BIN` | `opencc` | OpenCC CLI |
+| `APP_UPDATE_URL` | GitHub `releases/latest` | Windows build: release feed of the update check (tests) |
 
 The Windows folder changes these defaults ([Windows build](#windows-build)).
 
@@ -62,6 +63,8 @@ The Windows folder changes these defaults ([Windows build](#windows-build)).
 `scripts/build-windows.ps1` (PowerShell 5.1 or later, on Windows with the Dart SDK, the .NET SDK 8 or later, Python 3.13 and git on `PATH`) writes `dist\lightnovel-epub-hub\` and `dist\lightnovel-epub-hub-<version>-windows-x64.zip`. It compiles the server, job and bilinovel engine, builds the app window from `packaging/windows/app/` (NuGet restore in locked mode against `packages.lock.json`), fetches the pinned wenku8 upstream and installs its wheels into an embeddable Python, and adds OpenCC with the Microsoft C++ runtime DLLs it needs (`-VcRuntimeDir` names a folder that holds them; otherwise the newest of Visual Studio's redistributable folders and `System32`). The DLLs must carry Microsoft's signature and be at least as new as the toolset OpenCC was built with, read from `opencc.exe`; an older runtime makes OpenCC crash with an access violation. Python and OpenCC downloads are checked against pinned SHA-256 hashes and cached in `dist\cache\`.
 
 The CI `windows` job runs the build, `dart test` and `bin\smoke.exe --offline`, and keeps the zip as an artifact for 14 days; a version tag also publishes it as a release (see [Releases](#releases)). `-Version` stamps that version into the app window's exe and the zip name; other builds say 0.0.0. The zip's entries use `/` as separators, and the script stops on a non-ASCII file name so every unzip tool shows the same names. Users start `lightnovel-epub-hub.exe`; `README.txt` covers SmartScreen, closing to the tray, the data folder, updating and removal. The window writes the server's output to `data\logs\server.log`, keeps its preferences in `data\window.json` and WebView2's profile in `data\webview\`. Starting at login is the per-user Run entry `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\lightnovel-epub-hub`, which starts the program with `--background` (tray only; the page loads when the window first opens). A library folder chosen in settings is stored in `data\library.json` (`{"dir": "D:\\輕小說"}`); without it the library is `data\library\`. When that folder is missing at start (an unplugged drive), the UI shows a banner and queued downloads wait, checking again every 30 s. `bin\server.exe` still runs alone in a console (it then opens the default browser), which helps when the window fails.
+
+The build writes `VERSION` (0.0.0 without `-Version`). The window offers one-click updates from the latest release: daily check (settings can turn it off), download and SHA-256 check by the server, install and restart by the window, rollback when the new version does not start within 2 minutes ([architecture](architecture.md#behavior-worth-knowing)). A 0.0.0 build checks only when asked, and a folder the user cannot write (Program Files) gets the release page instead. `APP_UPDATE_URL` points the check at another feed in the GitHub API's release format, for testing. v0.1.0 has no updater; users replace it by hand once.
 
 Inside the folder the configuration below defaults to the folder's own `data\`, `web\`, `engines\`, `bin\job.exe` and `opencc\`; `HOST` is always `127.0.0.1` and the upstream check is off. Environment variables still override the paths.
 
@@ -74,7 +77,7 @@ git tag -a v0.1.0 -F notes.md
 git push origin v0.1.0
 ```
 
-CI runs every check on the tag, builds the Windows zip with that version, and the `release` job publishes a GitHub release with the zip. A lightweight tag (no message) fails the job. The zip is named after the version (`lightnovel-epub-hub-0.1.0-windows-x64.zip`); `https://github.com/ACaccel/lightnovel-epub-hub/releases/latest` always opens the newest release. To redo a failed release, delete the release and the tag on GitHub, fix the cause, and tag again. The Docker deploy is unaffected: it builds from the checkout.
+CI runs every check on the tag, builds the Windows zip with that version, and the `release` job publishes a GitHub release with the zip. Installed Windows copies find it through `releases/latest` and verify the zip against the `digest` GitHub lists for the asset, so never replace a published asset by hand; publish a new version instead. The release notes are shown in the update dialog. A lightweight tag (no message) fails the job. The zip is named after the version (`lightnovel-epub-hub-0.1.0-windows-x64.zip`); `https://github.com/ACaccel/lightnovel-epub-hub/releases/latest` always opens the newest release. To redo a failed release, delete the release and the tag on GitHub, fix the cause, and tag again. The Docker deploy is unaffected: it builds from the checkout.
 
 ## Monitoring
 

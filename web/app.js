@@ -296,6 +296,7 @@ function renderStatus() {
 
   renderHealth(s);
   renderLibraryLocation(s);
+  renderAppUpdate(s);
 
   const up = s.upstream;
   const banner = $('#banner');
@@ -1848,6 +1849,7 @@ function initSettings() {
     dlg.showModal();
     loadTransfer();
     if (state.status?.library) drawLibraryLocation();
+    if (state.status?.appUpdate) loadAppUpdate();
   });
   for (const [sel, key] of Object.entries(map)) {
     $(sel).addEventListener('change', async (e) => {
@@ -1977,6 +1979,142 @@ function initAppWindow() {
     toast('已儲存');
   });
   appHost.postMessage('shell:get');
+}
+
+// ---------- app update (Windows app window) ----------
+
+// The server finds, downloads and checks the latest release; once it is
+// staged, "重新啟動並更新" has the app window quit and install it. Only the
+// app window gets `appUpdate` in the status.
+
+function renderAppUpdate(s) {
+  const u = s.appUpdate;
+  const el = $('#update-banner');
+  if (u?.updatedFrom && lsGet('shownUpdate') !== u.current) {
+    lsSet('shownUpdate', u.current);
+    toast(`已更新到 v${u.current}（原本是 v${u.updatedFrom}）`, 'ok');
+  }
+  if (!u?.available || u.state === 'applying' || lsGet('dismissedAppUpdate') === u.latest) {
+    el.hidden = true;
+    return;
+  }
+  el.hidden = false;
+  clear(el,
+    h('span', {}, `有新版本 v${u.latest}（目前 v${u.current}）。`,
+      h('button', { type: 'button', class: 'btn link small', id: 'btn-update-open', onclick: openUpdate }, '查看並更新')),
+    h('button', { type: 'button', 'aria-label': '關閉提示', onclick: () => { lsSet('dismissedAppUpdate', u.latest); el.hidden = true; updateTopHeight(); } }, '×'));
+}
+
+async function loadAppUpdate() {
+  try {
+    state.appUpdate = await api('/api/app-update', { quiet: true });
+  } catch { return; }
+  drawAppUpdate();
+}
+
+function drawAppUpdate() {
+  const u = state.appUpdate;
+  if (!u) return;
+  $('#app-update-sec').hidden = false;
+  $('#app-version').textContent = `v${u.current}`;
+  $('#set-app-auto').checked = u.auto;
+  $('#app-update-line').textContent = u.available
+    ? `有新版本 v${u.latest}`
+    : u.checkedAt ? `已是最新版本（${fmtWhen(u.checkedAt)} 檢查）` : '';
+  if ($('#dlg-update').open) drawUpdateDialog();
+}
+
+function initAppUpdate() {
+  $('#btn-app-check').addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    try {
+      state.appUpdate = await api('/api/app-update/check', { method: 'POST' });
+      drawAppUpdate();
+      loadStatus();
+      if (state.appUpdate.available) openUpdate();
+      else toast('已是最新版本', 'ok');
+    } catch { /* toasted */ }
+    e.target.disabled = false;
+  });
+  $('#set-app-auto').addEventListener('change', async (e) => {
+    try {
+      state.appUpdate = await api('/api/app-update/auto', { method: 'POST', body: { enabled: e.target.checked } });
+      toast('已儲存');
+    } catch { e.target.checked = !e.target.checked; }
+  });
+  $('#btn-update-go').addEventListener('click', async () => {
+    const u = state.appUpdate;
+    const step = u.state === 'ready' ? 'apply' : 'download';
+    try {
+      state.appUpdate = await api(`/api/app-update/${step}`, { method: 'POST' });
+    } catch { return; }
+    drawUpdateDialog();
+    pollUpdate();
+  });
+  $('#dlg-update').addEventListener('close', () => clearTimeout(updateTimer));
+}
+
+let updateTimer = null;
+
+// Follows the download while the dialog is open.
+function pollUpdate() {
+  clearTimeout(updateTimer);
+  if (!$('#dlg-update').open || state.appUpdate?.state !== 'downloading') return;
+  updateTimer = setTimeout(async () => {
+    await loadAppUpdate();
+    pollUpdate();
+  }, 500);
+}
+
+async function openUpdate() {
+  $('#dlg-settings').close();
+  await loadAppUpdate();
+  if (!state.appUpdate) return;
+  $('#dlg-update').showModal();
+  drawUpdateDialog();
+  pollUpdate();
+}
+
+function drawUpdateDialog() {
+  const u = state.appUpdate;
+  const go = $('#btn-update-go');
+  const msg = $('#update-msg');
+  const bar = $('#update-progress');
+  $('#update-title').textContent = u.available ? `更新到 v${u.latest}` : '已是最新版本';
+  $('#update-sub').textContent = `目前版本 v${u.current}`;
+  $('#update-notes').textContent = u.notes || '';
+  const page = $('#update-page');
+  page.hidden = !u.pageUrl;
+  if (u.pageUrl) page.href = u.pageUrl;
+
+  let note = '';
+  let warn = !!u.error;
+  bar.hidden = u.state !== 'downloading';
+  if (u.state === 'downloading') {
+    if (u.total) bar.value = u.received / u.total; else bar.removeAttribute('value');
+    note = `下載中… ${fmtSize(u.received)}${u.total ? ` / ${fmtSize(u.total)}` : ''}`;
+  } else if (u.state === 'applying') {
+    note = '正在關閉並安裝新版，程式會自動重新開啟。';
+  } else if (u.state === 'ready') {
+    note = '新版已下載並核對完成。更新時會暫停下載，程式重新開啟後自動繼續；資料和書庫不受影響。';
+  } else if (u.error) {
+    note = u.error;
+  } else if (u.available && !u.canInstall) {
+    warn = true;
+    note = u.writable
+      ? '這個版本沒有可自動安裝的檔案，請從下載頁手動更新。'
+      : '程式所在的資料夾無法寫入（例如放在 Program Files），請從下載頁下載新版，解壓後覆蓋舊的程式檔案，保留 data 資料夾。';
+  }
+  msg.hidden = !note;
+  msg.textContent = note;
+  msg.classList.toggle('warn', warn);
+
+  const label = !u.canInstall ? null
+    : u.state === 'idle' ? (u.error ? '重新下載' : '下載更新')
+    : u.state === 'ready' ? '重新啟動並更新'
+    : null;
+  go.hidden = !label;
+  if (label) go.textContent = label;
 }
 
 // ---------- library location (Windows build) ----------
@@ -2222,6 +2360,7 @@ async function init() {
 
   initSettings();
   initAppWindow();
+  initAppUpdate();
   initLibraryLocation();
   initOpds();
   initTransfer();

@@ -13,18 +13,28 @@ internal static class Program
 
     // Per desktop session: the server's port allows one copy per machine user,
     // and a second launch only brings the first window forward.
-    private const string MutexName = @"Local\lightnovel-epub-hub";
+    internal const string MutexName = @"Local\lightnovel-epub-hub";
     internal const string ShowEventName = @"Local\lightnovel-epub-hub-show";
 
     /// <summary>
     /// <c>--background</c>: started at login (see <see cref="StartAtLogin"/>),
     /// so the app runs in the tray and shows no window until asked.
+    /// <c>--apply-update ...</c>: this is the updater copy (see
+    /// <see cref="Updater"/>). <c>--update-failed &lt;version&gt;</c>: an
+    /// update to that version was rolled back.
     /// </summary>
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == Updater.ApplyArg) return Updater.Run(args);
         var background = Array.IndexOf(args, StartAtLogin.BackgroundArg) >= 0;
-        using var mutex = new Mutex(true, MutexName, out var first);
+        var failedAt = Array.IndexOf(args, Updater.FailedArg);
+        var failedUpdate = failedAt >= 0 && failedAt + 1 < args.Length ? args[failedAt + 1] : null;
+        // Owning the mutex, not creating it, makes the first copy: the
+        // updater briefly holds it open (see Updater) while the folder is
+        // replaced.
+        using var mutex = new Mutex(false, MutexName);
+        var first = Own(mutex);
         if (!first)
         {
             // Already running: a login start has nothing to add, a double
@@ -56,15 +66,29 @@ internal static class Program
         };
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        Run(paths, background);
+        Run(paths, background, failedUpdate);
+        mutex.ReleaseMutex();
         return 0;
+    }
+
+    private static bool Own(Mutex mutex)
+    {
+        try
+        {
+            return mutex.WaitOne(0);
+        }
+        catch (AbandonedMutexException)
+        {
+            // The previous copy ended without releasing it.
+            return true;
+        }
     }
 
     // Separate so the JIT resolves WebView2 types only after the resolver above
     // is registered.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void Run(AppPaths paths, bool background) =>
-        Application.Run(new MainForm(paths, background));
+    private static void Run(AppPaths paths, bool background, string? failedUpdate) =>
+        Application.Run(new MainForm(paths, background, failedUpdate));
 }
 
 /// <summary>Folders of the portable build, relative to this executable.</summary>
@@ -83,6 +107,23 @@ internal sealed class AppPaths
     public string Logs => Path.Combine(Data, "logs");
     public string WebViewData => Path.Combine(Data, "webview");
     public string WindowSettings => Path.Combine(Data, "window.json");
+    public string UpdateDir => Path.Combine(Data, "update");
+    public string UpdateLog => Path.Combine(Logs, "update.log");
+
+    /// <summary>This build's version, from the VERSION file the build writes.</summary>
+    public string Version => ReadVersion(Root);
+
+    public static string ReadVersion(string folder)
+    {
+        try
+        {
+            return File.ReadAllText(Path.Combine(folder, "VERSION")).Trim();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return "0.0.0";
+        }
+    }
 
     /// <summary>
     /// The server resolves the same DATA_DIR, so the window's files sit

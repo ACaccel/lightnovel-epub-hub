@@ -8,8 +8,9 @@ import '../db.dart';
 const _tagsUrl =
     'https://api.github.com/repos/Montaro2017/bili_novel_packer/tags?per_page=20';
 
-/// Daily lookup of the newest upstream release tag, the only GitHub access
-/// at runtime. Results are cached in the kv table.
+/// Daily lookup of the newest upstream release tag (server build only; the
+/// Windows build checks its own releases in app_update.dart). Results are
+/// cached in the kv table.
 class UpstreamCheck {
   final Database db;
   final String current;

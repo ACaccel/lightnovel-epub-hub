@@ -32,6 +32,7 @@ import '../sources/sources.dart';
 import '../text/display_text.dart';
 import '../transfer/transfer.dart';
 import '../text/script.dart';
+import '../update/app_update.dart';
 import '../update/upstream_check.dart';
 import 'settle.dart';
 
@@ -63,6 +64,9 @@ class Api {
   /// Running as the Windows build, which serves this computer only: the UI
   /// hides the reader catalog and may move the library.
   final bool bundle;
+
+  /// The Windows app's self-update; null elsewhere.
+  final AppUpdater? appUpdate;
   final DisplayText display;
   final http.Client _http = http.Client();
 
@@ -81,6 +85,7 @@ class Api {
     required this.transfer,
     required this.health,
     this.bundle = false,
+    this.appUpdate,
     DisplayText? display,
   }) : display = display ?? DisplayText();
 
@@ -122,6 +127,11 @@ class Api {
       ..get('/api/jobs', _listJobs)
       ..post('/api/jobs/clear', _clearJobs)
       ..post('/api/jobs/cancel-all', _cancelAllJobs)
+      ..get('/api/app-update', _appUpdateStatus)
+      ..post('/api/app-update/check', _appUpdateCheck)
+      ..post('/api/app-update/download', _appUpdateDownload)
+      ..post('/api/app-update/apply', _appUpdateApply)
+      ..post('/api/app-update/auto', _appUpdateAuto)
       ..post('/api/jobs/pause-all', _pauseAllJobs)
       ..post('/api/jobs/resume-all', _resumeAllJobs)
       ..post('/api/jobs/reorder', _reorderJobs)
@@ -231,7 +241,65 @@ class Api {
       'counts': {'activeJobs': activeJobs, 'followUpdates': followUpdates},
       'bundle': bundle,
       if (bundle) 'library': runner.library.toJson(),
+      if (appUpdate != null) 'appUpdate': appUpdate!.summary(),
     });
+  }
+
+  // ---- app update (Windows app window only) ----
+
+  Response _appUpdateStatus(Request _) =>
+      appUpdate == null ? _error(404, '找不到這個 API') : _json(appUpdate!.status());
+
+  Future<Response> _appUpdateCheck(Request _) async {
+    final u = appUpdate;
+    if (u == null) return _error(404, '找不到這個 API');
+    try {
+      await u.check();
+    } on AppUpdateException catch (e) {
+      return _error(502, e.message);
+    }
+    return _json(u.status());
+  }
+
+  /// Refuses requests another website sends from the user's browser: the
+  /// server has no login, and an update restarts the program. Browsers mark
+  /// those with `Sec-Fetch-Site: cross-site`; other clients send none.
+  static bool _crossSite(Request req) {
+    final site = req.headers['sec-fetch-site'];
+    return site != null && site != 'same-origin' && site != 'none';
+  }
+
+  Response _appUpdateDownload(Request req) {
+    final u = appUpdate;
+    if (u == null) return _error(404, '找不到這個 API');
+    if (_crossSite(req)) return _error(403, '只能從本程式的頁面更新');
+    try {
+      u.startDownload();
+    } on AppUpdateException catch (e) {
+      return _error(409, e.message);
+    }
+    return _json(u.status());
+  }
+
+  Future<Response> _appUpdateApply(Request req) async {
+    final u = appUpdate;
+    if (u == null) return _error(404, '找不到這個 API');
+    if (_crossSite(req)) return _error(403, '只能從本程式的頁面更新');
+    try {
+      await u.apply();
+    } on AppUpdateException catch (e) {
+      return _error(409, e.message);
+    }
+    return _json(u.status());
+  }
+
+  Future<Response> _appUpdateAuto(Request req) async {
+    final u = appUpdate;
+    if (u == null) return _error(404, '找不到這個 API');
+    final enabled = (await _body(req))['enabled'];
+    if (enabled is! bool) return _error(400, '請指定是否自動檢查更新');
+    u.autoCheck = enabled;
+    return _json(u.status());
   }
 
   Map<String, Object> settings() {

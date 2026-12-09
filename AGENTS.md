@@ -32,7 +32,7 @@ Releases: an annotated `vX.Y.Z` tag on `main` makes CI publish the Windows zip (
 - `lib/transfer/`: export and import of the database and library files (settings dialog).
 - `lib/text/`: `script.dart` (the two scripts and their OpenCC configs), `opencc.dart` (OpenCC CLI wrapper), `display_text.dart` (cached display conversion).
 - `lib/health/`: source health (daily known-book check plus outcome reports from jobs, probes, indexers).
-- `lib/jobs/`: queue and child-process protocol; `process_tree.dart` ends a job's process tree (taskkill on Windows). `lib/follow/`: update detection. `lib/update/`: upstream tag check.
+- `lib/jobs/`: queue and child-process protocol; `process_tree.dart` ends a job's process tree (taskkill on Windows). `lib/follow/`: update detection. `lib/update/`: upstream tag check, `app_update.dart` (Windows self-update; the swap is `packaging/windows/app/Updater.cs`).
 - `lib/web/`: `api.dart` (JSON API), `opds.dart` (OPDS 1.2 catalog per script root), `settle.dart` (time-limited parallel lookups), `static_files.dart` (cache headers for `web/`).
 - `lib/bundle.dart`: Windows portable-folder detection and its defaults. `scripts/build-windows.ps1` + `packaging/windows/`: the Windows zip; `packaging/windows/app/` is the C# WebView2 app window (`bin\server.exe --shell`). CI job `windows`; build in a Windows VM or CI, never on the Linux host.
 - `test/support/`: shared test helpers (`dartProgram` compiles fake engines and jobs that run on both platforms; no shell scripts in tests).

@@ -135,6 +135,28 @@
     }
     return library;
   }
+  // `&update` (with `&bundle`) answers as the app window with v0.2.0 out;
+  // `&readonly` puts the program in a folder it cannot write; `&updated`
+  // reports a finished update.
+  const appUpdate = bundle && params.has('update') ? {
+    current: '0.1.0', latest: null, available: false, state: 'idle', updatedFrom: params.has('updated') ? '0.0.9' : null,
+    notes: null, pageUrl: 'https://github.com/ACaccel/lightnovel-epub-hub/releases/tag/v0.2.0', canInstall: false,
+    writable: !params.has('readonly'), auto: true, checkedAt: null, received: 0, total: 0, error: null,
+  } : null;
+  let updateDownload = null;
+  function appUpdateState() {
+    const a = appUpdate;
+    if (!a.latest && now() - t0 > 300) {
+      Object.assign(a, { latest: '0.2.0', available: true, notes: '- 下載可以暫停\n- 一鍵更新', canInstall: a.writable, checkedAt: iso(now()) });
+    }
+    if (updateDownload) {
+      a.total = 42500000;
+      a.received = Math.min(a.total, Math.floor((now() - updateDownload) / 1500 * a.total));
+      if (a.received >= a.total) { a.state = 'ready'; updateDownload = null; }
+    }
+    return a;
+  }
+  const summary = (a) => ({ current: a.current, latest: a.latest, available: a.available, state: a.state, updatedFrom: a.updatedFrom });
   const filePath = (f) => `${f.variant === 'tw' ? '繁體' : '简体'}/${f.bookTitle}/${f.bookTitle} ${f.volumes.join('、')}.epub`;
   const mockHealth = () => Object.fromEntries(Object.keys(LABELS).map((src) => [src, src === down
     ? { ok: false, since: iso(Math.floor(t0 / 86400000) * 86400000), reason: 'HTTP 503 Service Unavailable', checkedAt: iso(t0) }
@@ -160,7 +182,25 @@
         indexes: { bilinovel: index, wenku8: wenkuIndex }, sources: LABELS, health: mockHealth(), upstream: { current: 'a1b2c3d', latest: 'e4f5a6b', updateAvailable: true, checkedAt: iso(now()) }, settings,
         counts: { activeJobs: jobs.filter((j) => ['queued', 'running', 'paused'].includes(j.status)).length, followUpdates: [...follows.values()].filter((f) => f.hasUpdate).length },
         bundle, ...(bundle ? { library: libraryState() } : {}),
+        ...(appUpdate ? { appUpdate: summary(appUpdateState()) } : {}),
       });
+    }
+    if (p.startsWith('/api/app-update')) {
+      if (!appUpdate) return err('找不到這個 API', 404);
+      const a = appUpdateState();
+      if (p === '/api/app-update/download' && method === 'POST') {
+        if (!a.canInstall) return err('沒有可以自動安裝的新版本', 409);
+        if (a.state === 'idle') { a.state = 'downloading'; updateDownload = now(); }
+      } else if (p === '/api/app-update/apply' && method === 'POST') {
+        if (a.state !== 'ready') return err('新版還沒下載完成', 409);
+        a.state = 'applying';
+        queuePaused = true;
+      } else if (p === '/api/app-update/auto' && method === 'POST') {
+        a.auto = body.enabled;
+      } else if (p === '/api/app-update/check' && method === 'POST') {
+        a.checkedAt = iso(now());
+      }
+      return json(a);
     }
     if (p === '/api/library/location') {
       if (!bundle) return err('找不到這個 API', 404);

@@ -54,6 +54,7 @@ CI（`.github/workflows/ci.yml`）在每次 push 时执行 [AGENTS.md](../../AGE
 | `UPSTREAM_VERSION` / `UPSTREAM_VERSION_FILE` | 由镜像提供 | 界面显示的上游固定版本 |
 | `UPSTREAM_CHECK` | 打开 | 设为 `0` 禁用每日上游版本检查 |
 | `OPENCC_BIN` | `opencc` | OpenCC 命令 |
+| `APP_UPDATE_URL` | GitHub `releases/latest` | Windows 版：更新检查读取的发布信息网址（测试用） |
 
 
 Windows 文件夹会改变这些默认值（见 [Windows 版构建](#windows-版构建)）。
@@ -63,6 +64,8 @@ Windows 文件夹会改变这些默认值（见 [Windows 版构建](#windows-版
 `scripts/build-windows.ps1`（PowerShell 5.1 以上，在 `PATH` 有 Dart SDK、.NET SDK 8 以上、Python 3.13 和 git 的 Windows 上运行）会产生 `dist\lightnovel-epub-hub\` 和 `dist\lightnovel-epub-hub-<version>-windows-x64.zip`。它编译服务器、job 和 bilinovel 引擎，从 `packaging/windows/app/` 构建应用程序窗口（NuGet 依 `packages.lock.json` 以锁定模式还原），取得固定版本的 wenku8 上游并把依赖包装进 embeddable Python，再加入 OpenCC 和它需要的 Microsoft C++ 运行时 DLL（`-VcRuntimeDir` 指定放这些 DLL 的文件夹；没指定时从 Visual Studio 的可再发行文件夹和 `System32` 中取最新的版本）。这些 DLL 必须有 Microsoft 签名，版本也不能比编译 OpenCC 的工具集旧（从 `opencc.exe` 读出）；版本太旧时 OpenCC 会因访问冲突而崩溃。Python 和 OpenCC 的下载文件会比对固定的 SHA-256，并缓存在 `dist\cache\`。
 
 CI 的 `windows` 任务会运行构建、`dart test` 和 `bin\smoke.exe --offline`，并把 zip 保留为 artifact 14 天；推送版本 tag 时还会把它发布成 release（见[发布版本](#发布版本)）。`-Version` 会把版本号写进应用程序窗口的 exe 和 zip 文件名，其他构建则标示 0.0.0。zip 内的路径以 `/` 分隔；遇到非 ASCII 的文件名时脚本会中止，让每种解压工具看到的文件名都一样。用户运行 `lightnovel-epub-hub.exe`；`README.txt` 说明 SmartScreen、缩到通知区域、数据文件夹、更新和移除。窗口把服务器输出写到 `data\logs\server.log`，偏好设置存在 `data\window.json`，WebView2 的配置文件放在 `data\webview\`。登录时自动启动是用户级的 Run 项 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\lightnovel-epub-hub`，以 `--background` 启动程序（只有通知区域图标，第一次打开窗口时才加载网页）。在设置里选的书库文件夹记在 `data\library.json`（`{"dir": "D:\\輕小說"}`）；没有这个文件时，书库在 `data\library\`。启动时那个文件夹不存在（例如外置硬盘没接上），界面会显示横幅，队列中的下载会等待，每 30 秒再检查一次。`bin\server.exe` 仍可单独在控制台运行（这时会打开默认浏览器），窗口出问题时可以用来排查。
+
+构建会写入 `VERSION`（没有 `-Version` 时是 0.0.0）。窗口提供从最新 release 一键更新：每天检查（设置里可以关闭），由服务器下载并核对 SHA-256，由窗口安装并重新启动，新版 2 分钟内没有正常启动就还原（见[架构](architecture.md#需要知道的行为)）。0.0.0 的构建只在用户要求时检查；用户无法写入的文件夹（Program Files）改为提供下载页。`APP_UPDATE_URL` 可以让检查改读另一个 GitHub API 格式的发布信息，供测试使用。v0.1.0 没有更新程序，用户要手动替换一次。
 
 在文件夹内，上表的设置默认改用文件夹自己的 `data\`、`web\`、`engines\`、`bin\job.exe` 和 `opencc\`；`HOST` 固定为 `127.0.0.1`，上游版本检查关闭。环境变量仍可覆盖路径。
 
@@ -75,7 +78,7 @@ git tag -a v0.1.0 -F notes.md
 git push origin v0.1.0
 ```
 
-CI 会对这个 tag 跑完所有检查，用这个版本号构建 Windows zip，再由 `release` 任务发布一个附上 zip 的 GitHub release。没有消息的 lightweight tag 会让这个任务失败。zip 文件名带有版本号（`lightnovel-epub-hub-0.1.0-windows-x64.zip`）；`https://github.com/ACaccel/lightnovel-epub-hub/releases/latest` 总是打开最新的 release。发布失败时，先在 GitHub 删掉该 release 和 tag，修正原因后再打一次 tag。Docker 部署不受影响，它是从工作目录构建的。
+CI 会对这个 tag 跑完所有检查，用这个版本号构建 Windows zip，再由 `release` 任务发布一个附上 zip 的 GitHub release。没有消息的 lightweight tag 会让这个任务失败。zip 文件名带有版本号（`lightnovel-epub-hub-0.1.0-windows-x64.zip`）；`https://github.com/ACaccel/lightnovel-epub-hub/releases/latest` 总是打开最新的 release。发布失败时，先在 GitHub 删掉该 release 和 tag，修正原因后再打一次 tag。Docker 部署不受影响，它是从工作目录构建的。已安装的 Windows 版通过 `releases/latest` 找到新版，并用 GitHub 为文件列出的 `digest` 核对 zip，所以不要手动替换已发布的文件，请改为发布新版本。发布说明会显示在更新对话框里。
 
 ## 监控
 

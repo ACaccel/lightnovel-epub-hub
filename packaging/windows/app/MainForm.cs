@@ -40,11 +40,14 @@ internal sealed class MainForm : Form
     private bool background;
     private bool serverStarted;
     private bool creatingView;
+    private string? failedUpdate;
 
-    public MainForm(AppPaths paths, bool background)
+    /// <param name="failedUpdate">A version whose update was rolled back, to report.</param>
+    public MainForm(AppPaths paths, bool background, string? failedUpdate)
     {
         this.paths = paths;
         this.background = background;
+        this.failedUpdate = failedUpdate;
         settings = WindowSettings.Load(paths.WindowSettings);
 
         var icon = new Icon(typeof(MainForm).Assembly.GetManifestResourceStream("app.ico")!);
@@ -85,6 +88,7 @@ internal sealed class MainForm : Form
         server = new ServerProcess(paths);
         server.Ready += address => OnUiThread(() => OnReady(address));
         server.Exited += code => OnUiThread(() => OnServerExited(code));
+        server.UpdateReady += folder => OnUiThread(() => InstallUpdate(folder));
     }
 
     /// <summary>
@@ -106,6 +110,14 @@ internal sealed class MainForm : Form
     {
         base.OnShown(e);
         StartServer();
+        if (failedUpdate != null)
+        {
+            var version = failedUpdate;
+            failedUpdate = null;
+            BeginInvoke(new Action(() => MessageBox.Show(this,
+                $"更新到 v{version} 沒有成功，已還原為 v{paths.Version}，資料和下載都不受影響。\n\n詳細記錄：{paths.UpdateLog}",
+                Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning)));
+        }
     }
 
     private void StartServer()
@@ -156,6 +168,7 @@ internal sealed class MainForm : Form
     private void OnReady(string address)
     {
         url = address;
+        SignalUpdated();
         // A login start builds the page when the window is first shown.
         if (Visible) CreateView();
     }
@@ -381,6 +394,53 @@ internal sealed class MainForm : Form
             }
         }
         return json.Append('"').ToString();
+    }
+
+    /// <summary>Tells a waiting updater that this version started (see <see cref="Updater"/>).</summary>
+    private static void SignalUpdated()
+    {
+        try
+        {
+            using var updated = EventWaitHandle.OpenExisting(Updater.UpdatedEventName);
+            updated.Set();
+        }
+        catch (WaitHandleCannotBeOpenedException)
+        {
+            // Not started by an update.
+        }
+    }
+
+    /// <summary>
+    /// Hands the staged release to a copy of this program and quits; the
+    /// server has already paused the downloads and backed up the database.
+    /// </summary>
+    private void InstallUpdate(string folder)
+    {
+        if (exiting) return;
+        var staged = Path.Combine(paths.UpdateDir, "staged") + Path.DirectorySeparatorChar;
+        string full;
+        try
+        {
+            full = Path.GetFullPath(folder);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return;
+        }
+        // Only the server's own staging folder, holding a whole release.
+        if (!full.StartsWith(staged, StringComparison.OrdinalIgnoreCase) || !File.Exists(Path.Combine(full, Updater.ExeName))) return;
+        try
+        {
+            var updater = Updater.Prepare(paths);
+            var arguments = Updater.Arguments(paths, full, paths.Version, AppPaths.ReadVersion(full));
+            Process.Start(new ProcessStartInfo(updater, arguments) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = paths.UpdateDir })?.Dispose();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception)
+        {
+            Fail($"無法開始更新：{ex.Message}\n\n請重新開啟程式，下載會自動繼續；也可以從下載頁手動更新。");
+            return;
+        }
+        Quit();
     }
 
     private void OnServerExited(int code)

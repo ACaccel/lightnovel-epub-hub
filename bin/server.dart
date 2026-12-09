@@ -17,6 +17,7 @@ import 'package:lightnovel_epub_hub/probe/probe_service.dart';
 import 'package:lightnovel_epub_hub/probe/probe_store.dart';
 import 'package:lightnovel_epub_hub/sources/sources.dart';
 import 'package:lightnovel_epub_hub/transfer/transfer.dart';
+import 'package:lightnovel_epub_hub/update/app_update.dart';
 import 'package:lightnovel_epub_hub/update/upstream_check.dart';
 import 'package:lightnovel_epub_hub/web/api.dart';
 import 'package:lightnovel_epub_hub/web/opds.dart';
@@ -45,6 +46,12 @@ class Config {
   final String upstreamVersion;
   final bool upstreamCheck;
 
+  /// Version of the Windows build (its `VERSION` file); null elsewhere.
+  final String? appVersion;
+
+  /// Where the Windows build looks for its latest release.
+  final Uri appUpdateFeed;
+
   Config._(
     this.dataDir,
     this.webDir,
@@ -54,6 +61,8 @@ class Config {
     this.enginesDir,
     this.upstreamVersion,
     this.upstreamCheck,
+    this.appVersion,
+    this.appUpdateFeed,
   );
 
   /// Reads configuration from the environment and fails fast when invalid.
@@ -90,6 +99,17 @@ class Config {
         (versionFile != null && File(versionFile).existsSync()
             ? File(versionFile).readAsStringSync().trim()
             : 'unknown');
+    final appVersionFile = inBundle('VERSION');
+    final appVersion = appVersionFile == null
+        ? null
+        : File(appVersionFile).existsSync()
+        ? File(appVersionFile).readAsStringSync().trim()
+        : '0.0.0';
+    // Tests of the update point this at a local copy of the release feed.
+    final feed = Uri.tryParse(env['APP_UPDATE_URL'] ?? '$defaultReleaseFeed');
+    if (feed == null || !feed.isScheme('https') && !feed.isScheme('http')) {
+      errors.add('APP_UPDATE_URL is not an http(s) URL');
+    }
     if (errors.isNotEmpty) {
       stderr.writeln('Invalid configuration:\n  ${errors.join('\n  ')}');
       exit(78);
@@ -103,6 +123,8 @@ class Config {
       p.absolute(enginesDir),
       upstreamVersion,
       !bundled && env['UPSTREAM_CHECK'] != '0',
+      appVersion,
+      feed!,
     );
   }
 }
@@ -223,6 +245,21 @@ Future<void> main(List<String> args) async {
       await backfillQuality(db, runner.libraryDir);
     },
   );
+  // Only the app window can install an update, so a server started on its
+  // own does not offer one.
+  final appUpdate = shell && config.appVersion != null
+      ? (AppUpdater(
+          db,
+          bundleRoot: windowsBundleRoot!,
+          dataDir: config.dataDir,
+          current: config.appVersion!,
+          runner: runner,
+          busy: () => transfer.working || library.moving,
+          announce: stdout.writeln,
+          feed: config.appUpdateFeed,
+          client: httpClient,
+        )..onStart())
+      : null;
   final api = Api(
     db: db,
     dataDir: config.dataDir,
@@ -235,6 +272,7 @@ Future<void> main(List<String> args) async {
     transfer: transfer,
     health: health,
     bundle: windowsBundleRoot != null,
+    appUpdate: appUpdate,
   );
 
   final opds = Opds(
@@ -269,6 +307,7 @@ Future<void> main(List<String> args) async {
   // Sources index independently, so a slow site never holds up another.
   Future<void> tick() async {
     await upstreamCheck.checkIfDue();
+    await appUpdate?.checkIfDue();
     // A full crawl takes hours; the source check must not wait for it.
     final checked = health.checkIfDue();
     await Future.wait([
