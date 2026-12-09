@@ -157,10 +157,14 @@ void main() {
           ).toJson(),
         ),
       );
-    final result = await Process.run(Platform.resolvedExecutable, [
-      jobDill,
-      spec.path,
-    ]).timeout(const Duration(seconds: 30));
+    // The job writes UTF-8 like the server reads it; the default decoder
+    // would use the Windows code page.
+    final result = await Process.run(
+      Platform.resolvedExecutable,
+      [jobDill, spec.path],
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
+    ).timeout(const Duration(seconds: 30));
     final events = <Map<String, Object?>>[];
     final log = <String>[];
     for (final line in const LineSplitter().convert(result.stdout as String)) {
