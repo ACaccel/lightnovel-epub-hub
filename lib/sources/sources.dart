@@ -37,5 +37,3 @@ final sources = <String, SourceInfo>{
     bookUrl: (id) => 'https://www.wenku8.net/book/$id.htm',
   ),
 };
-
-bool isKnownSource(String id) => sources.containsKey(id);

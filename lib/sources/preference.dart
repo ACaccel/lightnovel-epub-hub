@@ -5,14 +5,12 @@ import 'sources.dart';
 /// What decides the default source of one volume.
 typedef VolumeOffer = ({bool hasIllustrations, bool blocked});
 
-/// The source a volume is downloaded from unless the user picks another.
-///
-/// `wenku8-when-illustrated` takes wenku8 when it has the volume with an
-/// illustration chapter (its scans are larger); otherwise bilinovel is
-/// preferred. A blocked source (text withdrawn) is never chosen while
-/// another one has the volume.
+/// The source a volume is downloaded from when probes do not tell sources
+/// apart: bilinovel, which puts illustrations back at their place in the
+/// text, while wenku8 keeps them all in the volume's illustration chapter.
+/// A blocked source (text withdrawn) is never chosen while another one has
+/// the volume.
 String preferredSource(
-  String preference,
   Map<String, VolumeOffer> offers, {
   required String primary,
 }) {
@@ -22,10 +20,6 @@ String preferredSource(
   };
   if (usable.isEmpty) {
     return offers.containsKey(primary) ? primary : offers.keys.first;
-  }
-  if (preference == 'wenku8-when-illustrated' &&
-      usable[wenku8]?.hasIllustrations == true) {
-    return wenku8;
   }
   if (usable.containsKey(bilinovel)) return bilinovel;
   if (usable.containsKey(primary)) return primary;
@@ -61,18 +55,16 @@ class Recommendation {
 /// over dead ones, a probed volume over one whose probe failed. Remaining
 /// ties follow [preferredSource].
 Recommendation recommendSource(
-  String preference,
   Map<String, QualityOffer> offers, {
   required String primary,
 }) {
-  String fallback(Map<String, QualityOffer> among) =>
-      preferredSource(preference, {
-        for (final e in among.entries)
-          e.key: (
-            hasIllustrations: e.value.hasIllustrations,
-            blocked: e.value.blocked,
-          ),
-      }, primary: primary);
+  String fallback(Map<String, QualityOffer> among) => preferredSource({
+    for (final e in among.entries)
+      e.key: (
+        hasIllustrations: e.value.hasIllustrations,
+        blocked: e.value.blocked,
+      ),
+  }, primary: primary);
 
   final usable = {
     for (final e in offers.entries)

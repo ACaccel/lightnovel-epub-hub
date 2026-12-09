@@ -36,12 +36,6 @@ import '../update/app_update.dart';
 import '../update/upstream_check.dart';
 import 'settle.dart';
 
-/// Tie-break between sources of equal probed quality: bilinovel, which puts
-/// illustrations back at their place in the text, while wenku8 keeps all of
-/// them in the volume's illustration chapter. The probe decides everything
-/// else, so this is not a user setting.
-const sourcePreference = 'bilinovel';
-
 const _boolSettings = {'defaultMerge': false};
 
 /// How long a book page waits for the work's other sources. One still being
@@ -439,7 +433,6 @@ class Api {
       for (final e in all.entries)
         e.key: {for (final v in e.value.volumes) v.name: v},
     };
-    const preference = sourcePreference;
     final probeViews = _probeViews(all);
 
     final follow = db.select(
@@ -503,7 +496,6 @@ class Api {
       'intro': tw(info.description ?? ''),
       'publisher': info.publisher == null ? null : tw(info.publisher!),
       'cover': '/api/covers/$source/$bookId',
-      'preference': preference,
       'sources': [
         _sourceJson(source, info, tw, null),
         for (final m in matches.values)
@@ -532,7 +524,7 @@ class Api {
             'cells': {
               for (final e in row.names.entries) e.key: cell(e.key, e.value),
             },
-            'preferred': preferredSource(preference, {
+            'preferred': preferredSource({
               for (final e in row.names.entries)
                 e.key: (
                   hasIllustrations: byName[e.key]![e.value]!.hasIllustrations,
@@ -540,7 +532,6 @@ class Api {
                 ),
             }, primary: source),
             'recommended': _recommend(
-              preference,
               row,
               all,
               probeViews,
@@ -604,7 +595,6 @@ class Api {
     if (start) probes.request(workId, all);
     final aligned = await _align(source, all);
     final views = _probeViews(all);
-    const preference = sourcePreference;
     final status = probes.status(workId);
     return _json({
       'running': status.running,
@@ -618,13 +608,7 @@ class Api {
       },
       'recommended': {
         for (final row in aligned)
-          row.key: _recommend(
-            preference,
-            row,
-            all,
-            views,
-            primary: source,
-          ).toJson(),
+          row.key: _recommend(row, all, views, primary: source).toJson(),
       },
     });
   }
@@ -708,12 +692,11 @@ class Api {
   };
 
   static Recommendation _recommend(
-    String preference,
     AlignedVolume row,
     Map<String, NovelInfo> books,
     Map<String, Map<String, ProbeView>> views, {
     required String primary,
-  }) => recommendSource(preference, {
+  }) => recommendSource({
     for (final e in row.names.entries)
       e.key: (
         probe: views[e.key]?[e.value],

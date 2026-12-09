@@ -17,13 +17,6 @@ void main() {
     expect(sources[wenku8]!.bookUrl(7), 'https://www.wenku8.net/book/7.htm');
   });
 
-  test('isKnownSource accepts only registered ids', () {
-    expect(isKnownSource('bilinovel'), isTrue);
-    expect(isKnownSource('wenku8'), isTrue);
-    expect(isKnownSource('Wenku8'), isFalse);
-    expect(isKnownSource(''), isFalse);
-  });
-
   test('a source\'s book URL is read back by parseBookRef', () {
     for (final s in sources.values) {
       expect(parseBookRef(s.bookUrl(123)), (source: s.id, id: 123));
