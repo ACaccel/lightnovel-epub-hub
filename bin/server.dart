@@ -13,6 +13,7 @@ import 'package:lightnovel_epub_hub/library/script_layout.dart';
 import 'package:lightnovel_epub_hub/probe/probe_service.dart';
 import 'package:lightnovel_epub_hub/probe/probe_store.dart';
 import 'package:lightnovel_epub_hub/sources/sources.dart';
+import 'package:lightnovel_epub_hub/transfer/transfer.dart';
 import 'package:lightnovel_epub_hub/update/upstream_check.dart';
 import 'package:lightnovel_epub_hub/web/api.dart';
 import 'package:lightnovel_epub_hub/web/static_files.dart';
@@ -166,6 +167,18 @@ Future<void> main() async {
     current: config.upstreamVersion,
     enabled: config.upstreamCheck,
   );
+  // After an import or its undo, the same steps as a start: resume the
+  // queue, then recompute what derives from the replaced rows.
+  final transfer = Transfer(
+    db,
+    dataDir: config.dataDir,
+    busy: () => runner.busy,
+    afterImport: () async {
+      runner.start();
+      await refreshCatalogKeys(db);
+      await backfillQuality(db, runner.libraryDir);
+    },
+  );
   final api = Api(
     db: db,
     dataDir: config.dataDir,
@@ -175,6 +188,7 @@ Future<void> main() async {
     follows: follows,
     upstream: upstreamCheck,
     probes: probes,
+    transfer: transfer,
   );
 
   final handler = const Pipeline()

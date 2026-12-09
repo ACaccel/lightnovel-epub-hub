@@ -16,6 +16,7 @@ lightnovel-epub-hub is one Dart server process with a SQLite database, a static 
 | Probe | `lib/probe/` | Samples volumes before download through the engines' `inspect` command, with a cache. |
 | Post-processing | `lib/epub/` | Turns raw engine EPUBs into the final file, for every source. |
 | Library | `lib/library/` | Folder layout per script, file placement, script conversion. |
+| Export and import | `lib/transfer/` | One ZIP with a database snapshot and optionally the library files; an import replaces the rows and merges the files. |
 | Follow and update checks | `lib/follow/`, `lib/update/` | New or changed volumes of followed works; upstream tag check. |
 | Web UI | `web/` | Plain JS, no build step. `?mock` runs it without a backend. |
 
@@ -59,6 +60,9 @@ A reader should see one script only, and file and folder names must read natural
 
 **SQLite holds all state; the library holds only EPUB files.**
 One file holds catalog, jobs, downloads, probes and settings, so the data directory is `app.db` plus `library/`, and one connection in one isolate avoids locking. Rejected: a server database, which needs another container for a personal service.
+
+**An import replaces the rows over the live connection instead of swapping `app.db`.**
+Every component holds the one shared connection, so copying the archive's rows in one transaction changes the data without a restart, which the Windows build has no supervisor for. An archive from an older schema is migrated on its own copy first; a newer one is refused. Rejected: replacing the file and restarting the process.
 
 **The book side panel never resizes or reflows the page.**
 Content keeps its width and only shifts left to clear the panel (`body.has-panel` rules in `web/app.css`); it narrows only when the window cannot hold both. Library covers open the panel instead of expanding in the grid, so the grid never jumps. Rejected: expanding a cover inside the grid, which split its row and shrank the cover, and a panel that widened the page, which resized every cover.

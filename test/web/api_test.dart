@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:http/http.dart' as http;
@@ -14,6 +15,7 @@ import 'package:lightnovel_epub_hub/jobs/job_runner.dart';
 import 'package:lightnovel_epub_hub/probe/probe_service.dart';
 import 'package:lightnovel_epub_hub/probe/probe_store.dart';
 import 'package:lightnovel_epub_hub/text/display_text.dart';
+import 'package:lightnovel_epub_hub/transfer/transfer.dart';
 import 'package:lightnovel_epub_hub/update/upstream_check.dart';
 import 'package:lightnovel_epub_hub/web/api.dart';
 import 'package:path/path.dart' as p;
@@ -212,7 +214,7 @@ void main() {
           Request(
             method,
             Uri.parse('http://localhost$path'),
-            body: body is String
+            body: body is String || body is Uint8List
                 ? body
                 : (body == null ? '' : jsonEncode(body)),
           ),
@@ -306,6 +308,12 @@ void main() {
         ),
         upstream: UpstreamCheck(db, current: 'v0.2.52', enabled: false),
         probes: probes,
+        transfer: Transfer(
+          db,
+          dataDir: tmp.path,
+          busy: () => runner.busy,
+          afterImport: () async => runner.start(),
+        ),
         display: DisplayText(convert: _fakeConvert),
       ),
       () => MockClient((req) async {
@@ -899,6 +907,67 @@ void main() {
         ..writeAsStringSync('hello\n');
       res = await call('GET', '/api/jobs/$id/log');
       expect(await res.readAsString(), 'hello\n');
+    });
+  });
+
+  group('export and import', () {
+    Future<Uint8List> export() async {
+      final res = await call('GET', '/api/export?files=1');
+      expect(res.statusCode, 200);
+      expect(res.headers['content-type'], 'application/zip');
+      expect(
+        res.headers['content-disposition'],
+        contains(Uri.encodeComponent('lightnovel-epub-hub-書庫-')),
+      );
+      return Uint8List.fromList(await res.read().expand((c) => c).toList());
+    }
+
+    List<String> follows() => [
+      for (final r in db.select('SELECT book_title FROM follows'))
+        r['book_title'] as String,
+    ];
+
+    test('an export imports back after confirmation and undoes', () async {
+      db.execute(
+        "INSERT INTO follows (source, book_id, book_title) VALUES ('bilinovel', 1, '甲')",
+      );
+      final archive = await export();
+      db.execute('DELETE FROM follows');
+
+      final summary = await json('POST', '/api/import', body: archive);
+      expect(summary['counts'], containsPair('follows', 1));
+      expect(summary['current'], containsPair('follows', 0));
+      expect((await json('GET', '/api/import'))['staged'], summary);
+      expect(follows(), isEmpty);
+
+      await json('POST', '/api/import/apply');
+      expect(follows(), ['甲']);
+      expect((await json('GET', '/api/import'))['undo'], isNotNull);
+
+      await json('POST', '/api/import/undo');
+      expect(follows(), isEmpty);
+      expect((await json('GET', '/api/import'))['undo'], isNull);
+    });
+
+    test('a staged import can be dropped', () async {
+      await json('POST', '/api/import', body: await export());
+      final state = await json('DELETE', '/api/import');
+      expect(state['staged'], isNull);
+      await json('POST', '/api/import/apply', status: 409);
+    });
+
+    test('refusals are answered with the reason', () async {
+      expect(
+        (await json(
+          'POST',
+          '/api/import',
+          body: 'not a zip',
+          status: 400,
+        ))['error'],
+        isA<String>(),
+      );
+      await json('POST', '/api/import/apply', status: 409);
+      await json('POST', '/api/import/undo', status: 409);
     });
   });
 

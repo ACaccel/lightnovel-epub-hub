@@ -36,9 +36,10 @@ Everything is in `./data` (mounted at `/data`):
 | `app.db` | SQLite: catalog, jobs, downloads, probes, settings |
 | `library/繁體/<書名>/`, `library/简体/<书名>/` | EPUBs, names in each script. Older layouts are moved at start. |
 | `jobs/<id>/` | Job logs, kept 7 days |
+| `transfer/` | An uploaded import awaiting confirmation, the database saved before the last import, temporary exports |
 | `cache/`, `logs/` | Caches and logs |
 
-To back up, stop the service (or copy while idle) and copy `data/`. Restoring is copying it back.
+To move or back up the data, use 匯出 in the settings dialog (the database, optionally with the library files) and 匯入 on the other side. An import first shows what the file holds, then replaces the database after saving the current one and adds the library files that do not exist yet; existing files are kept. 還原到匯入前 restores the saved database and deletes the files the import added; only the last import can be undone. An import waits while a download runs, and job logs are cleared because job ids change. Copying `data/` with the service stopped also works.
 
 ## Configuration
 

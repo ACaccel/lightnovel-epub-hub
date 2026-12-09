@@ -154,6 +154,9 @@ class JobRunner {
   /// Whether a job of [source] is downloading right now.
   bool isBusy(String source) => _running.containsKey(source);
 
+  /// True while any job runs.
+  bool get busy => _running.isNotEmpty;
+
   bool hasPendingForBook(String source, int bookId) => db.select(
     'SELECT 1 FROM jobs WHERE source = ? AND book_id = ? '
     "AND status IN ('queued','running')",

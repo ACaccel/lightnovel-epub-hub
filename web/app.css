@@ -215,6 +215,18 @@ dialog::backdrop { background: rgba(0,0,0,.45); }
 dialog h2 { font-size: 17px; margin-bottom: 6px; }
 dialog form { display: block; }
 .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.dlg-sec { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.transfer-btns { display: flex; gap: 8px; margin: 4px 0 8px; }
+#export-size { margin-left: 6px; font-size: 13px; }
+#import-progress { width: 100%; height: 6px; accent-color: var(--accent); }
+#import-pending, #import-undo { margin: 6px 0 0; }
+.import-table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 14px; }
+.import-table th, .import-table td { padding: 5px 4px; text-align: right; border-bottom: 1px solid var(--line); }
+.import-table th:first-child, .import-table td:first-child { text-align: left; }
+.import-table thead th { color: var(--muted); font-weight: 500; font-size: 13px; }
+.import-notes { margin: 6px 0 0; padding-left: 18px; color: var(--muted); }
+.import-notes li { margin: 3px 0; }
+.import-notes li.warn { color: var(--danger); }
 #dlg-log { width: min(94vw, 720px); }
 #dlg-resources { width: min(92vw, 520px); }
 #dlg-resources h3 { font-size: 14px; color: var(--muted); margin: 14px 0 4px; }

@@ -282,8 +282,55 @@
       }
       if (method === 'DELETE') { follows.delete(id); return json({}); }
     }
+    if (p === '/api/import' && method === 'GET') return json(transferState());
+    if (p === '/api/import' && method === 'DELETE') { transfer.staged = null; return json(transferState()); }
+    if (p === '/api/import/apply' && method === 'POST') {
+      if (!transfer.staged) return err('沒有等待套用的匯入檔', 409);
+      const added = transfer.staged.files.count - transfer.staged.files.existing;
+      transfer.staged = null;
+      transfer.undo = { at: iso(now()), addedFiles: added };
+      return json({ counts: {}, filesAdded: added, filesSkipped: 0 });
+    }
+    if (p === '/api/import/undo' && method === 'POST') {
+      if (!transfer.undo) return err('沒有可以還原的匯入', 409);
+      transfer.undo = null;
+      return json({ counts: {}, filesRemoved: 0 });
+    }
     return err('找不到資源', 404);
   }
+
+  // Export/import: the upload goes through XMLHttpRequest for its progress
+  // events, so that is answered here as well.
+  const transfer = { staged: null, undo: null };
+  const transferState = () => ({
+    library: { count: files.length, bytes: files.reduce((n, f) => n + f.size, 0) },
+    staged: transfer.staged,
+    undo: transfer.undo,
+  });
+  const RealXHR = window.XMLHttpRequest;
+  window.XMLHttpRequest = class extends RealXHR {
+    open(method, url, ...rest) {
+      this.mockImport = new URL(url, location.href).pathname === '/api/import';
+      if (!this.mockImport) super.open(method, url, ...rest);
+    }
+    setRequestHeader(...args) { if (!this.mockImport) super.setRequestHeader(...args); }
+    send(body) {
+      if (!this.mockImport) return super.send(body);
+      setTimeout(() => {
+        const ok = body && /\.zip$/i.test(body.name || '');
+        transfer.staged = ok ? {
+          createdAt: iso(now() - 86400000), schema: 11,
+          counts: { follows: 12, downloads: 340, links: 5, books: 9100 },
+          current: { follows: follows.size, downloads: files.length, links: 0, books: 9000 },
+          files: { count: 340, bytes: 1.3e9, existing: 2 },
+          queued: jobs.filter((j) => j.status === 'queued').length,
+        } : null;
+        Object.defineProperty(this, 'status', { value: ok ? 200 : 400 });
+        Object.defineProperty(this, 'response', { value: ok ? transfer.staged : { error: '這不是匯出的 ZIP 檔' } });
+        this.onload?.();
+      }, 200);
+    }
+  };
 
   window.fetch = (input, init = {}) => {
     const url = typeof input === 'string' ? input : input.url;

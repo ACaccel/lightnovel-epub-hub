@@ -44,6 +44,7 @@ function fmtDate(iso) {
 }
 
 function fmtSize(n) {
+  if (n >= 1073741824) return (n / 1073741824).toFixed(1) + ' GB';
   if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
   if (n >= 1024) return Math.round(n / 1024) + ' KB';
   return n + ' B';
@@ -1723,6 +1724,7 @@ function initSettings() {
     const s = settings();
     for (const [sel, key] of Object.entries(map)) $(sel).checked = !!s[key];
     dlg.showModal();
+    loadTransfer();
   });
   for (const [sel, key] of Object.entries(map)) {
     $(sel).addEventListener('change', async (e) => {
@@ -1743,6 +1745,139 @@ function initSettings() {
   for (const d of document.querySelectorAll('dialog')) {
     d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
   }
+}
+
+// ---------- export / import ----------
+
+// Moves the data to another installation: the database always, library
+// files when ticked. An import is uploaded, summarised, and applied only
+// after confirmation; the replaced data can be restored once.
+
+async function loadTransfer() {
+  try {
+    state.transfer = await api('/api/import', { quiet: true });
+  } catch { return; }
+  drawTransfer();
+}
+
+function drawTransfer() {
+  const t = state.transfer;
+  if (!t) return;
+  $('#export-size').textContent = t.library.count
+    ? `（${t.library.count.toLocaleString()} 個檔案，${fmtSize(t.library.bytes)}）`
+    : '（書庫是空的）';
+  $('#import-pending').hidden = !t.staged;
+  const undo = $('#import-undo');
+  undo.hidden = !t.undo;
+  if (t.undo) undo.firstElementChild.textContent = `已在 ${fmtWhen(t.undo.at)} 匯入。`;
+}
+
+// XMLHttpRequest, because fetch reports no upload progress and a library
+// export can be gigabytes.
+function uploadImport(file) {
+  const bar = $('#import-progress');
+  bar.hidden = false;
+  bar.removeAttribute('value');
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/import');
+    xhr.setRequestHeader('Content-Type', 'application/zip');
+    xhr.responseType = 'json';
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) bar.value = e.loaded / e.total; };
+    xhr.onload = () => {
+      bar.hidden = true;
+      if (xhr.status === 200) resolve(xhr.response);
+      else reject(new Error(xhr.response?.error || `上傳失敗（${xhr.status}）`));
+    };
+    xhr.onerror = () => { bar.hidden = true; reject(new Error('無法連線到伺服器')); };
+    xhr.send(file);
+  });
+}
+
+const IMPORT_ROWS = [
+  ['follows', '追蹤'],
+  ['downloads', '下載紀錄'],
+  ['links', '手動對應'],
+  ['books', '書目'],
+];
+
+function showImport(summary) {
+  $('#import-made').textContent = summary.createdAt ? `匯出於 ${fmtWhen(summary.createdAt)}` : '';
+  $('#import-rows').replaceChildren(...IMPORT_ROWS.map(([key, label]) => h('tr', null,
+    h('td', null, label),
+    h('td', null, (summary.current[key] ?? 0).toLocaleString()),
+    h('td', null, (summary.counts[key] ?? 0).toLocaleString()))));
+  const notes = [];
+  const f = summary.files;
+  if (f) {
+    notes.push(h('li', null, `書庫檔案 ${f.count.toLocaleString()} 個（${fmtSize(f.bytes)}），加入目前的書庫` +
+      (f.existing ? `；其中 ${f.existing.toLocaleString()} 個已經存在，會保留現有的檔案` : '') + '。'));
+  } else {
+    notes.push(h('li', null, '這個匯出檔不含書庫檔案，請另外複製書庫資料夾。'));
+  }
+  notes.push(h('li', null, '目前的追蹤、對應、設定和下載紀錄會被取代。套用前會自動保存一份，可以還原。'));
+  if (summary.queued) notes.push(h('li', { class: 'warn' }, `佇列中等待的 ${summary.queued} 個下載工作也會被取代。`));
+  $('#import-notes').replaceChildren(...notes);
+  $('#dlg-settings').close();
+  $('#dlg-import').showModal();
+}
+
+function initTransfer() {
+  const files = $('#export-files');
+  const link = $('#btn-export');
+  const syncLink = () => { link.href = files.checked ? '/api/export?files=1' : '/api/export'; };
+  files.addEventListener('change', syncLink);
+  syncLink();
+  link.addEventListener('click', () => toast(files.checked ? '正在打包書庫，完成後會開始下載' : '正在匯出，完成後會開始下載'));
+
+  const input = $('#import-file');
+  $('#btn-import').addEventListener('click', () => input.click());
+  input.addEventListener('change', async () => {
+    const file = input.files[0];
+    input.value = '';
+    if (!file) return;
+    try {
+      showImport(await uploadImport(file));
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+    loadTransfer();
+  });
+  $('#btn-import-review').addEventListener('click', () => {
+    if (state.transfer?.staged) showImport(state.transfer.staged);
+  });
+
+  const dlg = $('#dlg-import');
+  $('#btn-import-cancel').addEventListener('click', async () => {
+    dlg.close();
+    try {
+      state.transfer = await api('/api/import', { method: 'DELETE' });
+      drawTransfer();
+    } catch { /* toast shown */ }
+  });
+  $('#btn-import-apply').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = '套用中…';
+    try {
+      const res = await api('/api/import/apply', { method: 'POST' });
+      dlg.close();
+      toast(res.filesAdded ? `已匯入，加入 ${res.filesAdded} 個書庫檔案` : '已匯入');
+      // Everything on the page came from the replaced data.
+      setTimeout(() => location.reload(), 800);
+    } catch { /* toast shown */ } finally {
+      btn.disabled = false;
+      btn.textContent = '套用';
+    }
+  });
+  $('#btn-import-undo').addEventListener('click', async () => {
+    if (!confirm('還原到匯入前的資料？匯入時加入的書庫檔案會被刪除。')) return;
+    try {
+      await api('/api/import/undo', { method: 'POST' });
+      toast('已還原到匯入前');
+      setTimeout(() => location.reload(), 800);
+    } catch { /* toast shown */ }
+  });
 }
 
 // ---------- language ----------
@@ -1845,6 +1980,7 @@ async function init() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) schedulePoll(); });
 
   initSettings();
+  initTransfer();
   await Promise.all([loadStatus(), loadJobs()]);
   const r = parseHash();
   if (!r.book && r.q) input.value = r.q;

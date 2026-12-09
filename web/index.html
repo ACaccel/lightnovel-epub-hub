@@ -53,7 +53,31 @@
     <p class="muted small">開啟書籍時會套用這些預設值。</p>
     <label class="switch"><input type="checkbox" id="set-merge"><span>合併成單一檔案</span></label>
     <p class="muted small">每一卷的來源由品質探查推薦，可在書籍面板逐卷更改。</p>
+    <h2 class="dlg-sec">搬移資料</h2>
+    <p class="muted small">匯出追蹤、手動對應、設定和下載紀錄，到另一台電腦匯入。</p>
+    <label class="switch"><input type="checkbox" id="export-files"><span>包含書庫檔案<span id="export-size" class="muted"></span></span></label>
+    <div class="transfer-btns">
+      <a class="btn small" id="btn-export" href="/api/export" download>匯出</a>
+      <button type="button" class="btn small" id="btn-import">匯入…</button>
+      <input type="file" id="import-file" accept=".zip,application/zip" hidden>
+    </div>
+    <progress id="import-progress" max="1" hidden></progress>
+    <p id="import-pending" class="small" hidden>有一個上傳後還沒套用的匯入檔。<button type="button" class="btn link small" id="btn-import-review">檢視</button></p>
+    <p id="import-undo" class="small" hidden><span></span><button type="button" class="btn link small danger" id="btn-import-undo">還原到匯入前</button></p>
     <div class="dlg-actions"><button type="button" class="btn ghost" data-open-resources>相關資源</button><button class="btn">關閉</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-import">
+  <form method="dialog">
+    <h2>套用匯入檔？</h2>
+    <p class="muted small" id="import-made"></p>
+    <table class="import-table">
+      <thead><tr><th></th><th>目前</th><th>匯入後</th></tr></thead>
+      <tbody id="import-rows"></tbody>
+    </table>
+    <ul class="import-notes small" id="import-notes"></ul>
+    <div class="dlg-actions"><button type="button" class="btn ghost" id="btn-import-cancel">取消匯入</button><button type="button" class="btn primary" id="btn-import-apply">套用</button></div>
   </form>
 </dialog>
 

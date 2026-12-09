@@ -26,6 +26,7 @@ import '../probe/probe_store.dart';
 import '../sources/preference.dart';
 import '../sources/sources.dart';
 import '../text/display_text.dart';
+import '../transfer/transfer.dart';
 import '../text/script.dart';
 import '../update/upstream_check.dart';
 import 'settle.dart';
@@ -52,6 +53,7 @@ class Api {
   final FollowChecker follows;
   final UpstreamCheck upstream;
   final ProbeService probes;
+  final Transfer transfer;
   final DisplayText display;
   final http.Client _http = http.Client();
 
@@ -67,6 +69,7 @@ class Api {
     required this.follows,
     required this.upstream,
     required this.probes,
+    required this.transfer,
     DisplayText? display,
   }) : display = display ?? DisplayText();
 
@@ -119,6 +122,18 @@ class Api {
       ..post('/api/library/convert', _convertDownloads)
       ..get('/api/library/zip', _zipDownloads)
       ..get('/files/<id|\\d+>', _file)
+      ..get('/api/export', _export)
+      ..get('/api/import', (Request _) => _json(transfer.state()))
+      ..post('/api/import', _stageImport)
+      ..delete(
+        '/api/import',
+        (Request _) => _transfer(() async {
+          transfer.cancel();
+          return transfer.state();
+        }),
+      )
+      ..post('/api/import/apply', (Request _) => _transfer(transfer.apply))
+      ..post('/api/import/undo', (Request _) => _transfer(transfer.undo))
       ..get('/api/follows', _listFollows)
       ..post('/api/follows/check', _checkFollows)
       ..put('/api/follows/$_src/$_id', _putFollow)
@@ -1032,6 +1047,16 @@ class Api {
       return parts.length > 2 ? parts[1] : parts.first;
     }).toSet();
     final name = books.length == 1 ? '${books.single}.zip' : '輕小說.zip';
+    return _sendTemporaryZip(zip, name);
+  }
+
+  /// Streams a temporary archive and deletes it once sent; [fallback] is
+  /// the ASCII name for clients that ignore the UTF-8 one.
+  Response _sendTemporaryZip(
+    File zip,
+    String name, {
+    String fallback = 'books.zip',
+  }) {
     final controller = StreamController<List<int>>();
     zip.openRead().listen(
       controller.add,
@@ -1047,9 +1072,35 @@ class Api {
         'Content-Type': 'application/zip',
         'Content-Length': '${zip.lengthSync()}',
         'Content-Disposition':
-            "attachment; filename=\"books.zip\"; filename*=UTF-8''${Uri.encodeComponent(name)}",
+            "attachment; filename=\"$fallback\"; filename*=UTF-8''${Uri.encodeComponent(name)}",
       },
     );
+  }
+
+  Future<Response> _export(Request req) async {
+    final files = req.url.queryParameters['files'] == '1';
+    final zip = await transfer.export(files: files);
+    final day = DateTime.now().toIso8601String().substring(0, 10);
+    final kind = files ? '書庫' : '資料';
+    return _sendTemporaryZip(
+      zip,
+      'lightnovel-epub-hub-$kind-$day.zip',
+      fallback: 'lightnovel-epub-hub-$day.zip',
+    );
+  }
+
+  Future<Response> _stageImport(Request req) =>
+      _transfer(() => transfer.stage(req.read()));
+
+  /// Runs an import step; its refusals are the user's to read.
+  Future<Response> _transfer(
+    Future<Map<String, Object?>> Function() step,
+  ) async {
+    try {
+      return _json(await step());
+    } on TransferException catch (e) {
+      return _error(e.conflict ? 409 : 400, e.message);
+    }
   }
 
   Response _file(Request _, String id) {

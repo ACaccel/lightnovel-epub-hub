@@ -19,11 +19,12 @@ Database openMemoryDatabase() {
   return db;
 }
 
-const _schemaVersion = 11;
+/// The schema this build writes; an import refuses anything newer.
+const schemaVersion = 11;
 
 /// Applies schema steps up to [target]; tests pass a lower target to build
 /// an older schema and then migrate it.
-void migrate(Database db, {int target = _schemaVersion}) {
+void migrate(Database db, {int target = schemaVersion}) {
   final current = db.select('PRAGMA user_version').first.columnAt(0) as int;
   if (current >= target) return;
   if (current < 1) _createV1(db);

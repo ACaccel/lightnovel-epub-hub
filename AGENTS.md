@@ -26,6 +26,7 @@ docker run --rm -v "$PWD":/repo zricethezav/gitleaks:v8.24.2 git /repo --gitleak
 - `lib/epub/`: post-processing: `postprocess.dart` (OpenCC, language, media types, `<center>`), `layout.dart`, `quality.dart` (edition and credit line), `cover_match.dart`, `script_detect.dart`, `file_name.dart`.
 - `lib/library/`: `folder_names.dart` (`繁體/`, `简体/` roots and names), `script_layout.dart` (migrates older layouts), `placement.dart` (file identity; keeps other sources and editions), `convert.dart` (script conversion of finished files), `quality_backfill.dart`, `zip_names.dart` (ZIP entry names within the 260-byte limit).
 - `lib/probe/`: pre-download probe queue and cache (engine `inspect`).
+- `lib/transfer/`: export and import of the database and library files (settings dialog).
 - `lib/text/`: `script.dart` (the two scripts and their OpenCC configs), `opencc.dart` (OpenCC CLI wrapper), `display_text.dart` (cached display conversion).
 - `lib/jobs/`: queue and child-process protocol. `lib/follow/`: update detection. `lib/update/`: upstream tag check.
 - `lib/web/`: `api.dart` (JSON API), `settle.dart` (time-limited parallel lookups), `static_files.dart` (cache headers for `web/`).
