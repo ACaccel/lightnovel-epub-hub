@@ -44,11 +44,15 @@ internal static class Program
 
         var paths = AppPaths.FromExecutable();
         // The WebView2 assemblies live in bin\ to keep the folder's top level to
-        // the one program users start.
+        // the one program users start. UnsafeLoadFrom, not LoadFrom: Explorer
+        // marks every file it unzips from a downloaded zip as coming from the
+        // internet, and .NET Framework refuses LoadFrom on such a file
+        // (NotSupportedException, "loadFromRemoteSources"). These files are
+        // the app's own, beside the exe that the user chose to run.
         AppDomain.CurrentDomain.AssemblyResolve += (_, e) =>
         {
             var file = Path.Combine(paths.Bin, new AssemblyName(e.Name).Name + ".dll");
-            return File.Exists(file) ? Assembly.LoadFrom(file) : null;
+            return File.Exists(file) ? Assembly.UnsafeLoadFrom(file) : null;
         };
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
