@@ -13,15 +13,15 @@ void main() {
   setUp(() => db = openMemoryDatabase());
   tearDown(() => db.close());
 
-  /// The check builds its client where it is constructed, so a zone-bound
-  /// mock keeps the test off the network.
   UpstreamCheck check(
     Future<http.Response> Function(http.Request) handler, {
     bool enabled = true,
     String current = 'v0.2.52',
-  }) => http.runWithClient(
-    () => UpstreamCheck(db, current: current, enabled: enabled),
-    () => MockClient(handler),
+  }) => UpstreamCheck(
+    db,
+    current: current,
+    enabled: enabled,
+    client: MockClient(handler),
   );
 
   http.Response tags(List<String> names) => http.Response(

@@ -17,8 +17,12 @@ class UpstreamCheck {
   final bool enabled;
   final http.Client _http;
 
-  UpstreamCheck(this.db, {required this.current, required this.enabled})
-    : _http = http.Client();
+  UpstreamCheck(
+    this.db, {
+    required this.current,
+    required this.enabled,
+    http.Client? client,
+  }) : _http = client ?? http.Client();
 
   Map<String, Object?> status() {
     final latest = _kv('upstream.latest');
