@@ -55,6 +55,16 @@ Read at startup; an invalid value stops the server with exit code 78.
 | `UPSTREAM_CHECK` | on | `0` disables the daily upstream tag check |
 | `OPENCC_BIN` | `opencc` | OpenCC CLI |
 
+The Windows folder changes these defaults ([Windows build](#windows-build)).
+
+## Windows build
+
+`scripts/build-windows.ps1` (PowerShell 5.1 or later, on Windows with the Dart SDK, the .NET SDK 8 or later, Python 3.13 and git on `PATH`) writes `dist\lightnovel-epub-hub\` and `dist\lightnovel-epub-hub-windows.zip`. It compiles the server, job and bilinovel engine, builds the app window from `packaging/windows/app/` (NuGet restore in locked mode against `packages.lock.json`), fetches the pinned wenku8 upstream and installs its wheels into an embeddable Python, and adds OpenCC with the Microsoft C++ runtime DLLs it needs (`-VcRuntimeDir` names a folder that holds them; otherwise Visual Studio's redistributable folder or `System32`, checked for Microsoft's signature). Python and OpenCC downloads are checked against pinned SHA-256 hashes and cached in `dist\cache\`.
+
+The CI `windows` job runs the build, `dart test` and `bin\smoke.exe --offline`, and keeps the zip as an artifact for 14 days. Users start `輕小說 EPUB 匯流站.exe`; `使用說明.txt` covers SmartScreen, closing to the tray, the data folder, updating and removal. The window writes the server's output to `data\logs\server.log`, keeps its preferences in `data\window.json` and WebView2's profile in `data\webview\`. `bin\server.exe` still runs alone in a console (it then opens the default browser), which helps when the window fails.
+
+Inside the folder the configuration below defaults to the folder's own `data\`, `web\`, `engines\`, `bin\job.exe` and `opencc\`; `HOST` is always `127.0.0.1` and the upstream check is off. Environment variables still override the paths.
+
 ## Monitoring
 
 LCM monitors the service as `lightnovel-epub-hub` by polling `/api/status`, which returns `indexes`, `sources`, `engines`, `upstream`, `health`, `settings` and `counts`. `health` holds, per source, `ok`, `since`, `reason` and `checkedAt` ([architecture.md](architecture.md) says how it is judged). The endpoint answers 200 even when a source fails: LCM judges the status code only, and restarting the service cannot fix a site. The UI shows a banner for a failing source and for a newer upstream tag. Job logs are in `data/jobs/<id>/`.

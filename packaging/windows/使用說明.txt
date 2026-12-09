@@ -1,0 +1,57 @@
+輕小說 EPUB 匯流站（Windows 免安裝版）
+
+【啟動】
+1. 把整個 zip 解壓縮到一個資料夾，例如「文件\輕小說」。不要直接在 zip 裡執行。
+2. 雙擊「輕小說 EPUB 匯流站.exe」，會開啟程式視窗。
+
+第一次執行時，Windows 可能顯示「Windows 已保護您的電腦」。這個程式沒有購買程式碼簽章，
+所以 Windows 認不得它。請按「其他資訊」，再按「仍要執行」。之後就不會再問。
+
+已經在執行時再雙擊，會把原本的視窗叫到前面，不會重複啟動。
+
+【關閉】
+預設關閉視窗時，程式會縮到工作列右下角的通知區域，下載在背景繼續。
+按通知區域的圖示可以再開啟視窗；在圖示上按右鍵選「結束」才會真正結束程式。
+Windows 11 可能把圖示收在工作列右下角的「^」裡，可以把它拖到工作列上常駐顯示。
+想要關閉視窗就結束程式，請到「設定 → 視窗」取消勾選「關閉視窗時縮到通知區域」。
+結束時還沒下載完的工作，下次啟動會從沒完成的那一卷繼續。
+
+【需要的元件】
+視窗使用 Windows 內建的 Microsoft Edge WebView2。Windows 11 和更新過的 Windows 10 都已內建。
+如果電腦缺少它，程式會提示下載網址，並暫時改用瀏覽器開啟介面。
+
+【網址】
+http://127.0.0.1:8445/
+這個版本只接受這台電腦自己的連線，同一個網路的其他裝置（例如手機）連不到。
+閱讀器書目（OPDS）也只能在這台電腦上使用。
+
+【資料放在哪裡】
+所有資料都在這個資料夾裡的「data」：
+- data\library：下載的 EPUB（繁體\、简体\ 兩個資料夾）
+- data\app.db：追蹤、設定、書目等資料
+搬到別台電腦或備份時，用網頁的「設定 → 搬移資料」匯出與匯入。
+也可以整個資料夾一起複製（先從通知區域圖示結束程式）。
+
+【更新到新版本】
+1. 從通知區域圖示結束程式。
+2. 把新版 zip 解壓縮到新的資料夾。
+3. 把舊資料夾裡的「data」整個複製到新資料夾。
+
+【移除】
+結束程式後，直接刪除整個資料夾即可。
+只有在資料夾路徑含中文、而且磁碟不支援短檔名時，程式會在
+C:\ProgramData\lightnovel-epub-hub 放一份憑證檔，移除時可以一併刪除。
+
+【防毒軟體】
+如果防毒軟體隔離了資料夾裡的檔案（常見的是 engines\wenku8\python 裡的檔案），
+請把整個資料夾加入防毒軟體的排除清單。
+
+【授權】
+本程式以 MIT 授權發布，見 LICENSE。內含的第三方元件：
+- OpenCC（Apache-2.0）：opencc\
+- Microsoft Visual C++ 執行階段（Microsoft 可轉散發授權）：opencc\bin\ 裡的 msvcp140、vcruntime140 檔案
+- Microsoft Edge WebView2 SDK（BSD 式授權，見 bin\WebView2-LICENSE.txt）：bin\ 裡的 WebView2 檔案
+- Python（PSF License）：engines\wenku8\python\
+- mojimoon/wenku8（MIT）：engines\wenku8\upstream\
+- Python 套件（各自的授權，見 engines\wenku8\python\Lib\site-packages 裡各套件的授權檔）
+- bili_novel_packer（MIT）：已編譯進 engines\bilinovel\

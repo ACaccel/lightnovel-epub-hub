@@ -2,8 +2,10 @@
 // that OpenCC and SQLite load and that every engine passes its offline
 // selftest and can fetch a known book from its site. `--offline` skips the
 // site fetches, for CI runners whose addresses the sites may block.
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:lightnovel_epub_hub/bundle.dart';
 import 'package:lightnovel_epub_hub/db.dart';
 import 'package:lightnovel_epub_hub/engines/engine.dart';
 import 'package:lightnovel_epub_hub/health/source_health.dart';
@@ -14,7 +16,7 @@ import 'package:lightnovel_epub_hub/text/opencc.dart';
 Future<void> main(List<String> args) async {
   final offline = args.contains('--offline');
   final engines = EngineRegistry.load(
-    Platform.environment['ENGINES_DIR'] ?? 'engines',
+    Platform.environment['ENGINES_DIR'] ?? inBundle('engines') ?? 'engines',
   );
   // Engines may write logs to their cwd (upstream bili_novel_packer does).
   Directory.current = Directory.systemTemp.createTempSync('smoke');
@@ -28,7 +30,13 @@ Future<void> main(List<String> args) async {
       if (engine.supports('selftest'))
         'engine ${engine.manifest.id} selftest': () async {
           final argv = engine.command('selftest');
-          final r = await Process.run(argv.first, argv.skip(1).toList());
+          final r = await Process.run(
+            argv.first,
+            argv.skip(1).toList(),
+            environment: engine.environment,
+            stdoutEncoding: utf8,
+            stderrEncoding: utf8,
+          );
           if (r.exitCode != 0) {
             throw StateError('exit ${r.exitCode}: ${r.stdout}${r.stderr}');
           }

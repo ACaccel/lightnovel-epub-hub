@@ -58,11 +58,11 @@ String placeLibraryFile(
       !File(p.join(libraryDir, path)).existsSync();
 
   if (free(desired)) return desired;
-  final folder = p.dirname(desired);
-  final name = p.basename(desired);
+  final folder = p.posix.dirname(desired);
+  final name = p.posix.basename(desired);
   for (var n = 1; ; n++) {
     final suffix = n == 1 ? '［$label］' : '［$label］($n)';
-    final candidate = p.join(folder, fileNameWithSuffix(name, suffix));
+    final candidate = p.posix.join(folder, fileNameWithSuffix(name, suffix));
     if (free(candidate)) return candidate;
   }
 }

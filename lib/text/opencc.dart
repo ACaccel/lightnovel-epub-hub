@@ -1,8 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 
-/// Path of the OpenCC command line tool; overridable for non-standard installs.
-final String _openccBin = Platform.environment['OPENCC_BIN'] ?? 'opencc';
+import '../bundle.dart';
+
+/// Path of the OpenCC command line tool; overridable for non-standard
+/// installs. The Windows build carries its own copy.
+final String _openccBin =
+    Platform.environment['OPENCC_BIN'] ??
+    inBundle(r'opencc\bin\opencc.exe') ??
+    'opencc';
 
 /// Converts every string in [inputs] with the OpenCC [config]
 /// (e.g. `s2tw`, `t2s`) using a single opencc process.

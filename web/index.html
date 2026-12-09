@@ -54,6 +54,11 @@
     <p class="muted small">開啟書籍時會套用這些預設值。</p>
     <label class="switch"><input type="checkbox" id="set-merge"><span>合併成單一檔案</span></label>
     <p class="muted small">每一卷的來源由品質探查推薦，可在書籍面板逐卷更改。</p>
+    <div id="app-window" hidden>
+      <h2 class="dlg-sec">視窗</h2>
+      <label class="switch"><input type="checkbox" id="set-close-to-tray"><span>關閉視窗時縮到通知區域</span></label>
+      <p class="muted small">下載會在背景繼續，從通知區域的圖示開啟或結束。取消勾選時，關閉視窗就結束程式。</p>
+    </div>
     <h2 class="dlg-sec">閱讀器書目（OPDS）</h2>
     <p class="muted small">在 Readest、KOReader 等閱讀器加入這個網址，就能直接瀏覽書庫並下載。</p>
     <div class="opds-row"><code id="opds-url"></code><button type="button" class="btn small" id="btn-opds-copy">複製</button></div>

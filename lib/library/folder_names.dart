@@ -25,13 +25,14 @@ Future<String> libraryFileName(
   );
 }
 
-/// Library path (relative to the library directory) of a new file.
+/// Library path (relative to the library directory) of a new file. Stored
+/// paths always use `/`, so a database moves between Linux and Windows.
 Future<String> libraryPath(
   String title,
   String upstreamName,
   Script script, {
   TextConverter? convert,
-}) async => p.join(
+}) async => p.posix.join(
   script.root,
   await libraryFolderName(title, script, convert: convert),
   await libraryFileName(upstreamName, script, convert: convert),

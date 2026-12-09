@@ -19,6 +19,7 @@ lightnovel-epub-hub is one Dart server process with a SQLite database, a static 
 | Export and import | `lib/transfer/` | One ZIP with a database snapshot and optionally the library files; an import replaces the rows and merges the files. |
 | Follow and update checks | `lib/follow/`, `lib/update/` | New or changed volumes of followed works; upstream tag check. |
 | Web UI | `web/` | Plain JS, no build step. `?mock` runs it without a backend. |
+| Windows bundle | `lib/bundle.dart`, `scripts/build-windows.ps1`, `packaging/windows/` | A portable folder with compiled executables, an embedded Python for wenku8 and OpenCC. When `bin\job.exe` sits beside the server, paths default to the folder and the bind is forced to loopback. The app window (`packaging/windows/app/`, C#) starts `bin\server.exe --shell` without a console, shows the UI in WebView2 and keeps a tray icon; closing stdin stops the server, and a job object ends the server and its downloads if the window dies. |
 
 ## Data flow
 
@@ -43,6 +44,7 @@ lightnovel-epub-hub is one Dart server process with a SQLite database, a static 
 - Both sites rate-limit per address and wenku8 sits behind Cloudflare, so the engines' pacing and the probe rules above are limits, not tuning.
 - Tests never hit the network; engine fixtures are checked by each engine's `selftest`.
 - The image runs read-only as UID 1000 with only `/data` and `/tmp` writable.
+- The same code runs on Linux and Windows. Platform differences stay in the engine manifest (`command_windows`), `lib/bundle.dart` and `lib/jobs/process_tree.dart` (Windows has no SIGTERM, so a cancel ends the process tree with `taskkill`).
 - The server is single-isolate and shares one SQLite connection. Anything that blocks for long belongs in a child process.
 
 ## Key Decisions
@@ -67,6 +69,15 @@ Every component holds the one shared connection, so copying the archive's rows i
 
 **The book side panel never resizes or reflows the page.**
 Content keeps its width and only shifts left to clear the panel (`body.has-panel` rules in `web/app.css`); it narrows only when the window cannot hold both. Library covers open the panel instead of expanding in the grid, so the grid never jumps. Rejected: expanding a cover inside the grid, which split its row and shrank the cover, and a panel that widened the page, which resized every cover.
+
+**Library paths in the database always use `/`.**
+`downloads` rows and library keys are built with `p.posix`, so an exported database and its ZIP entries work on both Linux and Windows; file system calls accept `/` on Windows too. Rejected: native separators, which make an export from one platform miss every file on the other.
+
+**Windows ships as a portable folder, not an installer or a single executable.**
+Unzipping is the whole install: data stays in `data\` beside the program, nothing needs administrator rights, and removing the folder removes everything. wenku8 runs on the python.org embeddable Python rather than a PyInstaller executable, which antivirus products often flag. Rejected: an installer (needs signing and an uninstaller) and one self-extracting file (slower start, more false positives).
+
+**The Windows window is a small WebView2 host around the same web UI.**
+Users expect an app window with its own icon that can keep downloading in the tray, while the UI stays one code base for Docker and Windows. The host targets .NET Framework 4.8, which Windows 10 and 11 include, so users install nothing; its window preferences live in `data\window.json` and reach the settings dialog over WebView2 messages. Rejected: Edge app mode (Edge's icon, no tray, the server's lifetime separate from the window) and a native UI rewrite.
 
 **Loopback bind plus tailnet instead of an app login.**
 The service binds to `127.0.0.1` (compose publishes the port on loopback only) and `tailscale serve` exposes it to the tailnet, so access control is the network's. Rejected: accounts and sessions, which add attack surface and state for a single-user tool. Exposing the port beyond loopback removes all protection.

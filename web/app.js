@@ -1843,6 +1843,26 @@ function showImport(summary) {
   $('#dlg-import').showModal();
 }
 
+// The Windows app shows this page in WebView2. Its window preferences live in
+// the app, not the server, so they travel over postMessage, and the section
+// stays hidden in a browser.
+function initAppWindow() {
+  const host = window.chrome?.webview;
+  if (!host) return;
+  const box = $('#set-close-to-tray');
+  host.addEventListener('message', (e) => {
+    const shell = e.data?.shell;
+    if (!shell) return;
+    box.checked = !shell.closeExits;
+    $('#app-window').hidden = false;
+  });
+  box.addEventListener('change', () => {
+    host.postMessage(`shell:closeExits:${box.checked ? 0 : 1}`);
+    toast('已儲存');
+  });
+  host.postMessage('shell:get');
+}
+
 function initOpds() {
   // The 简体 UI points at the 简体 catalog; each reader gets one script.
   const url = `${location.origin}/opds/${state.lang === 'cn' ? 'cn' : 'tw'}`;
@@ -2017,6 +2037,7 @@ async function init() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) schedulePoll(); });
 
   initSettings();
+  initAppWindow();
   initOpds();
   initTransfer();
   await Promise.all([loadStatus(), loadJobs()]);

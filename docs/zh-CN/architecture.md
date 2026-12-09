@@ -19,6 +19,7 @@ lightnovel-epub-hub 是一个 Dart 服务器进程，搭配 SQLite 数据库、�
 | 导出与导入 | `lib/transfer/` | 一个 ZIP 装数据库快照，可选择加上书库文件；导入时替换数据行并合并文件。 |
 | 追踪与更新检查 | `lib/follow/`、`lib/update/` | 追踪作品的新卷或变动；上游版本检查。 |
 | 网页界面 | `web/` | 纯 JS，无构建步骤。加上 `?mock` 可不启动后端。 |
+| Windows 版 | `lib/bundle.dart`、`scripts/build-windows.ps1`、`packaging/windows/` | 免安装文件夹，内含编译好的可执行文件、wenku8 用的内嵌 Python 和 OpenCC。服务器旁边有 `bin\job.exe` 时，路径默认在文件夹内，并强制绑定回环地址。应用程序窗口（`packaging/windows/app/`，C#）以 `bin\server.exe --shell` 在后台启动服务器，用 WebView2 显示界面，并放一个通知区域图标；关闭 stdin 会停止服务器，窗口意外结束时，job object 会结束服务器和它的下载进程。 |
 
 ## 数据流
 
@@ -43,6 +44,7 @@ lightnovel-epub-hub 是一个 Dart 服务器进程，搭配 SQLite 数据库、�
 - 两站都依 IP 限制请求频率，wenku8 又在 Cloudflare 后面，所以引擎的节奏和上述探查规则是限制，不是可以随意调整的参数。
 - 测试不联网；引擎的测试数据由各引擎的 `selftest` 检查。
 - 镜像以 UID 1000 只读运行，只有 `/data` 和 `/tmp` 可写。
+- 同一份代码在 Linux 和 Windows 上运行。平台差异只放在引擎 manifest（`command_windows`）、`lib/bundle.dart` 和 `lib/jobs/process_tree.dart`（Windows 没有 SIGTERM，取消任务时用 `taskkill` 结束整个进程树）。
 - 服务器是单一 isolate，共用一条 SQLite 连接。会长时间阻塞的工作要放进子进程。
 
 ## 关键决策
@@ -67,6 +69,15 @@ lightnovel-epub-hub 是一个 Dart 服务器进程，搭配 SQLite 数据库、�
 
 **书籍侧边面板不缩放、不重排页面。**
 内容保持宽度，只向左移开让出面板（`web/app.css` 的 `body.has-panel` 规则）；只有窗口放不下两者时才变窄。书库封面点击后打开面板，不在格状清单内展开，所以格线不会跳动。放弃的方案：在格线内展开封面（会切开该行并缩小封面），以及让页面变宽的面板（会让每张封面都改变大小）。
+
+**数据库里的书库路径一律用 `/`。**
+`downloads` 的数据行和书库键值都用 `p.posix` 组成，所以导出的数据库和 ZIP 内的路径在 Linux 和 Windows 上都能用；Windows 的文件系统调用也接受 `/`。放弃的方案：用各平台原生的分隔符，在一个平台导出后，到另一个平台会找不到任何文件。
+
+**Windows 版以免安装文件夹发布，不做安装程序或单一可执行文件。**
+解压就是安装：数据放在程序旁边的 `data\`，不需要管理员权限，删掉文件夹就全部移除。wenku8 使用 python.org 的 embeddable Python，不用 PyInstaller 打包的可执行文件，因为杀毒软件常误判后者。放弃的方案：安装程序（需要签名和卸载程序），以及单一自解压文件（启动较慢、误判更多）。
+
+**Windows 窗口是包住同一套网页界面的小型 WebView2 程序。**
+用户预期有自己图标的应用程序窗口，而且能缩到通知区域继续下载；界面仍维持 Docker 和 Windows 共用一套代码。外壳以 Windows 10、11 内置的 .NET Framework 4.8 为目标，用户不用另外安装；窗口偏好设置存在 `data\window.json`，通过 WebView2 消息传到设置对话框。放弃的方案：Edge 应用程序模式（图标是 Edge 的、没有通知区域图标、服务器和窗口的生命周期分开），以及重写原生界面。
 
 **绑定回环地址加 tailnet，不做应用程序登录。**
 服务绑定 `127.0.0.1`（compose 只在回环地址发布端口），由 `tailscale serve` 提供给 tailnet，所以访问控制交给网络。放弃的方案：帐号与 session，对单人工具只会增加攻击面和状态。把端口开到回环地址以外，就失去所有保护。

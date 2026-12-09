@@ -19,6 +19,7 @@ lightnovel-epub-hub 是一個 Dart 伺服器程序，搭配 SQLite 資料庫、�
 | 匯出與匯入 | `lib/transfer/` | 一個 ZIP 裝資料庫快照，可選擇加上書庫檔案；匯入時取代資料列並合併檔案。 |
 | 追蹤與更新檢查 | `lib/follow/`、`lib/update/` | 追蹤作品的新卷或變動；上游版本檢查。 |
 | 網頁介面 | `web/` | 純 JS，無建置步驟。加上 `?mock` 可不啟動後端。 |
+| Windows 版 | `lib/bundle.dart`、`scripts/build-windows.ps1`、`packaging/windows/` | 免安裝資料夾，內含編譯好的執行檔、wenku8 用的內嵌 Python 和 OpenCC。伺服器旁邊有 `bin\job.exe` 時，路徑預設在資料夾內，並強制綁定回環位址。應用程式視窗（`packaging/windows/app/`，C#）以 `bin\server.exe --shell` 在背景啟動伺服器，用 WebView2 顯示介面，並放一個通知區域圖示；關閉 stdin 會停止伺服器，視窗意外結束時，job object 會結束伺服器和它的下載程序。 |
 
 ## 資料流
 
@@ -43,6 +44,7 @@ lightnovel-epub-hub 是一個 Dart 伺服器程序，搭配 SQLite 資料庫、�
 - 兩站都依 IP 限制請求頻率，wenku8 又在 Cloudflare 後面，所以引擎的節奏和上述探查規則是限制，不是可以隨意調整的參數。
 - 測試不連網；引擎的測試資料由各引擎的 `selftest` 檢查。
 - 映像檔以 UID 1000 唯讀執行，只有 `/data` 和 `/tmp` 可寫。
+- 同一份程式碼在 Linux 和 Windows 上執行。平台差異只放在引擎 manifest（`command_windows`）、`lib/bundle.dart` 和 `lib/jobs/process_tree.dart`（Windows 沒有 SIGTERM，取消工作時用 `taskkill` 結束整個程序樹）。
 - 伺服器是單一 isolate，共用一條 SQLite 連線。會長時間阻塞的工作要放進子程序。
 
 ## 關鍵決策
@@ -67,6 +69,15 @@ lightnovel-epub-hub 是一個 Dart 伺服器程序，搭配 SQLite 資料庫、�
 
 **書籍側邊面板不縮放、不重排頁面。**
 內容保持寬度，只向左移開讓出面板（`web/app.css` 的 `body.has-panel` 規則）；只有視窗放不下兩者時才變窄。書庫封面點擊後開啟面板，不在格狀清單內展開，所以格線不會跳動。放棄的方案：在格線內展開封面（會切開該列並縮小封面），以及讓頁面變寬的面板（會讓每張封面都改變大小）。
+
+**資料庫裡的書庫路徑一律用 `/`。**
+`downloads` 的資料列和書庫鍵值都用 `p.posix` 組成，所以匯出的資料庫和 ZIP 內的路徑在 Linux 和 Windows 上都能用；Windows 的檔案系統呼叫也接受 `/`。放棄的方案：用各平台原生的分隔符號，在一個平台匯出後，到另一個平台會找不到任何檔案。
+
+**Windows 版以免安裝資料夾發布，不做安裝程式或單一執行檔。**
+解壓縮就是安裝：資料放在程式旁邊的 `data\`，不需要系統管理員權限，刪掉資料夾就全部移除。wenku8 使用 python.org 的 embeddable Python，不用 PyInstaller 打包的執行檔，因為防毒軟體常誤判後者。放棄的方案：安裝程式（需要簽章和解除安裝程式），以及單一自解壓縮檔（啟動較慢、誤判更多）。
+
+**Windows 視窗是包住同一套網頁介面的小型 WebView2 程式。**
+使用者預期有自己圖示的應用程式視窗，而且能縮到通知區域繼續下載；介面仍維持 Docker 和 Windows 共用一套程式碼。外殼以 Windows 10、11 內建的 .NET Framework 4.8 為目標，使用者不用另外安裝；視窗偏好存在 `data\window.json`，透過 WebView2 訊息傳到設定對話框。放棄的方案：Edge 應用程式模式（圖示是 Edge 的、沒有通知區域圖示、伺服器和視窗的生命週期分開），以及重寫原生介面。
 
 **綁定回環位址加 tailnet，不做應用程式登入。**
 服務綁定 `127.0.0.1`（compose 只在回環位址發布連接埠），由 `tailscale serve` 提供給 tailnet，所以存取控制交給網路。放棄的方案：帳號與 session，對單人工具只會增加攻擊面和狀態。把連接埠開到回環位址以外，就失去所有保護。

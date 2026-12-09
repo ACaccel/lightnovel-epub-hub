@@ -55,6 +55,17 @@ CI（`.github/workflows/ci.yml`）在每次 push 时执行 [AGENTS.md](../../AGE
 | `UPSTREAM_CHECK` | 打开 | 设为 `0` 禁用每日上游版本检查 |
 | `OPENCC_BIN` | `opencc` | OpenCC 命令 |
 
+
+Windows 文件夹会改变这些默认值（见 [Windows 版构建](#windows-版构建)）。
+
+## Windows 版构建
+
+`scripts/build-windows.ps1`（PowerShell 5.1 以上，在 `PATH` 有 Dart SDK、.NET SDK 8 以上、Python 3.13 和 git 的 Windows 上运行）会产生 `dist\lightnovel-epub-hub\` 和 `dist\lightnovel-epub-hub-windows.zip`。它编译服务器、job 和 bilinovel 引擎，从 `packaging/windows/app/` 构建应用程序窗口（NuGet 依 `packages.lock.json` 以锁定模式还原），取得固定版本的 wenku8 上游并把依赖包装进 embeddable Python，再加入 OpenCC 和它需要的 Microsoft C++ 运行时 DLL（`-VcRuntimeDir` 指定放这些 DLL 的文件夹；没指定时找 Visual Studio 的可再发行文件夹或 `System32`，并检查 Microsoft 签名）。Python 和 OpenCC 的下载文件会比对固定的 SHA-256，并缓存在 `dist\cache\`。
+
+CI 的 `windows` 任务会运行构建、`dart test` 和 `bin\smoke.exe --offline`，并把 zip 保留为 artifact 14 天。用户运行 `輕小說 EPUB 匯流站.exe`；`使用說明.txt` 说明 SmartScreen、缩到通知区域、数据文件夹、更新和移除。窗口把服务器输出写到 `data\logs\server.log`，偏好设置存在 `data\window.json`，WebView2 的配置文件放在 `data\webview\`。`bin\server.exe` 仍可单独在控制台运行（这时会打开默认浏览器），窗口出问题时可以用来排查。
+
+在文件夹内，上表的设置默认改用文件夹自己的 `data\`、`web\`、`engines\`、`bin\job.exe` 和 `opencc\`；`HOST` 固定为 `127.0.0.1`，上游版本检查关闭。环境变量仍可覆盖路径。
+
 ## 监控
 
 LCM 以 `lightnovel-epub-hub` 为名，轮询 `/api/status` 来监控服务；该端点返回 `indexes`、`sources`、`engines`、`upstream`、`health`、`settings` 和 `counts`。`health` 列出每个来源的 `ok`、`since`、`reason` 和 `checkedAt`（判定方式见 [architecture.md](architecture.md)）。来源故障时这个端点仍返回 200：LCM 只看响应代码，而重启服务修不好网站。来源故障或有较新的上游版本时，界面会显示横幅。下载工作日志在 `data/jobs/<id>/`。

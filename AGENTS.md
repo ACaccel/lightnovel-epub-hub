@@ -29,8 +29,10 @@ docker run --rm -v "$PWD":/repo zricethezav/gitleaks:v8.24.2 git /repo --gitleak
 - `lib/transfer/`: export and import of the database and library files (settings dialog).
 - `lib/text/`: `script.dart` (the two scripts and their OpenCC configs), `opencc.dart` (OpenCC CLI wrapper), `display_text.dart` (cached display conversion).
 - `lib/health/`: source health (daily known-book check plus outcome reports from jobs, probes, indexers).
-- `lib/jobs/`: queue and child-process protocol. `lib/follow/`: update detection. `lib/update/`: upstream tag check.
+- `lib/jobs/`: queue and child-process protocol; `process_tree.dart` ends a job's process tree (taskkill on Windows). `lib/follow/`: update detection. `lib/update/`: upstream tag check.
 - `lib/web/`: `api.dart` (JSON API), `opds.dart` (OPDS 1.2 catalog per script root), `settle.dart` (time-limited parallel lookups), `static_files.dart` (cache headers for `web/`).
+- `lib/bundle.dart`: Windows portable-folder detection and its defaults. `scripts/build-windows.ps1` + `packaging/windows/`: the Windows zip; `packaging/windows/app/` is the C# WebView2 app window (`bin\server.exe --shell`). CI job `windows`; build in a Windows VM or CI, never on the Linux host.
+- `test/support/`: shared test helpers (`dartProgram` compiles fake engines and jobs that run on both platforms; no shell scripts in tests).
 - `web/`: static UI, plain JS with no build step; `web/dev/mock.js` runs with `?mock`; `web/vendor/` holds opencc-js (MIT) for the 简体 UI. The book panel never reflows the page (`body.has-panel` in `web/app.css`).
 
 ## Docs
@@ -44,6 +46,7 @@ docker run --rm -v "$PWD":/repo zricethezav/gitleaks:v8.24.2 git /repo --gitleak
 
 - Never patch upstream. Keep upstream coupling inside the engine adapters, and fix upstream output in `lib/epub/` instead.
 - Engines only produce raw EPUBs; post-processing stays in `lib/epub/` for every source.
+- Library paths stored in the database use `/` (`p.posix`) on every platform.
 - Tests must not hit the network. Use `test/fixtures/` (engine fixtures live in `engines/<id>/fixtures/`, checked by `selftest`).
 - Bump engines only via `scripts/update.sh <engine> <ref>`.
 - English docs are authoritative. Translations: `README.zh-TW.md` and `README.zh-CN.md` beside `README.md`; `docs/zh-TW/` and `docs/zh-CN/` mirror `docs/` with the same file names. Update every language in the same change (zh-CN: OpenCC `tw2sp` from zh-TW, then mainland terms).

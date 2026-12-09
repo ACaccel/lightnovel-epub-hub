@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:lightnovel_epub_hub/bundle.dart';
 import 'package:lightnovel_epub_hub/catalog/indexer.dart';
 import 'package:lightnovel_epub_hub/catalog/probe_indexer.dart';
 import 'package:lightnovel_epub_hub/catalog/work_key.dart';
@@ -60,10 +61,14 @@ class Config {
     final errors = <String>[];
     final port = int.tryParse(env['PORT'] ?? '8445');
     if (port == null || port < 1 || port > 65535) errors.add('PORT is invalid');
-    final dataDir = env['DATA_DIR'] ?? 'data';
-    final webDir = env['WEB_DIR'] ?? 'web';
+    // The Windows build runs from its folder with no environment set; it
+    // serves this computer only (roadmap D3) and has no engine updates to
+    // announce, since its users cannot run scripts/update.sh.
+    final bundled = windowsBundleRoot != null;
+    final dataDir = env['DATA_DIR'] ?? inBundle('data') ?? 'data';
+    final webDir = env['WEB_DIR'] ?? inBundle('web') ?? 'web';
     if (!Directory(webDir).existsSync()) errors.add('WEB_DIR $webDir missing');
-    final jobBin = env['JOB_BIN'];
+    final jobBin = env['JOB_BIN'] ?? inBundle(r'bin\job.exe');
     final jobCommand = jobBin == null
         ? JobCommand(Platform.resolvedExecutable, [
             'run',
@@ -73,11 +78,12 @@ class Config {
     if (jobBin != null && !File(jobBin).existsSync()) {
       errors.add('JOB_BIN $jobBin missing');
     }
-    final enginesDir = env['ENGINES_DIR'] ?? 'engines';
+    final enginesDir = env['ENGINES_DIR'] ?? inBundle('engines') ?? 'engines';
     if (!Directory(enginesDir).existsSync()) {
       errors.add('ENGINES_DIR $enginesDir missing');
     }
-    final versionFile = env['UPSTREAM_VERSION_FILE'];
+    final versionFile =
+        env['UPSTREAM_VERSION_FILE'] ?? inBundle('UPSTREAM_VERSION');
     final upstreamVersion =
         env['UPSTREAM_VERSION'] ??
         (versionFile != null && File(versionFile).existsSync()
@@ -90,18 +96,29 @@ class Config {
     return Config._(
       p.absolute(dataDir),
       p.absolute(webDir),
-      env['HOST'] ?? '127.0.0.1',
+      bundled ? '127.0.0.1' : env['HOST'] ?? '127.0.0.1',
       port!,
       jobCommand,
       p.absolute(enginesDir),
       upstreamVersion,
-      env['UPSTREAM_CHECK'] != '0',
+      !bundled && env['UPSTREAM_CHECK'] != '0',
     );
   }
 }
 
-Future<void> main() async {
+/// `--shell`: started by the Windows app window, which shows the UI itself,
+/// reads the `ready <url>` line from stdout, and closes stdin to stop the
+/// server.
+Future<void> main(List<String> args) async {
+  final shell = args.contains('--shell');
   final config = Config.fromEnvironment();
+  final url = 'http://127.0.0.1:${config.port}/';
+  // A second double click finds the first copy running: show it instead of
+  // failing to bind the port.
+  if (windowsBundleRoot != null && !shell && await _answers(config.port)) {
+    _openBrowser(url);
+    exit(0);
+  }
   for (final sub in ['library', 'jobs', 'cache', 'logs']) {
     Directory(p.join(config.dataDir, sub)).createSync(recursive: true);
   }
@@ -227,6 +244,13 @@ Future<void> main() async {
   final server = await shelf_io.serve(handler, config.host, config.port);
   server.autoCompress = true;
   stdout.writeln('Listening on http://${config.host}:${config.port}');
+  if (shell) {
+    stdout.writeln('ready $url');
+  } else if (windowsBundleRoot != null) {
+    stdout.writeln('輕小說 EPUB 匯流站已啟動：$url');
+    stdout.writeln('關閉這個視窗即可停止。');
+    _openBrowser(url);
+  }
 
   // Each task decides internally whether it is due, so an hourly tick is
   // enough and a restart never causes a burst of requests.
@@ -256,13 +280,47 @@ Future<void> main() async {
   );
   Timer.periodic(const Duration(hours: 1), (_) => unawaited(tick()));
 
-  for (final signal in [ProcessSignal.sigint, ProcessSignal.sigterm]) {
-    signal.watch().listen((_) async {
-      await server.close(force: true);
-      db.close();
-      exit(0);
-    });
+  Future<void> stop() async {
+    await server.close(force: true);
+    db.close();
+    exit(0);
   }
+
+  // Windows only delivers SIGINT (Ctrl+C); watching SIGTERM throws there.
+  for (final signal in [
+    ProcessSignal.sigint,
+    if (!Platform.isWindows) ProcessSignal.sigterm,
+  ]) {
+    signal.watch().listen((_) => stop());
+  }
+  // The app window closes stdin on exit, and the pipe also closes when the
+  // window crashes, so the server never outlives it.
+  if (shell) stdin.listen(null, onDone: stop);
+}
+
+/// Whether something already accepts connections on the local [port].
+Future<bool> _answers(int port) async {
+  try {
+    final socket = await Socket.connect(
+      InternetAddress.loopbackIPv4,
+      port,
+      timeout: const Duration(seconds: 1),
+    );
+    socket.destroy();
+    return true;
+  } on SocketException {
+    return false;
+  }
+}
+
+/// Opens [url] in the default browser (Windows build only).
+void _openBrowser(String url) {
+  unawaited(
+    Process.run('explorer.exe', [url]).then<void>(
+      (_) {},
+      onError: (Object e) => stderr.writeln('cannot open the browser: $e'),
+    ),
+  );
 }
 
 Handler _errorBoundary(Handler inner) => (request) async {

@@ -910,8 +910,8 @@ class Api {
     // downloaded from different sources share it.
     final books = <String, Map<String, Object?>>{};
     for (final r in rows) {
-      final parts = p.split(r['file_path'] as String);
-      final key = p.joinAll(parts.take(parts.length - 1));
+      final parts = p.posix.split(r['file_path'] as String);
+      final key = p.posix.joinAll(parts.take(parts.length - 1));
       final ref = '${r['source']}:${r['book_id']}';
       final book = books.putIfAbsent(
         key,
@@ -941,7 +941,7 @@ class Api {
         'size': r['file_size'],
         'createdAt': r['created_at'],
         'quality': _qualityJson(r),
-        'name': p.basenameWithoutExtension(r['file_path'] as String),
+        'name': p.posix.basenameWithoutExtension(r['file_path'] as String),
         'url': '/files/${r['id']}',
       });
     }
@@ -1064,7 +1064,7 @@ class Api {
     final zip = File(zipPath);
     // Paths start with the script root; the book folder comes next.
     final books = paths.map((rel) {
-      final parts = p.split(rel);
+      final parts = p.posix.split(rel);
       return parts.length > 2 ? parts[1] : parts.first;
     }).toSet();
     final name = books.length == 1 ? '${books.single}.zip' : '輕小說.zip';
@@ -1128,7 +1128,7 @@ class Api {
     final rel = _downloadPath(int.parse(id));
     final file = rel == null ? null : File(p.join(runner.libraryDir, rel));
     if (file == null || !file.existsSync()) return _error(404, '找不到這個檔案');
-    final name = p.basename(rel!);
+    final name = p.posix.basename(rel!);
     return Response.ok(
       file.openRead(),
       headers: {

@@ -18,6 +18,7 @@ Self-hosted web service that searches light novels on 嗶哩輕小說 (bilinovel
 - **Queue and library**: reorderable queue, one download per source at a time, retry, multi-select delete or ZIP download, list or cover view. A cover opens the book page, which lists the work's downloaded files first.
 - **Reader catalog (OPDS)**: reader apps such as Readest or KOReader add `/opds/tw` (or `/opds/cn` for 简体) once, then browse the library by work, recent downloads, source or search and download files directly. A reader that auto-downloads a subscribed catalog (Readest) takes only the recent downloads, so new volumes reach the phone without fetching the whole library again. The address is in settings.
 - **Export and import**: settings export the database, optionally with the library files, as one ZIP for another machine. An import shows what it holds first, replaces the data after saving the current one, adds library files that are missing, and can be undone.
+- **Windows version**: a portable app for one PC without Docker; unzip it and start `輕小說 EPUB 匯流站.exe`. It opens its own window and can keep downloading from the tray.
 - **Resources**: the header's 資源 link (in settings on phones) lists a reader (Readest, with read-aloud), an Android text-to-speech engine (Edge TTS Engine), Calibre, and the open-source tools this service runs on.
 
 ## Run
@@ -28,6 +29,8 @@ sudo tailscale serve --bg --https=8445 http://127.0.0.1:8445
 ```
 
 The UI is at `https://<host>.<tailnet>.ts.net:8445`, the reader catalog at `/opds/tw` on the same address. There is no login: the service binds to loopback and the tailnet controls access.
+
+On Windows, unzip `lightnovel-epub-hub-windows.zip` (built by CI or `scripts/build-windows.ps1`, see [operations](docs/operations.md#windows-build)) and start `輕小說 EPUB 匯流站.exe`. It serves `http://127.0.0.1:8445` to this PC only and keeps its data in the folder.
 
 ## Documentation
 

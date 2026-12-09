@@ -36,8 +36,8 @@ Future<int> migrateLibraryLayout(
   ];
   final texts = [
     for (final r in simplified) ...[
-      p.dirname(r.path),
-      _withoutMark(p.basenameWithoutExtension(r.path)),
+      p.posix.dirname(r.path),
+      _withoutMark(p.posix.basenameWithoutExtension(r.path)),
     ],
   ];
   final converted = texts.isEmpty
@@ -45,7 +45,7 @@ Future<int> migrateLibraryLayout(
       : await (toSimplified ?? Script.simplified.convert)(texts);
   final simplifiedPaths = <String, String>{
     for (var i = 0; i < simplified.length; i++)
-      simplified[i].path: p.join(
+      simplified[i].path: p.posix.join(
         Script.simplified.root,
         converted[2 * i],
         '${converted[2 * i + 1]}${p.extension(simplified[i].path)}',
@@ -57,7 +57,7 @@ Future<int> migrateLibraryLayout(
     final target = _free(
       db,
       libraryDir,
-      simplifiedPaths[r.path] ?? p.join(Script.traditional.root, r.path),
+      simplifiedPaths[r.path] ?? p.posix.join(Script.traditional.root, r.path),
     );
     final from = File(p.join(libraryDir, r.path));
     final to = File(p.join(libraryDir, target));
@@ -91,9 +91,9 @@ String _free(Database db, String libraryDir, String path) {
       File(p.join(libraryDir, candidate)).existsSync();
   if (!taken(path)) return path;
   for (var n = 2; ; n++) {
-    final candidate = p.join(
-      p.dirname(path),
-      fileNameWithSuffix(p.basename(path), '($n)'),
+    final candidate = p.posix.join(
+      p.posix.dirname(path),
+      fileNameWithSuffix(p.posix.basename(path), '($n)'),
     );
     if (!taken(candidate)) return candidate;
   }

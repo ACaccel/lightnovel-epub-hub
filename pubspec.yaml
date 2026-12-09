@@ -32,5 +32,9 @@ dev_dependencies:
 hooks:
   user_defines:
     sqlite3:
-      # Use the distro libsqlite3 so builds never download native binaries.
-      source: system
+      # Linux (Docker image, dev image) uses the distro libsqlite3 so builds
+      # never download native binaries. Other systems, i.e. the Windows
+      # build, get the package's own prebuilt library, checked against the
+      # hashes the package pins.
+      source:
+        linux: system

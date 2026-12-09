@@ -35,7 +35,7 @@ Future<int> convertLibraryFiles(
       libraryDir: libraryDir,
       desired: await libraryPath(
         first['book_title'] as String,
-        p.basename(path),
+        p.posix.basename(path),
         script,
       ),
       identity: FileIdentity(
