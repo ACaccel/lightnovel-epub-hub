@@ -14,11 +14,17 @@ class _Site {
   final Database db;
   bool busy = false;
   int imports = 0;
+  bool failAfterImport = false;
   late final Transfer transfer = Transfer(
     db,
     dataDir: dir,
     busy: () => busy,
-    afterImport: () async => imports++,
+    afterImport: () async {
+      // The job queue waits while an import runs; it must be free here.
+      expect(transfer.working, isFalse);
+      imports++;
+      if (failAfterImport) throw StateError('OpenCC missing');
+    },
   );
 
   _Site(this.dir, {int? schema})
@@ -51,11 +57,16 @@ class _Site {
   void file(String rel, String content) {
     final f = File(p.join(library, rel))..parent.createSync(recursive: true);
     f.writeAsStringSync(content);
+    record(rel, content.length);
+  }
+
+  /// A downloads row only, as a crafted or damaged database may hold.
+  void record(String rel, [int size = 0]) {
     db.execute(
       'INSERT INTO downloads (book_id, book_title, volume_name, volume_key, '
       'chapter_count, variant, file_path, file_size, created_at) '
       "VALUES (1, 'b', 'v', 'k', 1, '', ?, ?, ?)",
-      [rel, content.length, nowIso()],
+      [rel, size, nowIso()],
     );
   }
 
@@ -310,6 +321,123 @@ void main() {
         expect(File(p.join(tmp.path, 'escape.epub')).existsSync(), isFalse);
       });
     }
+  });
+
+  group('refuses a database that names files outside the library', () {
+    for (final path in [
+      '/etc/passwd',
+      '../../outside.epub',
+      '繁體/../../outside.epub',
+      r'繁體\..\..\outside.epub',
+      'C:/Windows/win.ini.epub',
+      '繁體/甲/notes.txt',
+      '',
+    ]) {
+      test(path.isEmpty ? '(empty)' : path, () async {
+        source.follow(1, '甲');
+        source.record(path);
+        final zip = await source.transfer.export(files: true);
+        await expectLater(
+          target.transfer.stage(_upload(zip)),
+          throwsA(
+            isA<TransferException>()
+                .having((e) => e.message, 'message', contains('不安全'))
+                .having((e) => e.conflict, 'conflict', false),
+          ),
+        );
+        expect(target.transfer.state()['staged'], isNull);
+      });
+    }
+
+    test('also when the staged database changes before apply', () async {
+      source.follow(1, '甲');
+      source.file('繁體/甲/甲 第1卷.epub', 'from source');
+      target.follow(3, '丙');
+      await target.transfer.stage(
+        _upload(await source.transfer.export(files: true)),
+      );
+      final staged = sqlite3.open(p.join(target.dir, 'transfer', 'staged.db'));
+      staged.execute(
+        'INSERT INTO downloads (book_id, book_title, volume_name, volume_key, '
+        "chapter_count, variant, file_path, created_at) VALUES "
+        "(1, 'b', 'v', 'k', 1, '', '/etc/passwd', 'x')",
+      );
+      staged.close();
+
+      await expectLater(
+        target.transfer.apply(),
+        throwsA(isA<TransferException>()),
+      );
+      expect(target.follows(), ['丙']);
+      expect(target.has('繁體/甲/甲 第1卷.epub'), isFalse);
+      expect(target.transfer.state()['undo'], isNull);
+    });
+  });
+
+  test('undo migrates a database saved by an older version', () async {
+    source.follow(1, '甲');
+    target.follow(3, '丙');
+    await target.transfer.stage(
+      _upload(await source.transfer.export(files: false)),
+    );
+    await target.transfer.apply();
+
+    // As if the import happened before an update that bumped the schema.
+    final old = _Site(p.join(tmp.path, 'old'), schema: 8);
+    addTearDown(old.db.close);
+    old.follow(4, '丁');
+    final backup = p.join(target.dir, 'transfer', 'before-import.db');
+    File(backup).deleteSync();
+    old.db.execute('VACUUM INTO ?', [backup]);
+
+    await target.transfer.undo();
+    expect(target.follows(), ['丁']);
+    expect(
+      target.db.select('PRAGMA user_version').first.columnAt(0),
+      schemaVersion,
+    );
+    expect(File(backup).existsSync(), isFalse);
+    expect(Directory(p.join(target.dir, 'transfer')).listSync(), isEmpty);
+  });
+
+  test('undo refuses a saved database from a newer version', () async {
+    source.follow(1, '甲');
+    await target.transfer.stage(
+      _upload(await source.transfer.export(files: false)),
+    );
+    await target.transfer.apply();
+    final backup = sqlite3.open(
+      p.join(target.dir, 'transfer', 'before-import.db'),
+    );
+    backup.execute('PRAGMA user_version = ${schemaVersion + 1}');
+    backup.close();
+
+    await expectLater(
+      target.transfer.undo(),
+      throwsA(
+        isA<TransferException>()
+            .having((e) => e.message, 'message', contains('較新'))
+            .having((e) => e.conflict, 'conflict', false),
+      ),
+    );
+    expect(target.follows(), ['甲']);
+    expect(target.transfer.state()['undo'], isNotNull);
+  });
+
+  test('a failing step after the import still reports it applied', () async {
+    source.follow(1, '甲');
+    await target.transfer.stage(
+      _upload(await source.transfer.export(files: false)),
+    );
+    target.failAfterImport = true;
+    final result = await target.transfer.apply();
+    expect(result['counts'], containsPair('follows', 1));
+    expect(target.follows(), ['甲']);
+    expect(target.imports, 1);
+    expect(target.transfer.working, isFalse);
+    target.failAfterImport = false;
+    await target.transfer.undo();
+    expect(target.follows(), isEmpty);
   });
 
   test('a running download holds the import back', () async {

@@ -196,24 +196,25 @@ class Transfer {
     if (!File(_summaryPath).existsSync()) {
       throw const TransferException('沒有等待套用的匯入檔', conflict: true);
     }
+    final Map<String, Object?> result;
     _begin();
     try {
       _refuseWhileBusy();
+      // An archive from an older version migrates on its own copy, so the
+      // live database only ever receives rows in the current schema; the
+      // paths are checked again in that schema, just before they count.
+      _migrateFile(_stagedDbPath, failure: '匯出檔裡的資料庫無法升級到目前的版本');
+      final staged = sqlite3.open(_stagedDbPath);
+      try {
+        _checkRecordedPaths(staged);
+      } finally {
+        staged.close();
+      }
       final added = await _extractLibrary();
       // The previous backup is kept until this import has replaced the
       // data, so a failure leaves the last undo intact.
       final backup = '$_backupPath.new';
       try {
-        // An archive from an older version migrates on its own copy, so
-        // the live database only ever receives rows in the current schema.
-        final staged = sqlite3.open(_stagedDbPath);
-        try {
-          migrate(staged);
-        } catch (_) {
-          throw const TransferException('匯出檔裡的資料庫無法升級到目前的版本');
-        } finally {
-          staged.close();
-        }
         _deleteIfExists(backup);
         db.execute('VACUUM INTO ?', [backup]);
         _replaceFrom(_stagedDbPath);
@@ -226,8 +227,7 @@ class Transfer {
       File(_addedPath).writeAsStringSync(jsonEncode(added.added));
       _clearJobDirs();
       _discardStaged();
-      await afterImport();
-      return {
+      result = {
         'counts': _counts(db),
         'filesAdded': added.added.length,
         'filesSkipped': added.skipped,
@@ -235,6 +235,8 @@ class Transfer {
     } finally {
       _working = false;
     }
+    await _afterImport();
+    return result;
   }
 
   /// Restores the database saved by the last import and removes the
@@ -243,18 +245,85 @@ class Transfer {
     if (!File(_backupPath).existsSync()) {
       throw const TransferException('沒有可以還原的匯入', conflict: true);
     }
+    final Map<String, Object?> result;
     _begin();
     try {
       _refuseWhileBusy();
-      _replaceFrom(_backupPath);
+      // The saved database has the schema of the version that took it; a
+      // newer version may have added columns since, so it is migrated on
+      // a copy and stays as it was if that fails.
+      final restore = '$_backupPath.restore';
+      try {
+        _deleteIfExists(restore);
+        File(_backupPath).copySync(restore);
+        _migrateFile(restore, failure: '匯入前的資料庫無法升級到目前的版本');
+        _replaceFrom(restore);
+      } finally {
+        _deleteIfExists(restore);
+      }
       final removed = _removeLibraryFiles(_addedFiles());
       _deleteIfExists(_backupPath);
       _deleteIfExists(_addedPath);
       _clearJobDirs();
-      await afterImport();
-      return {'counts': _counts(db), 'filesRemoved': removed};
+      result = {'counts': _counts(db), 'filesRemoved': removed};
     } finally {
       _working = false;
+    }
+    await _afterImport();
+    return result;
+  }
+
+  /// Runs once [working] is false again, so the job queue, which waits
+  /// while an import runs, starts at once. The data is already replaced,
+  /// so a failure of the derived steps must not report the import itself
+  /// as failed; they run again at the next start.
+  Future<void> _afterImport() async {
+    try {
+      await afterImport();
+    } catch (e, st) {
+      stderr.writeln('steps after an import failed: $e\n$st');
+    }
+  }
+
+  /// Brings the database file at [path] to the current schema; [failure]
+  /// is the user's message when that is not possible.
+  static void _migrateFile(String path, {required String failure}) {
+    final Database d;
+    try {
+      d = sqlite3.open(path);
+    } catch (_) {
+      throw TransferException(failure);
+    }
+    try {
+      if (_userVersion(d) > schemaVersion) {
+        throw const TransferException('資料庫來自較新的版本，請先更新本服務');
+      }
+      migrate(d);
+    } on TransferException {
+      rethrow;
+    } catch (_) {
+      throw TransferException(failure);
+    } finally {
+      d.close();
+    }
+  }
+
+  /// Refuses a database whose `downloads` rows name files outside the
+  /// library: the API serves, deletes, moves and exports those paths, so
+  /// one crafted row would reach any file the service can read or delete.
+  static void _checkRecordedPaths(Database d) {
+    final hasTable = d
+        .select(
+          "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+          "AND name = 'downloads'",
+        )
+        .isNotEmpty;
+    if (!hasTable) return;
+    for (final r in d.select('SELECT DISTINCT file_path FROM downloads')) {
+      final path = r['file_path'];
+      if (path is! String || safeLibraryPath(path) == null) {
+        throw TransferException('匯出檔的資料庫裡有不安全的檔案路徑：$path');
+      }
     }
   }
 
@@ -316,6 +385,8 @@ class Transfer {
       final Map<String, int> counts;
       final int schema;
       try {
+        // Refused before the user confirms; apply checks again.
+        _checkRecordedPaths(staged);
         schema = _userVersion(staged);
         counts = _counts(staged);
       } finally {
@@ -418,7 +489,9 @@ class Transfer {
   int _removeLibraryFiles(List<String> paths) {
     var removed = 0;
     for (final rel in paths) {
-      final file = File(p.join(libraryDir, rel));
+      final path = p.join(libraryDir, rel);
+      if (!p.isWithin(libraryDir, path)) continue;
+      final file = File(path);
       if (file.existsSync()) {
         file.deleteSync();
         removed++;
@@ -505,26 +578,19 @@ class Transfer {
   /// Library-relative path of an archive entry; refuses anything that
   /// would land outside the library or is not an EPUB.
   String _libraryPath(String name) {
-    final rel = name.substring(_libraryPrefix.length);
-    final parts = p.posix.split(rel);
-    final safe =
-        rel.isNotEmpty &&
-        !p.posix.isAbsolute(rel) &&
-        !rel.contains('\\') &&
-        !rel.contains(':') &&
-        parts.every((s) => s.isNotEmpty && s != '.' && s != '..') &&
-        rel.toLowerCase().endsWith('.epub');
-    if (!safe) throw TransferException('匯出檔裡有不安全的檔名：$name');
-    return p.joinAll(parts);
+    final rel = safeLibraryPath(name.substring(_libraryPrefix.length));
+    if (rel == null) throw TransferException('匯出檔裡有不安全的檔名：$name');
+    return rel;
   }
 
-  /// Recorded library files that exist, as native relative paths.
+  /// Recorded library files that exist, as native relative paths. A row
+  /// that points outside the library is never exported.
   List<String> _libraryFiles() => [
     for (final r in db.select(
       'SELECT DISTINCT file_path FROM downloads ORDER BY file_path',
     ))
-      if (File(p.join(libraryDir, r['file_path'] as String)).existsSync())
-        p.joinAll(p.posix.split(r['file_path'] as String)),
+      if (safeLibraryPath(r['file_path'] as String) case final rel?)
+        if (File(p.join(libraryDir, rel)).existsSync()) rel,
   ];
 
   Map<String, int> _libraryStats() {
@@ -577,4 +643,19 @@ class Transfer {
       'links': count('work_links') + count('volume_links'),
     };
   }
+}
+
+/// [rel], a library path as stored in the database (`/`-separated), as a
+/// native relative path; null when it is not a plain relative path to an
+/// EPUB inside the library.
+String? safeLibraryPath(String rel) {
+  final parts = p.posix.split(rel);
+  final safe =
+      rel.isNotEmpty &&
+      !p.posix.isAbsolute(rel) &&
+      !rel.contains('\\') &&
+      !rel.contains(':') &&
+      parts.every((s) => s.isNotEmpty && s != '.' && s != '..') &&
+      rel.toLowerCase().endsWith('.epub');
+  return safe ? p.joinAll(parts) : null;
 }
