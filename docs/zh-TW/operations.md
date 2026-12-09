@@ -79,6 +79,21 @@ git push origin v0.1.0
 
 CI 會對這個 tag 跑完所有檢查，用這個版本號建置 Windows zip，再由 `release` 工作發布一個附上 zip 的 GitHub release。沒有訊息的 lightweight tag 會讓這個工作失敗。zip 檔名帶有版本號（`lightnovel-epub-hub-0.1.0-windows-x64.zip`）；`https://github.com/ACaccel/lightnovel-epub-hub/releases/latest` 永遠開啟最新的 release。發布失敗時，先在 GitHub 刪掉該 release 和 tag，修正原因後再打一次 tag。Docker 部署不受影響，它是從工作目錄建置的。已安裝的 Windows 版透過 `releases/latest` 找到新版，並用 GitHub 為檔案列出的 `digest` 核對 zip，所以不要手動替換已發布的檔案，請改發布新版本。發布說明會顯示在更新對話框裡。
 
+## 固定的輸入
+
+建置只使用已固定的輸入，所以重建的結果相同：
+
+| 輸入 | 位置 | 更新方式 |
+|---|---|---|
+| GitHub Actions | `ci.yml` 的 `uses:`：完整 commit SHA，版本寫在行尾註解 | `gh api repos/<owner>/<repo>/commits/<tag> --jq .sha`，兩處一起換 |
+| Dart 基底映像檔 | `Dockerfile` 與 `docker/dev.Dockerfile`：同一個 `dart:stable@sha256:...`；兩者不同時 `update.sh` 拒絕執行 | 拉新的 `dart:stable`，把新 digest 填進兩處 |
+| Windows CI 的 Dart | `windows` 工作裡 `setup-dart` 的 `sdk:`（3.14.2，與上述映像檔同版）；`pubspec.yaml` 只設下限（`^3.11.0`） | 隨 Dart 映像檔一起換 |
+| Dart 套件 | `pubspec.lock`；CI、映像檔與 Windows 建置都執行 `dart pub get --enforce-lockfile`，鎖定檔不符就失敗，不會重新解析 | 在工具鏈映像檔執行 `dart pub get`，再重新產生[第三方聲明](#第三方聲明) |
+| Python 套件 | `engines/wenku8/requirements.txt`：版本加上 Linux（x86_64、aarch64）與 Windows wheel 的 SHA-256；pip 以 `--require-hashes` 且只裝 wheel | 版本不動；要改版本時，替每個平台的 wheel 算雜湊（各平台執行 `pip download --no-deps --only-binary=:all:`，再 `sha256sum`） |
+| Debian 基底映像檔、Windows 的 Python 與 OpenCC | `Dockerfile` 的 digest；`build-windows.ps1` 的版本與 SHA-256 | digest 或版本與雜湊一起改 |
+
+不使用 Dependabot，因為它會自行開 pull request；有安全公告或需要新功能時，再手動更新。CI 在同一個 ref 有較新的 push 時，會取消進行中的執行；tag 的執行不會被取消，因為它負責發布。
+
 ## 第三方聲明
 
 `THIRD_PARTY_NOTICES` 列出隨附的第三方軟體與授權全文。映像檔把它放在 `/app/THIRD_PARTY_NOTICES`，Windows zip 放在根目錄（`scripts/build-windows.ps1` 負責複製）。`DART PACKAGES` 標記之間的段落由 `pubspec.lock` 產生：鎖定檔變動後，執行 `scripts/third-party-notices.sh`（使用工具鏈映像檔 `lightnovel-epub-hub-dev`，見 [AGENTS.md](../../AGENTS.md)）並提交結果。其餘內容手寫：引擎的 requirements、引擎上游、`build-windows.ps1` 裡的 OpenCC 或 Python 版本、WebView2 套件、內附的 opencc-js 有變動時，依該版本的授權文字更新對應區塊。

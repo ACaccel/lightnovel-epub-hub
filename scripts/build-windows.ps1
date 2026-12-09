@@ -173,7 +173,7 @@ try {
   if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
   New-Item -ItemType Directory -Force $Out | Out-Null
 
-  Invoke-Checked dart @('pub', 'get')
+  Invoke-Checked dart @('pub', 'get', '--enforce-lockfile')
   foreach ($t in 'server', 'job', 'smoke') { Build-Dart $t $Out }
   Build-App $Out
 

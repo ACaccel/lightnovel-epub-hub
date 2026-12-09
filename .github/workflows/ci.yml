@@ -7,12 +7,18 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same ref supersedes a running check. Tag runs are
+# never cancelled: they publish the release.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           # gitleaks scans the whole history.
           fetch-depth: 0
@@ -23,7 +29,7 @@ jobs:
       - name: Format, analyze, test
         run: |
           D="docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -e PUB_CACHE=/app/.dart_tool/pub-cache -v $PWD:/app -w /app lightnovel-epub-hub-dev dart"
-          $D pub get
+          $D pub get --enforce-lockfile
           $D format --output=none --set-exit-if-changed .
           $D analyze
           $D test
@@ -48,19 +54,19 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
-      - uses: dart-lang/setup-dart@v1.8.1
+      - uses: dart-lang/setup-dart@6afc89df92d6eb3834022f73cd65adc8cdfcb92d # v1.8.1
         with:
           sdk: 3.14.2
 
-      - uses: actions/setup-python@v7.0.0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.13'
 
       # The app window (packaging/windows/app) targets .NET Framework 4.8;
       # any SDK from 8 on builds it.
-      - uses: actions/setup-dotnet@v6.1.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '8.0.x'
 
@@ -79,7 +85,7 @@ jobs:
       - name: Offline smoke test of the built folder
         run: dist\lightnovel-epub-hub\bin\smoke.exe --offline
 
-      - uses: actions/upload-artifact@v7.0.1
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: lightnovel-epub-hub-windows
           path: dist/lightnovel-epub-hub-*-windows-x64.zip
@@ -95,7 +101,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v7.0.0
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: lightnovel-epub-hub-windows
           path: dist

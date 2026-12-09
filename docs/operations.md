@@ -79,6 +79,21 @@ git push origin v0.1.0
 
 CI runs every check on the tag, builds the Windows zip with that version, and the `release` job publishes a GitHub release with the zip. Installed Windows copies find it through `releases/latest` and verify the zip against the `digest` GitHub lists for the asset, so never replace a published asset by hand; publish a new version instead. The release notes are shown in the update dialog. A lightweight tag (no message) fails the job. The zip is named after the version (`lightnovel-epub-hub-0.1.0-windows-x64.zip`); `https://github.com/ACaccel/lightnovel-epub-hub/releases/latest` always opens the newest release. To redo a failed release, delete the release and the tag on GitHub, fix the cause, and tag again. The Docker deploy is unaffected: it builds from the checkout.
 
+## Pinned inputs
+
+Builds use only inputs that are pinned, so a rebuild gives the same result:
+
+| Input | Where | Refresh |
+|---|---|---|
+| GitHub Actions | `uses:` lines in `ci.yml`: a full commit SHA, the version in the trailing comment | `gh api repos/<owner>/<repo>/commits/<tag> --jq .sha`, then replace both |
+| Dart base image | `Dockerfile` and `docker/dev.Dockerfile`: the same `dart:stable@sha256:...`; `update.sh` refuses to run when they differ | pull `dart:stable`, copy the new digest into both |
+| Dart for Windows CI | `sdk:` of `setup-dart` in the `windows` job (3.14.2, the version of the image above); `pubspec.yaml` only sets the floor (`^3.11.0`) | move it with the Dart image |
+| Dart packages | `pubspec.lock`; CI, the image and the Windows build run `dart pub get --enforce-lockfile` and fail instead of re-resolving | `dart pub get` in the toolchain image, then regenerate the [notices](#third-party-notices) |
+| Python packages | `engines/wenku8/requirements.txt`: versions with SHA-256 hashes of the Linux (x86_64, aarch64) and Windows wheels; pip runs with `--require-hashes` and wheels only | keep the versions; to change one, hash its wheels for every platform (`pip download --no-deps --only-binary=:all:` per platform, then `sha256sum`) |
+| Debian base image, Python and OpenCC for Windows | digest in `Dockerfile`; version and SHA-256 in `build-windows.ps1` | change the digest or the version and hash together |
+
+Dependabot is not used because it opens pull requests on its own; refresh the pins by hand when a security notice or a needed feature calls for it. CI cancels a run when a newer push to the same ref starts; tag runs are never cancelled, since they publish the release.
+
 ## Third-party notices
 
 `THIRD_PARTY_NOTICES` lists the third-party software that ships and its license texts. The image carries it as `/app/THIRD_PARTY_NOTICES` and the Windows zip in its root (`scripts/build-windows.ps1` copies it). The section between the `DART PACKAGES` markers comes from `pubspec.lock`: after changing the lock file, run `scripts/third-party-notices.sh` (it uses the toolchain image `lightnovel-epub-hub-dev`, see [AGENTS.md](../AGENTS.md)) and commit the result. The rest is written by hand: when the engine requirements, an engine upstream, the OpenCC or Python version in `build-windows.ps1`, the WebView2 package or the vendored opencc-js change, update the matching block with the license text of that release.

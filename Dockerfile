@@ -1,12 +1,13 @@
 # syntax=docker/dockerfile:1
+# docker/dev.Dockerfile pins the same dart image; move both together.
 FROM dart:stable@sha256:5785392039a40391f13e9c437676e9801b2457e9345d62d262e00b4ac6c4b591 AS build
 WORKDIR /src
 COPY pubspec.yaml pubspec.lock ./
-RUN dart pub get
+RUN dart pub get --enforce-lockfile
 COPY bin bin
 COPY lib lib
 COPY engines/bilinovel /out/engines/bilinovel
-RUN dart pub get --offline \
+RUN dart pub get --offline --enforce-lockfile \
     && for t in server job smoke; do \
          dart build cli --verbosity=error -t bin/$t.dart -o /tmp/build-$t \
          && mkdir -p /out/bin /out/lib \
@@ -40,7 +41,7 @@ RUN set -e; mkdir -p /app/engines; \
       git -C "$out/upstream" checkout -q FETCH_HEAD; \
       rm -rf "$out/upstream/.git"; \
       python3 -m venv "$out/venv"; \
-      "$out/venv/bin/pip" install --no-cache-dir --disable-pip-version-check -q -r "$out/requirements.txt"; \
+      "$out/venv/bin/pip" install --no-cache-dir --disable-pip-version-check -q --require-hashes --only-binary=:all: -r "$out/requirements.txt"; \
     done
 
 # Each launcher in bin/ loads its AOT snapshot from ../lib/.
