@@ -1014,7 +1014,11 @@ class Api {
       await encoder.close();
     }
     final zip = File(zipPath);
-    final books = paths.map((rel) => p.split(rel).first).toSet();
+    // Paths start with the script root; the book folder comes next.
+    final books = paths.map((rel) {
+      final parts = p.split(rel);
+      return parts.length > 2 ? parts[1] : parts.first;
+    }).toSet();
     final name = books.length == 1 ? '${books.single}.zip' : '輕小說.zip';
     final controller = StreamController<List<int>>();
     zip.openRead().listen(
