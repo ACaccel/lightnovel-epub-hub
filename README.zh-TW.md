@@ -64,7 +64,7 @@ scripts/rollback.sh                   # 必要時回到前一版映像檔
 
 ## 開發
 
-主機不需要 Dart；工具鏈映像檔和檢查指令見 [CLAUDE.md](CLAUDE.md)。不啟動後端測試介面：以靜態方式提供 `web/`，開啟 `index.html?mock`。
+主機不需要 Dart；工具鏈映像檔和檢查指令見 [AGENTS.md](AGENTS.md)。不啟動後端測試介面：以靜態方式提供 `web/`，開啟 `index.html?mock`。
 
 ## 移除
 

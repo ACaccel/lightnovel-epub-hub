@@ -62,7 +62,7 @@ scripts/rollback.sh                   # previous image, if needed
 
 ## Development
 
-No Dart on the host; [CLAUDE.md](CLAUDE.md) lists the toolchain image and checks. To try the UI without a backend, serve `web/` and open `index.html?mock`.
+No Dart on the host; [AGENTS.md](AGENTS.md) lists the toolchain image and checks. To try the UI without a backend, serve `web/` and open `index.html?mock`.
 
 ## Uninstall
 

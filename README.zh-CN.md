@@ -64,7 +64,7 @@ scripts/rollback.sh                   # 必要时回到前一版镜像
 
 ## 开发
 
-主机不需要 Dart；工具链镜像和检查指令见 [CLAUDE.md](CLAUDE.md)。不启动后端测试界面：以静态方式提供 `web/`，打开 `index.html?mock`。
+主机不需要 Dart；工具链镜像和检查指令见 [AGENTS.md](AGENTS.md)。不启动后端测试界面：以静态方式提供 `web/`，打开 `index.html?mock`。
 
 ## 移除
 
