@@ -11,7 +11,7 @@ Self-hosted web service that searches light novels on 嗶哩輕小說 (bilinovel
 - **Probe before download**: opening a book samples every volume (credit line, illustration count, one image check), first and latest volumes first, and infers the rest until confirmed.
 - **繁體 or 简体 per browser** (default 繁體): the UI, new downloads and the library view follow it. Files live under `library/繁體/` or `library/简体/`, and a book can be converted into the other script without re-downloading.
 - **Editions side by side**: the same volume from another source or edition (台版, 網譯, web 版) is kept as a separate file. The library filters by script, source and edition.
-- **Quality labels**: edition and repost group from the credit line, illustration count, missing images.
+- **Quality labels**: edition and repost group from the credit line, illustration count, missing images. A file whose credits name no edition but credit a fan translator ("翻譯：…", "轉自 百度貼吧") is labelled 網譯, or web 版 when the site files the book as a web novel, and marked as inferred.
 - **Book layout**: indented paragraphs, chapter headings, full-size cover, illustrations on their own pages, credits moved to the end, `calibre:series` where upstream omits it.
 - **Follow works**: daily check of every source for new or changed volumes, optional auto-download. A volume already downloaded from any source of the work is not new, and a new volume is downloaded from one source only.
 - **Source warnings**: a banner when a site stops working (a daily check of a known book, or several failed downloads, probes or catalog runs in a row), cleared once it works again.

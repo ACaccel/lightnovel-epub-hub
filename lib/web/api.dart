@@ -1004,7 +1004,7 @@ class Api {
     final rows = db.select(
       'SELECT MIN(id) id, source, book_id, book_title, file_path, variant, '
       'merged, file_size, MAX(created_at) created_at, MAX(editions) editions, '
-      'MAX(sources) sources, MAX(images) images, '
+      'MAX(edition_inferred) edition_inferred, MAX(sources) sources, MAX(images) images, '
       'MAX(missing_images) missing_images, '
       "GROUP_CONCAT(volume_name, '\u0001') volumes "
       'FROM downloads GROUP BY file_path ORDER BY created_at DESC',
@@ -1074,8 +1074,9 @@ class Api {
   Map<String, Map<String, Object?>> _volumeQuality(String source, int bookId) {
     final result = <String, Map<String, Object?>>{};
     for (final r in db.select(
-      'SELECT volume_name, editions, sources, images, missing_images '
-      'FROM downloads WHERE source = ? AND book_id = ? AND merged = 0 '
+      'SELECT volume_name, editions, edition_inferred, sources, images, '
+      'missing_images FROM downloads WHERE source = ? AND book_id = ? '
+      'AND merged = 0 '
       'AND images IS NOT NULL '
       'ORDER BY created_at DESC, id DESC',
       [source, bookId],
@@ -1092,6 +1093,8 @@ class Api {
       'editions': [
         for (final e in parseEditions(r['editions'] as String)) e.code,
       ],
+      // Inferred from a fan translator's credit, not named by the file.
+      'editionInferred': r['edition_inferred'] == 1,
       'sources': decodeSources(r['sources'] as String?),
       'images': r['images'],
       'missingImages': r['missing_images'] ?? 0,

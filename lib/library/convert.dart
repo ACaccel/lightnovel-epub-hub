@@ -79,8 +79,9 @@ Future<int> convertLibraryFiles(
         db.execute(
           'INSERT INTO downloads (source, book_id, book_title, volume_name, '
           'volume_key, chapter_count, variant, merged, file_path, file_size, '
-          'job_id, created_at, editions, sources, images, missing_images) '
-          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)',
+          'job_id, created_at, editions, edition_inferred, sources, images, '
+          'missing_images) '
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)',
           [
             r['source'],
             r['book_id'],
@@ -94,6 +95,7 @@ Future<int> convertLibraryFiles(
             out.lengthSync(),
             nowIso(),
             r['editions'],
+            r['edition_inferred'],
             r['sources'],
             r['images'],
             r['missing_images'],

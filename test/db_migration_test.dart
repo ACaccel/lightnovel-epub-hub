@@ -157,6 +157,31 @@ void main() {
     ]);
   });
 
+  test('v13 marks files without an edition for analysis', () {
+    final db = sqlite3.openInMemory();
+    addTearDown(db.close);
+    migrate(db, target: 12);
+    for (final (path, editions) in [('a.epub', ''), ('b.epub', 'tw')]) {
+      db.execute(
+        'INSERT INTO downloads (book_id, book_title, volume_name, volume_key, '
+        'chapter_count, variant, file_path, created_at, editions, images) '
+        "VALUES (1, '书', 'v', 'k', 1, 'tw', ?, 'x', ?, 3)",
+        [path, editions],
+      );
+    }
+    migrate(db);
+    expect(
+      db.select(
+        'SELECT file_path, images, edition_inferred FROM downloads '
+        'ORDER BY file_path',
+      ),
+      [
+        {'file_path': 'a.epub', 'images': null, 'edition_inferred': 0},
+        {'file_path': 'b.epub', 'images': 3, 'edition_inferred': 0},
+      ],
+    );
+  });
+
   group('openAppDatabase', () {
     late Directory dir;
     setUp(() => dir = Directory.systemTemp.createTempSync('db_test'));

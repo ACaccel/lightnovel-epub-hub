@@ -1176,6 +1176,7 @@ void main() {
       expect(first['size'], 10);
       expect(first['quality'], {
         'editions': ['tw'],
+        'editionInferred': false,
         'sources': ['台版 轉自 某組'],
         'images': 4,
         'missingImages': 1,

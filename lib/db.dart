@@ -20,7 +20,7 @@ Database openMemoryDatabase() {
 }
 
 /// The schema this build writes; an import refuses anything newer.
-const schemaVersion = 12;
+const schemaVersion = 13;
 
 /// Applies schema steps up to [target]; tests pass a lower target to build
 /// an older schema and then migrate it.
@@ -131,6 +131,16 @@ void _applySteps(Database db, int current, int target) {
     // placement, deletion and conversion look files up by path.
     db.execute('CREATE INDEX downloads_job ON downloads(job_id)');
     db.execute('CREATE INDEX downloads_file ON downloads(file_path)');
+  }
+  if (current < 13 && target >= 13) {
+    // 1 when the file names no edition and one was inferred from a fan
+    // translator's credit (inferEdition). Files without an edition are
+    // analysed again, as the credit reading now knows more forms.
+    db.execute(
+      'ALTER TABLE downloads ADD COLUMN edition_inferred INTEGER NOT NULL '
+      'DEFAULT 0',
+    );
+    db.execute("UPDATE downloads SET images = NULL WHERE editions = ''");
   }
 }
 

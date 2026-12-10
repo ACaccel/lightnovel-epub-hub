@@ -1622,13 +1622,15 @@ function tileMeta(b) {
   const order = Object.keys(EDITIONS);
   const main = order.filter((e) => counts[e]).sort((x, y) => counts[y] - counts[x])[0];
   const mixed = Object.keys(counts).length > 1;
+  const inferred = b.files.filter((f) => f.quality?.editionInferred).length;
   const edTip = [...order, 'unknown'].filter((e) => counts[e])
-    .map((e) => `${EDITIONS[e]?.label || '版本不明'} ${counts[e]} 個檔案`).join('、');
+    .map((e) => `${EDITIONS[e]?.label || '版本不明'} ${counts[e]} 個檔案`).join('、')
+    + (inferred ? `；其中 ${inferred} 個檔案的譯本是推定` : '');
   const missing = b.files.reduce((n, f) => n + (f.quality?.missingImages || 0), 0);
   return h('span', { class: 'tile-meta' },
     h('span', { title: `${b.files.length} 個檔案` }, `${volumes} 卷`),
     sources.map((x) => h('span', { class: 'sdot', 'data-src': x, title: sourceShort(x) })),
-    main ? h('span', { class: `chip ${EDITIONS[main].cls} tile-ed`, title: mixed ? `譯本不一：${edTip}` : '所有檔案的譯本' },
+    main ? h('span', { class: `chip ${EDITIONS[main].cls} tile-ed`, title: mixed ? `譯本不一：${edTip}` : `所有檔案的譯本${inferred ? `；其中 ${inferred} 個檔案是推定` : ''}` },
       EDITIONS[main].label + (mixed ? '+' : '')) : null,
     missing ? h('span', { class: 'chip danger', title: `共缺 ${missing} 張插圖` }, '缺圖') : null);
 }
@@ -1740,7 +1742,8 @@ function qualityChips(q) {
   const tip = `${from}插圖 ${q.images} 張`;
   return [
     ...q.editions.filter((e) => EDITIONS[e]).map((e) =>
-      h('span', { class: `chip ${EDITIONS[e].cls}`, title: `${EDITIONS[e].tip}。${tip}` }, EDITIONS[e].label)),
+      h('span', { class: `chip ${EDITIONS[e].cls}${q.editionInferred ? ' inferred' : ''}`,
+        title: `${q.editionInferred ? '推定：檔案沒有寫明版本，依網友譯者或轉載署名判斷。' : ''}${EDITIONS[e].tip}。${tip}` }, EDITIONS[e].label)),
     q.editions.some((e) => EDITIONS[e])
       ? null
       : h('span', { class: 'chip', title: `沒有找到轉載署名，無法判斷是台版、網譯或 web 版。${tip}` }, '版本不明'),

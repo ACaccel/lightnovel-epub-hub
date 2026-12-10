@@ -5,19 +5,25 @@ import 'package:sqlite3/sqlite3.dart';
 
 import '../epub/quality.dart';
 
-/// Reads quality signals for library files recorded before they existed.
+/// Whether [source] files the book under its web novels (`books.web`).
+bool isWebNovel(Database db, String source, int bookId) => db.select(
+  'SELECT 1 FROM books WHERE source = ? AND id = ? AND web = 1',
+  [source, bookId],
+).isNotEmpty;
+
+/// Reads quality signals for library files that are not analysed yet:
+/// recorded before they existed, or marked again by a schema migration.
 ///
 /// Files missing from disk are left unanalysed. Returns the number of files
 /// analysed.
 Future<int> backfillQuality(Database db, String libraryDir) async {
-  final paths = [
-    for (final r in db.select(
-      'SELECT DISTINCT file_path FROM downloads WHERE images IS NULL',
-    ))
-      r['file_path'] as String,
-  ];
+  final files = db.select(
+    'SELECT file_path, MIN(source) source, MIN(book_id) book_id '
+    'FROM downloads WHERE images IS NULL GROUP BY file_path',
+  );
   var analysed = 0;
-  for (final path in paths) {
+  for (final r in files) {
+    final path = r['file_path'] as String;
     final file = File(p.join(libraryDir, path));
     if (!file.existsSync()) continue;
     final VolumeQuality quality;
@@ -28,11 +34,16 @@ Future<int> backfillQuality(Database db, String libraryDir) async {
       stderr.writeln('quality backfill: skipped $path: $e');
       continue;
     }
+    final stored = storedEditions(
+      quality,
+      webNovel: isWebNovel(db, r['source'] as String, r['book_id'] as int),
+    );
     db.execute(
-      'UPDATE downloads SET editions = ?, sources = ?, images = ?, '
-      'missing_images = ? WHERE file_path = ?',
+      'UPDATE downloads SET editions = ?, edition_inferred = ?, sources = ?, '
+      'images = ?, missing_images = ? WHERE file_path = ?',
       [
-        quality.editionCodes,
+        stored.editions.map((e) => e.code).join(','),
+        stored.inferred ? 1 : 0,
         encodeSources(quality.sources),
         quality.images,
         quality.missingImages,

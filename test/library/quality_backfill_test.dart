@@ -43,4 +43,47 @@ void main() {
     expect(row('gone.epub')['images'], isNull);
     expect(row('done.epub')['images'], 7);
   });
+
+  test('backfillQuality infers the edition of fan translations', () async {
+    final db = openMemoryDatabase();
+    final dir = Directory.systemTemp.createTempSync('backfill_test');
+    addTearDown(() {
+      db.close();
+      dir.deleteSync(recursive: true);
+    });
+    // Book 2 is filed as a web novel.
+    db.execute(
+      'INSERT INTO books (source, id, title, title_norm, indexed_at, web) '
+      "VALUES ('bilinovel', 2, '书', '书', 'x', 1)",
+    );
+    final epub = ZipEncoder().encodeBytes(
+      Archive()..add(
+        ArchiveFile.bytes(
+          'OEBPS/c.xhtml',
+          utf8.encode('<p>第一話</p><p>翻譯by某人</p><p>正文</p>'),
+        ),
+      ),
+    );
+    for (final id in [1, 2]) {
+      File(p.join(dir.path, '$id.epub')).writeAsBytesSync(epub);
+      db.execute(
+        'INSERT INTO downloads (source, book_id, book_title, volume_name, '
+        'volume_key, chapter_count, variant, file_path, created_at) '
+        "VALUES ('bilinovel', ?, '书', 'v', 'k', 1, 'tw', ?, 'x')",
+        [id, '$id.epub'],
+      );
+    }
+
+    expect(await backfillQuality(db, dir.path), 2);
+    expect(
+      db.select(
+        'SELECT book_id, editions, edition_inferred FROM downloads '
+        'ORDER BY book_id',
+      ),
+      [
+        {'book_id': 1, 'editions': 'fan', 'edition_inferred': 1},
+        {'book_id': 2, 'editions': 'web', 'edition_inferred': 1},
+      ],
+    );
+  });
 }

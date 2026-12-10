@@ -138,8 +138,21 @@ def test_edition_chip_marks_mixed_editions(desktop):
     ui.open()
     mixed = ui.tile(BOOK).locator(".tile-ed")
     expect(mixed).to_have_text("台版+")
-    expect(mixed).to_have_attribute("title", "譯本不一：台版 1 個檔案、網譯 1 個檔案")
+    expect(mixed).to_have_attribute(
+        "title", "譯本不一：台版 1 個檔案、網譯 1 個檔案；其中 1 個檔案的譯本是推定"
+    )
     single = ui.tile("關於我轉生變成史萊姆這檔事").locator(".tile-ed")
     expect(single).to_have_text("台版")
     expect(single).to_have_attribute("title", "所有檔案的譯本")
+    ui.assert_clean()
+
+
+def test_inferred_edition_is_marked_on_the_file(desktop):
+    ui, page = desktop, desktop.page
+    ui.open()
+    ui.open_book(BOOK)
+    chip = page.locator(".panel-files .chip.inferred")
+    expect(chip).to_have_count(1)
+    expect(chip).to_have_text("網譯")
+    expect(chip).to_have_attribute("title", re.compile(r"^推定："))
     ui.assert_clean()

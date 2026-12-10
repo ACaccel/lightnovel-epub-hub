@@ -10,6 +10,7 @@ import '../engines/protocol.dart';
 import '../epub/quality.dart';
 import '../library/location.dart';
 import '../library/placement.dart';
+import '../library/quality_backfill.dart';
 import '../sources/sources.dart';
 import 'job_protocol.dart';
 import 'process_tree.dart';
@@ -682,6 +683,13 @@ class JobRunner {
     final variant = event['variant'] as String;
     final merged = event['merged'] == true;
     final volumes = (event['volumes'] as List).cast<Map<String, Object?>>();
+    final stored = quality == null
+        ? (editions: const <Edition>[], inferred: false)
+        : storedEditions(
+            quality,
+            webNovel: isWebNovel(db, spec.source, spec.bookId),
+          );
+    final editionCodes = stored.editions.map((e) => e.code).join(',');
     final path = placeLibraryFile(
       db,
       libraryDir: libraryDir,
@@ -690,12 +698,12 @@ class JobRunner {
         source: spec.source,
         bookId: spec.bookId,
         variant: variant,
-        editions: quality?.editionCodes ?? '',
+        editions: editionCodes,
         merged: merged,
         volumeKeys: {for (final v in volumes) v['key'] as String},
       ),
       label: placementLabel(
-        quality?.editions ?? const [],
+        stored.editions,
         sources[spec.source]?.label ?? spec.source,
       ),
     );
@@ -710,9 +718,9 @@ class JobRunner {
         db.execute(
           'INSERT INTO downloads (source, book_id, book_title, volume_name, volume_key, '
           'chapter_count, variant, merged, file_path, file_size, job_id, created_at, '
-          'editions, sources, images, missing_images) '
+          'editions, edition_inferred, sources, images, missing_images) '
           'VALUES (?, ?, (SELECT book_title FROM jobs WHERE id = ?), '
-          '?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          '?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
           [
             spec.source,
             spec.bookId,
@@ -726,7 +734,8 @@ class JobRunner {
             target.lengthSync(),
             jobId,
             nowIso(),
-            quality?.editionCodes ?? '',
+            editionCodes,
+            stored.inferred ? 1 : 0,
             encodeSources(quality?.sources ?? const []),
             quality?.images,
             quality?.missingImages,

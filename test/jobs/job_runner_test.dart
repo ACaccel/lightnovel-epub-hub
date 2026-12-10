@@ -137,6 +137,7 @@ void main() {
     String source = 'bilinovel',
     int bookId = 1,
     String editions = 'fan',
+    bool fanCredit = false,
   }) async {
     final staged = File(p.join(dataDir.path, 'staged-$source-$editions.epub'))
       ..writeAsStringSync('epub-$source');
@@ -151,6 +152,7 @@ void main() {
         'sources': ['輕之國度'],
         'images': 4,
         'missingImages': 2,
+        'fanCredit': fanCredit,
       },
       'volumes': [
         {'name': 'v1', 'key': 'k', 'chapterCount': 3},
@@ -197,6 +199,17 @@ void main() {
     final file = File(p.join(runner.libraryDir, '书', 'v1.epub'));
     expect(file.readAsStringSync(), 'epub-bilinovel');
     expect(d['file_size'], file.lengthSync());
+    expect(d['edition_inferred'], 0);
+  });
+
+  test('records an inferred edition for a fan credit', () async {
+    final id = await runFileJob(editions: '', fanCredit: true);
+    expect(job(id)['status'], 'done');
+    final d = db.select('SELECT * FROM downloads WHERE job_id = ?', [
+      id,
+    ]).single;
+    expect(d['editions'], 'fan');
+    expect(d['edition_inferred'], 1);
   });
 
   test('keeps the same volume from another source and edition', () async {
