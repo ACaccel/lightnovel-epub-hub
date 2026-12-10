@@ -147,7 +147,7 @@ void main() {
     for (final source in ['bilinovel', 'wenku8']) {
       db.execute(
         'INSERT INTO probes (source, book_id, volume_key, volume_name, '
-        "probed_at) VALUES (?, 1, 'k', 'v', 'x')",
+        "editions, probed_at) VALUES (?, 1, 'k', 'v', 'tw', 'x')",
         [source],
       );
     }
@@ -178,6 +178,33 @@ void main() {
       [
         {'file_path': 'a.epub', 'images': null, 'edition_inferred': 0},
         {'file_path': 'b.epub', 'images': 3, 'edition_inferred': 0},
+      ],
+    );
+  });
+
+  test('v14 drops probes without an edition to sample them again', () {
+    final db = sqlite3.openInMemory();
+    addTearDown(db.close);
+    migrate(db, target: 13);
+    for (final (key, editions, error) in [
+      ('a', '', null),
+      ('b', 'tw', null),
+      ('c', '', 'timeout'),
+    ]) {
+      db.execute(
+        'INSERT INTO probes (source, book_id, volume_key, volume_name, '
+        "editions, error, probed_at) VALUES ('s', 1, ?, 'v', ?, ?, 'x')",
+        [key, editions, error],
+      );
+    }
+    migrate(db);
+    expect(
+      db.select(
+        'SELECT volume_key, edition_inferred FROM probes ORDER BY volume_key',
+      ),
+      [
+        {'volume_key': 'b', 'edition_inferred': 0},
+        {'volume_key': 'c', 'edition_inferred': 0},
       ],
     );
   });

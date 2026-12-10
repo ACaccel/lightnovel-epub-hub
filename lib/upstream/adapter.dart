@@ -338,7 +338,8 @@ class UpstreamClient {
 
 /// What one chapter page shows before a download.
 class BiliPageSample {
-  /// Lines crediting a repost source ("台版 转自 轻之国度").
+  /// Lines that may credit the edition, a repost source or a translator
+  /// ("台版 转自 轻之国度", "翻译：…"); the server decides which do.
   final List<String> creditLines;
 
   /// Absolute image URLs, in page order.
@@ -358,7 +359,7 @@ class BiliPageSample {
   });
 }
 
-final _creditLine = RegExp(r'[转轉]自');
+final _creditLine = RegExp(r'[转轉][自载載]|[台臺]版|[网網][译譯]|翻[译譯]');
 final _obfuscatedTag = RegExp(r'^[a-z]\d{4}$');
 
 /// Reads one bilinovel chapter page the way upstream does (`#acontent` or

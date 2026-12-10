@@ -244,7 +244,8 @@
         const ed = src === 'wenku8' ? (i % 3 === 1 ? 'fan' : 'tw') : 'tw';
         (cells[src] ??= {})[c.name] = {
           editions: fin || i % 4 !== 0 ? [ed] : [], groups: fin ? ['輕之國度'] : [], illustrations: fin && c.hasIllustrations !== false ? 8 + i : null,
-          illustrationsPartial: src === 'bilinovel', imagesDead: fin && i === 3 ? 1 : 0, blocked: !!c.blocked, inferred: !fin, fromDownload: false,
+          illustrationsPartial: src === 'bilinovel', imagesDead: fin && i === 3 ? 1 : 0, blocked: !!c.blocked, inferred: !fin,
+          editionInferred: fin && ed === 'fan', fromDownload: false,
           short: false, error: null, pending: !fin,
         };
       });

@@ -90,6 +90,22 @@ void main() {
       expect(up.reason, '推測台版、有插圖；嗶哩是網譯');
     });
 
+    test('an edition inferred from a translator credit loses too', () {
+      final r = recommendSource({
+        'bilinovel': offer(
+          const ProbeView(
+            editions: [Edition.fan],
+            editionInferred: true,
+            illustrations: 4,
+            sampled: true,
+          ),
+        ),
+        'wenku8': offer(sampled(Edition.fan, pictures: 2)),
+      }, primary: 'bilinovel');
+      expect(r.source, 'wenku8');
+      expect(r.reason, '網譯、插圖 2 張；嗶哩的版本是推定');
+    });
+
     test('dead images count against a source', () {
       final r = recommendSource({
         'bilinovel': offer(sampled(Edition.web, pictures: 5)),

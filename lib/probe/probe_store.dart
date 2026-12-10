@@ -2,6 +2,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import '../engines/protocol.dart';
 import '../epub/quality.dart';
+import '../library/quality_backfill.dart';
 
 /// Below this many characters a sampled text page is flagged as short
 /// (truncated or withdrawn text).
@@ -25,6 +26,10 @@ class ProbeView {
   /// agree; nothing else is known about this volume.
   final bool inferred;
 
+  /// The credits name no edition; [editions] holds the one inferred from a
+  /// fan translator's credit ([resolveEditions]).
+  final bool editionInferred;
+
   /// Read from a downloaded file rather than probed.
   final bool fromDownload;
 
@@ -47,6 +52,7 @@ class ProbeView {
     this.imagesDead = 0,
     this.blocked = false,
     this.inferred = false,
+    this.editionInferred = false,
     this.fromDownload = false,
     this.short = false,
     this.error,
@@ -62,6 +68,7 @@ class ProbeView {
     imagesDead: imagesDead,
     blocked: blocked ?? this.blocked,
     inferred: inferred,
+    editionInferred: editionInferred,
     fromDownload: fromDownload,
     short: short,
     error: error,
@@ -77,6 +84,7 @@ class ProbeView {
     'imagesDead': imagesDead,
     'blocked': blocked,
     'inferred': inferred,
+    'editionInferred': editionInferred,
     'fromDownload': fromDownload,
     'short': short,
     'error': error,
@@ -108,6 +116,11 @@ class ProbeStore {
     DateTime? at,
   }) {
     final credits = parseCredits(result.creditLines.join('\n'));
+    final editions = resolveEditions(
+      namedEditions(credits.editions, credits.bareEditions),
+      fanCredit: credits.fanCredit,
+      webNovel: isWebNovel(db, source, bookId),
+    );
     db.execute('BEGIN');
     try {
       // A changed chapter list makes older rows of the volume meaningless.
@@ -118,16 +131,17 @@ class ProbeStore {
       );
       db.execute(
         'INSERT OR REPLACE INTO probes (source, book_id, volume_key, '
-        'volume_name, editions, credit_groups, illustrations, '
-        'illustrations_partial, images_checked, images_dead, sample_chars, '
-        'blocked, error, probed_at) '
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'volume_name, editions, edition_inferred, credit_groups, '
+        'illustrations, illustrations_partial, images_checked, images_dead, '
+        'sample_chars, blocked, error, probed_at) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [
           source,
           bookId,
           volume.key,
           volume.name,
-          credits.editions.map((e) => e.code).join(','),
+          editions.editions.map((e) => e.code).join(','),
+          editions.inferred ? 1 : 0,
           encodeSources(credits.groups),
           result.illustrations,
           result.illustrationsPartial ? 1 : 0,
@@ -158,8 +172,8 @@ class ProbeStore {
     final current = {for (final v in volumes) v.name: v.key};
     final result = <String, ProbeView>{};
     for (final r in db.select(
-      'SELECT volume_name, volume_key, editions, sources, images, '
-      'missing_images FROM downloads WHERE source = ? AND book_id = ? '
+      'SELECT volume_name, volume_key, editions, edition_inferred, sources, '
+      'images, missing_images FROM downloads WHERE source = ? AND book_id = ? '
       'AND merged = 0 AND images IS NOT NULL '
       'ORDER BY created_at DESC, id DESC',
       [source, bookId],
@@ -172,6 +186,7 @@ class ProbeStore {
         name,
         () => ProbeView(
           editions: parseEditions(r['editions'] as String),
+          editionInferred: r['edition_inferred'] == 1,
           groups: decodeSources(r['sources'] as String?),
           // Pictures that all failed to download are still pictures.
           illustrations: images > 0 || missing > 0 ? images : null,
@@ -265,6 +280,7 @@ class ProbeStore {
     final error = r['error'] as String?;
     return ProbeView(
       editions: parseEditions(r['editions'] as String),
+      editionInferred: r['edition_inferred'] == 1,
       groups: decodeSources(r['credit_groups'] as String?),
       illustrations: r['illustrations'] as int?,
       illustrationsPartial: r['illustrations_partial'] == 1,

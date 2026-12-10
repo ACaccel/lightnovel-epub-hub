@@ -20,7 +20,7 @@ Database openMemoryDatabase() {
 }
 
 /// The schema this build writes; an import refuses anything newer.
-const schemaVersion = 13;
+const schemaVersion = 14;
 
 /// Applies schema steps up to [target]; tests pass a lower target to build
 /// an older schema and then migrate it.
@@ -141,6 +141,16 @@ void _applySteps(Database db, int current, int target) {
       'DEFAULT 0',
     );
     db.execute("UPDATE downloads SET images = NULL WHERE editions = ''");
+  }
+  if (current < 14 && target >= 14) {
+    // Probes read credits like downloaded files now (resolveEditions).
+    // Probes without an edition kept no credit lines to read again, so they
+    // are dropped and sampled again when the book is next opened.
+    db.execute(
+      'ALTER TABLE probes ADD COLUMN edition_inferred INTEGER NOT NULL '
+      'DEFAULT 0',
+    );
+    db.execute("DELETE FROM probes WHERE editions = '' AND error IS NULL");
   }
 }
 

@@ -156,3 +156,16 @@ def test_inferred_edition_is_marked_on_the_file(desktop):
     expect(chip).to_have_text("網譯")
     expect(chip).to_have_attribute("title", re.compile(r"^推定："))
     ui.assert_clean()
+
+
+def test_inferred_edition_is_marked_on_a_probed_volume(desktop):
+    ui, page = desktop, desktop.page
+    ui.open()
+    page.evaluate("location.hash = '#/book/bilinovel/1000'")
+    page.click(".seg button[data-src='wenku8']")
+    # Mock probes finish one volume every 1.5 s; wenku8's 網譯 ones are
+    # inferred from a translator credit, unlike those copied from other volumes.
+    chip = page.locator('.vols .chip.inferred[title^="推定："]').first
+    expect(chip).to_be_visible(timeout=15000)
+    expect(chip).to_have_text("網譯")
+    ui.assert_clean()

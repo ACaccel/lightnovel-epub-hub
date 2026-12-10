@@ -997,8 +997,8 @@ function probeChips(p, c) {
   const groups = p.groups?.length ? `轉自 ${p.groups.join('、')}` : '';
   return [
     editions.length
-      ? editions.map((e) => h('span', { class: `chip ${EDITIONS[e].cls}${p.inferred ? ' inferred' : ''}`,
-          title: [p.inferred ? '依同書其他卷推測' : '', EDITIONS[e].tip, groups].filter(Boolean).join('；') },
+      ? editions.map((e) => h('span', { class: `chip ${EDITIONS[e].cls}${p.inferred || p.editionInferred ? ' inferred' : ''}`,
+          title: [p.inferred ? '依同書其他卷推測' : p.editionInferred ? '推定：沒有寫明版本，依網友譯者或轉載署名判斷' : '', EDITIONS[e].tip, groups].filter(Boolean).join('；') },
           (p.inferred ? '推測' : '') + EDITIONS[e].label))
       : p.error ? null : h('span', { class: 'chip', title: '沒有找到轉載署名' }, '版本不明'),
     p.illustrations != null

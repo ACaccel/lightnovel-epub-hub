@@ -74,6 +74,39 @@ void main() {
     expect(view.toJson().keys, containsAll(['imagesDead', 'fromDownload']));
   });
 
+  test('reads credits the way downloaded files are read', () {
+    VolumeInspection credits(String volume, List<String> lines) =>
+        VolumeInspection(volume: volume, creditLines: lines, sampleChars: 900);
+    store.save('s', 1, _v1, credits('第一卷', ['网译版', '翻译：某人']));
+    store.save('s', 1, _v2, credits('第二卷', ['翻译：某人']));
+    store.save('s', 1, _v3, credits('第三卷', ['他说这是翻译的问题，对吧？']));
+    var views = store.views('s', 1, _volumes);
+    expect(views['第一卷']!.editions, [Edition.fan]);
+    expect(views['第一卷']!.editionInferred, isFalse);
+    expect(views['第二卷']!.editions, [Edition.fan]);
+    expect(views['第二卷']!.editionInferred, isTrue);
+    expect(views['第二卷']!.toJson()['editionInferred'], isTrue);
+    expect(views['第三卷']!.editions, isEmpty);
+
+    // A book the source files as a web novel gets web版 instead.
+    db.execute(
+      'INSERT INTO books (source, id, title, title_norm, indexed_at, web) '
+      "VALUES ('s', 1, 'b', 'b', 'x', 1)",
+    );
+    store.save('s', 1, _v2, credits('第二卷', ['翻译：某人']));
+    views = store.views('s', 1, _volumes);
+    expect(views['第二卷']!.editions, [Edition.web]);
+    expect(views['第二卷']!.editionInferred, isTrue);
+  });
+
+  test('a download keeps its inferred edition mark', () {
+    download('第一卷');
+    db.execute('UPDATE downloads SET edition_inferred = 1');
+    final view = store.views('s', 1, _volumes)['第一卷']!;
+    expect(view.fromDownload, isTrue);
+    expect(view.editionInferred, isTrue);
+  });
+
   test('a new volume key replaces the old probe', () {
     store.save('s', 1, _v1, _tw('第一卷'));
     const changed = VolumeInfo('第一卷', 6, 'k1b');

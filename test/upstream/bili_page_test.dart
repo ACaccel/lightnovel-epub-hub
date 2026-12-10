@@ -24,6 +24,14 @@ void main() {
     expect(page.creditLines, ['台版 转自 某录入组']);
   });
 
+  test('passes on every line that may credit the edition', () {
+    final page = parseBiliChapterPage(
+      '<div id="acontent"><p>网译版</p><p>翻译：某人</p>'
+      '<p>台版 转载 某论坛</p><p>他走进了房间。</p></div>',
+    );
+    expect(page.creditLines, ['网译版', '翻译：某人', '台版 转载 某论坛']);
+  });
+
   test('a cut-off page is an error, not a volume without pictures', () {
     expect(
       () => parseBiliChapterPage(

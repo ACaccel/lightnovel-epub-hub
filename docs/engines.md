@@ -86,7 +86,7 @@ Reads the catalog once, then per volume the illustration chapter's first page an
 
 | Field | Meaning |
 |---|---|
-| `creditLines` | Raw lines naming a repost source (`转自`); the server reads editions and groups from them. |
+| `creditLines` | Raw lines that may credit the edition, a repost source or a translator (containing `转自`, `转载`, `台版`, `网译` or `翻译`, either script); the server reads editions and groups from them with the rules it applies to downloaded files. |
 | `illustrations` | Images on the illustration chapter's first page. Without an illustration chapter: images on the sampled text page, or null when there are none. |
 | `illustrationsPartial` | `illustrations` is a lower bound: the illustration chapter has more pages, or the count comes from one text page. |
 | `sampleChars` | Text characters on the sampled text page; null when no text page was read. |

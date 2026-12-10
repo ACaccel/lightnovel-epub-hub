@@ -80,21 +80,42 @@ class VolumeQuality {
 /// the published edition. Null when the credits name an edition or nothing
 /// points to a fan translation.
 Edition? inferEdition(VolumeQuality quality, {required bool webNovel}) =>
-    quality.editions.isEmpty && quality.fanCredit
-    ? (webNovel ? Edition.web : Edition.fan)
-    : null;
+    _infer(quality.editions, quality.fanCredit, webNovel);
+
+Edition? _infer(List<Edition> named, bool fanCredit, bool webNovel) =>
+    named.isEmpty && fanCredit ? (webNovel ? Edition.web : Edition.fan) : null;
 
 /// Editions to store for a file, as [VolumeQuality.editionCodes], and
 /// whether they were inferred.
 ({List<Edition> editions, bool inferred}) storedEditions(
   VolumeQuality quality, {
   required bool webNovel,
+}) => resolveEditions(
+  quality.editions,
+  fanCredit: quality.fanCredit,
+  webNovel: webNovel,
+);
+
+/// [named] editions, or the inferred one ([inferEdition]) when there are none;
+/// shared by downloaded files and pre-download probes so both read credits
+/// the same way.
+({List<Edition> editions, bool inferred}) resolveEditions(
+  List<Edition> named, {
+  required bool fanCredit,
+  required bool webNovel,
 }) {
-  final inferred = inferEdition(quality, webNovel: webNovel);
+  final inferred = _infer(named, fanCredit, webNovel);
   return inferred == null
-      ? (editions: quality.editions, inferred: false)
+      ? (editions: named, inferred: false)
       : (editions: [inferred], inferred: true);
 }
+
+/// The editions [parseCredits] found, those named with 轉自 or 轉載 first.
+List<Edition> namedEditions(List<Edition> editions, List<Edition> bare) => [
+  ...editions,
+  for (final e in bare)
+    if (!editions.contains(e)) e,
+];
 
 /// Parses [VolumeQuality.editionCodes], skipping unknown codes.
 List<Edition> parseEditions(String codes) => [
@@ -235,11 +256,7 @@ VolumeQuality analyzeEpub(List<int> epubBytes) {
     }
   }
   return VolumeQuality(
-    editions: [
-      ...editions,
-      for (final e in bareEditions)
-        if (!editions.contains(e)) e,
-    ],
+    editions: namedEditions(editions, bareEditions),
     sources: sources,
     images: local.length,
     missingImages: remote.length,

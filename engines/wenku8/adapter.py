@@ -67,7 +67,7 @@ SCRAPER = "curl_cffi"
 # sampling volumes; the site answers bursts with HTTP 429.
 PROBE_DELAY = (1.0, 1.8)
 ILLUSTRATION_CHAPTER = "插图"
-CREDIT_LINE = re.compile(r"[转轉]自")
+CREDIT_LINE = re.compile(r"[转轉][自载載]|[台臺]版|[网網][译譯]|翻[译譯]")
 # Credits sit at the top of the first text chapter.
 CREDIT_SCAN_BLOCKS = 40
 # The image host is not the site; a short gap keeps checks polite.
@@ -751,6 +751,12 @@ def cmd_selftest() -> None:
     sample = text_sample(gen_epub.parse_chapter(read_fixture("chapter_text.html")))
     assert sample["creditLines"] == ["台版 转自 天使动漫论坛"], sample
     assert sample["sampleChars"] > 300 and not sample["blocked"], sample
+    # Every line that may credit an edition goes to the server, which
+    # decides; story text without those words stays out.
+    credits = text_sample(
+        [("p", "网译版"), ("p", "翻译：某人"), ("p", "台版 转载 某论坛"), ("p", "他走进了房间。")]
+    )
+    assert credits["creditLines"] == ["网译版", "翻译：某人", "台版 转载 某论坛"], credits
     inline = {"illustrations": None, "illustrationsPartial": False}
     assert inline_pictures(inline, [("p", "x"), ("img", "a"), ("img", "b")]) == ["a", "b"]
     assert inline == {"illustrations": 2, "illustrationsPartial": True}, inline

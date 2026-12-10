@@ -50,8 +50,9 @@ class Recommendation {
 /// Picks the source to download a volume from by its probed quality.
 ///
 /// Blocked sources are excluded. Then, in order: the better edition
-/// (台版 > 網譯 > web版 > unknown; an inferred edition loses to a confirmed
-/// one of the same rank), illustrations over none, working illustrations
+/// (台版 > 網譯 > web版 > unknown; an edition copied from other volumes or
+/// inferred from a translator's credit loses to a confirmed one of the same
+/// rank), illustrations over none, working illustrations
 /// over dead ones, a probed volume over one whose probe failed. Remaining
 /// ties follow [preferredSource].
 Recommendation recommendSource(
@@ -98,7 +99,10 @@ Recommendation recommendSource(
 
 class _Score implements Comparable<_Score> {
   final Edition? edition;
-  final bool inferred;
+
+  /// Why [edition] is not confirmed: 推測 (copied from the source's other
+  /// volumes) or 推定 (inferred from a translator's credit); null when it is.
+  final String? guess;
   final bool illustrationsKnown;
   final int? illustrations;
   final bool partial;
@@ -120,7 +124,13 @@ class _Score implements Comparable<_Score> {
     final count = sampled ? p!.illustrations : null;
     return _Score._(
       edition,
-      edition != null && !sampled,
+      edition == null
+          ? null
+          : !sampled
+          ? '推測'
+          : p!.editionInferred
+          ? '推定'
+          : null,
       sampled,
       count,
       sampled && p!.illustrationsPartial,
@@ -132,7 +142,7 @@ class _Score implements Comparable<_Score> {
 
   _Score._(
     this.edition,
-    this.inferred,
+    this.guess,
     this.illustrationsKnown,
     this.illustrations,
     this.partial,
@@ -149,7 +159,7 @@ class _Score implements Comparable<_Score> {
   };
 
   int get _editionRank => _rank(edition);
-  int get _confirmed => edition != null && !inferred ? 1 : 0;
+  int get _confirmed => edition != null && guess == null ? 1 : 0;
   int get _pictures => !hasIllustrations ? 0 : (dead ? 1 : 2);
 
   @override
@@ -165,11 +175,8 @@ class _Score implements Comparable<_Score> {
     return 0;
   }
 
-  String get _editionText => edition == null
-      ? '版本不明'
-      : inferred
-      ? '推測${edition!.label}'
-      : edition!.label;
+  String get _editionText =>
+      edition == null ? '版本不明' : '${guess ?? ''}${edition!.label}';
 
   String get summary => [
     if (failed) '探查失敗',
@@ -190,7 +197,7 @@ class _Score implements Comparable<_Score> {
     if (_editionRank != o._editionRank) {
       return o.edition == null ? '$name版本不明' : '$name是${o._editionText}';
     }
-    if (_confirmed != o._confirmed) return '$name的版本是推測';
+    if (_confirmed != o._confirmed) return '$name的版本是${o.guess}';
     if (_pictures != o._pictures) {
       return o._pictures == 0 ? '$name沒有插圖' : '$name插圖連結失效';
     }
