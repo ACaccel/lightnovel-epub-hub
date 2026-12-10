@@ -1,6 +1,6 @@
 # 架构
 
-[English](../architecture.md) | [繁體中文](../zh-TW/architecture.md) | 简体中文
+[繁體中文](../architecture.md) | 简体中文
 
 lightnovel-epub-hub 是一个 Dart 服务器进程，搭配 SQLite 数据库、静态网页界面，以及以子进程运行的下载引擎。它搜索两个网站（bilinovel、wenku8）的本地索引，逐卷比较两站的版本，并把 EPUB 下载到依字形分开的书库（繁体、简体）。安装见 [README.md](../../README.zh-CN.md)，运维见 [operations.md](operations.md)，引擎协议见 [engines.md](engines.md)，选用这些上游工具的原因见 [sources.md](sources.md)。
 

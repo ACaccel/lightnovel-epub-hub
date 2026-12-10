@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Rewrites the Dart package section of THIRD_PARTY_NOTICES from pubspec.lock:
 # every non-dev package with the license text found in its pub cache folder.
-# Run it whenever pubspec.lock changes (docs/operations.md, "Third-party
-# notices"); everything outside the BEGIN/END markers is maintained by hand.
+# Run it whenever pubspec.lock changes (docs/operations.md,
+# "第三方聲明"); everything outside the BEGIN/END markers is maintained by hand.
 #   scripts/third-party-notices.sh
 # DEV_IMAGE overrides the toolchain image (default lightnovel-epub-hub-dev,
 # built from docker/dev.Dockerfile).

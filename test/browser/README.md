@@ -1,39 +1,26 @@
-# Browser tests
+# 瀏覽器測試
 
-Playwright (pytest) tests for the static web UI in `web/`. They load
-`index.html?mock`, which runs the UI against `web/dev/mock.js`, so they need no
-server build and no network.
+用 Playwright（pytest）測試 `web/` 的靜態網頁介面。測試開啟 `index.html?mock`，讓介面改用 `web/dev/mock.js` 的模擬資料，所以不用建置伺服器，也不需要網路。
 
-Covered, in dark and light, at 1440x900 and 390x844 where noted:
+每個案例都在深色與淺色模式下執行，視窗大小是 1440x900，註明的案例另外跑 390x844。涵蓋範圍：
 
-- Library cover grid: opening a book keeps every cover's width and vertical
-  position, keeps the grid width at 1440 (content only shifts left), and Back
-  restores positions.
-- The opened cover gets `current`; the panel's `.panel-files` card shows at
-  most 3 rows and a "顯示其餘" button that reveals the rest.
-- Tile checkbox selects files without navigating; list view expands a book and
-  its file checkboxes update the selection bar.
-- Phone: the panel is full screen and closing returns to the library.
-- Search, jobs and follows tabs render; every case fails on page or console errors.
-- Jobs: pausing and resuming one job and the whole queue.
-- Source health: the warning banner appears for a failing source and stays dismissed.
-- Import and export: the export link, the import summary, applying, refusing a wrong file,
-  and the OPDS address in settings.
-- App update and app window (`&bundle`, `&update`): download then restart, the read-only
-  fallback, the one-time "updated" notice, and the window settings.
-- Windows build: the bundle's library move by typed path, relative paths refused, files
-  opened in place, folder picker, and an unavailable library.
-- Links from server data allow only http(s); polling stops while the tab is hidden;
-  error toasts stay until closed; a missing `dev/mock.js` does not blank the page;
-  the mock answers every API route the UI calls during a walkthrough (no 404).
+- 書庫封面格：開啟書籍時，每個封面的寬度和垂直位置不變，1440 寬時格線寬度不變（內容只往左移），按返回會回到原位。
+- 開啟的封面加上 `current`；書籍面板的 `.panel-files` 卡片最多顯示 3 列，並有「顯示其餘」按鈕展開其餘檔案。
+- 封面上的勾選框只選取檔案、不會開啟書籍；清單檢視可展開書籍，勾選其中的檔案會更新選取列。
+- 手機：面板佔滿整個畫面，關閉後回到書庫。
+- 搜尋、下載工作和追蹤分頁都能顯示；頁面或主控台出現錯誤時，任何案例都會失敗。
+- 下載工作：暫停與繼續單一工作和整個佇列。
+- 品質標示：封面標出混合譯本，檔案和下載前探查標出推定的版本。
+- 來源狀態：來源故障時出現警告橫幅，關閉後維持關閉。
+- 匯入與匯出：匯出連結、匯入內容摘要、套用、拒絕錯誤的檔案，以及設定裡的 OPDS 位址。
+- 程式更新與應用程式視窗（`&bundle`、`&update`）：下載後重新啟動、唯讀時的替代做法、只顯示一次的「已更新」通知，以及視窗設定。
+- Windows 版：輸入路徑搬移書庫、拒絕相對路徑、直接開啟檔案、選擇資料夾，以及書庫無法使用時的畫面。
+- 伺服器資料裡的連結只允許 http(s)；分頁隱藏時停止輪詢；錯誤訊息會留到手動關閉；缺少 `dev/mock.js` 時頁面不會變成空白；完整操作過一輪時，介面呼叫的每個 API 都有模擬回應（沒有 404）。
 
-## Run
+## 執行
 
 ```bash
 scripts/test-web.sh
 ```
 
-Needs only Docker. The script runs the pinned
-`mcr.microsoft.com/playwright/python` image, installs `requirements.txt` inside
-the container, serves `web/` read-only and exits non-zero on failure (about 25 s).
-Keep the image tag and the `playwright` pin in `requirements.txt` in sync.
+只需要 Docker。這個腳本使用固定版本的 `mcr.microsoft.com/playwright/python` 映像檔，在容器裡安裝 `requirements.txt`，以唯讀方式提供 `web/`，測試失敗時以非零狀態結束（約 4 分鐘）。映像檔標籤和 `requirements.txt` 裡的 `playwright` 版本要保持一致。

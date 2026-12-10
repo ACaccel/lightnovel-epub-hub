@@ -1,6 +1,6 @@
 # 运维
 
-[English](../operations.md) | [繁體中文](../zh-TW/operations.md) | 简体中文
+[繁體中文](../operations.md) | 简体中文
 
 如何部署、设置、监控、升级和移除这项服务。设计见 [architecture.md](architecture.md)。
 
@@ -79,7 +79,7 @@ git tag -a v0.1.0 -F notes.md
 git push origin v0.1.0
 ```
 
-CI 会对这个 tag 跑完所有检查，用这个版本号构建 Windows zip，再由 `release` 任务发布一个附上 zip 的 GitHub release。没有消息的 lightweight tag 会让这个任务失败。这则 tag 消息就是项目的变更日志：没有 `CHANGELOG` 文件，所以要写给看 release 页面的人读。zip 文件名带有版本号（`lightnovel-epub-hub-0.1.0-windows-x64.zip`）；`https://github.com/ACaccel/lightnovel-epub-hub/releases/latest` 总是打开最新的 release。发布失败时，先在 GitHub 删掉该 release 和 tag，修正原因后再打一次 tag。Docker 部署不受影响，它是从工作目录构建的。已安装的 Windows 版通过 `releases/latest` 找到新版，并用 GitHub 为文件列出的 `digest` 核对 zip，所以不要手动替换已发布的文件，请改为发布新版本。发布说明会显示在更新对话框里。
+CI 会对这个 tag 跑完所有检查，用这个版本号构建 Windows zip，再由 `release` 任务发布一个附上 zip 的 GitHub release。没有消息的 lightweight tag 会让这个任务失败。这则 tag 消息就是项目的变更日志：没有 `CHANGELOG` 文件，所以要写给看 release 页面的人读，并用繁体中文撰写。zip 文件名带有版本号（`lightnovel-epub-hub-0.1.0-windows-x64.zip`）；`https://github.com/ACaccel/lightnovel-epub-hub/releases/latest` 总是打开最新的 release。发布失败时，先在 GitHub 删掉该 release 和 tag，修正原因后再打一次 tag。Docker 部署不受影响，它是从工作目录构建的。已安装的 Windows 版通过 `releases/latest` 找到新版，并用 GitHub 为文件列出的 `digest` 核对 zip，所以不要手动替换已发布的文件，请改为发布新版本。发布说明会显示在更新对话框里。
 
 ## 固定的输入
 
@@ -111,7 +111,7 @@ scripts/update.sh bilinovel v0.2.53   # 或：scripts/update.sh wenku8 <commit>
 git push
 ```
 
-Python 引擎的 ref 必须是完整的 40 位十六进制 commit。`update.sh` 会固定新版本、构建候选镜像、跑 smoke test，通过后才切换运行中的服务（上述步骤 3 到 5）并 commit 锁定结果。Dart 引擎升级时，还会先在工具链镜像里运行 `dart analyze` 和 `dart test`。切换会重启服务，所以 `/api/jobs` 列出运行中的下载时，脚本会停下来（排队和暂停的下载重启后会保留）；请等它完成，或加上 `--force`（`scripts/update.sh --force <engine> <ref>`）。`JOBS_URL` 可指定其他检查地址。任何一步失败，就还原锁定并保持服务不动。
+Python 引擎的 ref 必须是完整的 40 位十六进制 commit。`update.sh` 会固定新版本、构建候选镜像、跑 smoke test，通过后才切换运行中的服务（上述步骤 3 到 5）并 commit 锁定结果。Dart 引擎升级时，还会先在工具链镜像里运行 `dart analyze` 和 `dart test`。切换会重启服务，所以 `/api/jobs` 列出运行中的下载时，脚本会停下来（排队和暂停的下载重启后会保留）；请等它完成，或加上 `--force`（`scripts/update.sh --force <engine> <ref>`）。`JOBS_URL` 可指定其他检查地址。任何一步失败，就还原锁定并保持服务不动。上游改了接口时，只改该引擎的适配器（[engines.md](engines.md)）。
 
 ## 复原
 

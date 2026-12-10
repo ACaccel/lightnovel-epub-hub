@@ -113,8 +113,8 @@ class AppUpdateException implements Exception {
 /// running program cannot replace its own files on Windows. [apply] pauses
 /// the download queue, backs up the database and prints
 /// `update-ready <folder>`; the window then quits and a copy of it swaps
-/// the program files (docs/architecture.md, "Behavior worth knowing" and
-/// the Key Decision on Windows updates).
+/// the program files (docs/architecture.md, "需要知道的行為" and
+/// the 關鍵決策 entry on Windows updates).
 class AppUpdater {
   final Database db;
   final String bundleRoot;

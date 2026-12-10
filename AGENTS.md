@@ -19,7 +19,7 @@ scripts/third-party-notices.sh   # after changing dependencies; refreshes THIRD_
 
 On Windows (CI job `windows`, or the test VM): `scripts/test-windows-update.ps1` runs the updater's swap and rollback against fabricated folders.
 
-Releases: an annotated `vX.Y.Z` tag on `main` makes CI publish the Windows zip ([operations](docs/operations.md#releases)). Push tags only when the user asks.
+Releases: an annotated `vX.Y.Z` tag on `main` makes CI publish the Windows zip ([operations](docs/operations.md#發布版本)). Push tags only when the user asks.
 
 ## Map
 
@@ -43,7 +43,7 @@ Releases: an annotated `vX.Y.Z` tag on `main` makes CI publish the Windows zip (
 
 ## Docs
 
-- [docs/architecture.md](docs/architecture.md): read before changing component boundaries, data flow, library layout or the web panel; check its Key Decisions first.
+- [docs/architecture.md](docs/architecture.md): read before changing component boundaries, data flow, library layout or the web panel; check its 關鍵決策 (key decisions) section first.
 - [docs/operations.md](docs/operations.md): read before changing configuration variables, Docker or compose files, `scripts/`, or the deploy and rollback flow.
 - [docs/engines.md](docs/engines.md): read before adding or changing an engine. [docs/sources.md](docs/sources.md): read before adding a source.
 - Update the matching doc in the same change as the code.
@@ -55,4 +55,4 @@ Releases: an annotated `vX.Y.Z` tag on `main` makes CI publish the Windows zip (
 - Library paths stored in the database use `/` (`p.posix`) on every platform.
 - Tests must not hit the network. Use `test/fixtures/` (engine fixtures live in `engines/<id>/fixtures/`, checked by `selftest`).
 - Bump engines only via `scripts/update.sh <engine> <ref>`.
-- English docs are authoritative. Translations: `README.zh-TW.md` and `README.zh-CN.md` beside `README.md`; `docs/zh-TW/` and `docs/zh-CN/` mirror `docs/` with the same file names. Update every language in the same change (zh-CN: OpenCC `tw2sp` from zh-TW, then mainland terms).
+- Human docs are written in Traditional Chinese (Taiwan) and that version is authoritative: `README.md` and `docs/*.md`. The only translation is Simplified Chinese: `README.zh-CN.md`, and `docs/zh-CN/` mirroring `docs/` with the same file names; update it in the same change (OpenCC `tw2sp`, then mainland terms). No English human docs. Release notes (tag messages) are in Traditional Chinese. Code, comments, commit messages and agent docs (this file) stay in English.

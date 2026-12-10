@@ -1,6 +1,6 @@
 # lightnovel-epub-hub
 
-[English](README.md) | [繁體中文](README.zh-TW.md) | 简体中文
+[繁體中文](README.md) | 简体中文
 
 自托管网页服务：在哔哩轻小说（bilinovel）和轻小说文库（wenku8）搜索轻小说，并下载成 EPUB。下载交给未经修改的开源工具，包装成**引擎**（[docs/zh-CN/engines.md](docs/zh-CN/engines.md)）：[bili_novel_packer](https://github.com/Montaro2017/bili_novel_packer) 和 [mojimoon/wenku8](https://github.com/mojimoon/wenku8)（[选用原因](docs/zh-CN/sources.md)）。
 

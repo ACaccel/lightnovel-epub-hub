@@ -1,128 +1,128 @@
-# Operations
+# 維運
 
-English | [繁體中文](zh-TW/operations.md) | [简体中文](zh-CN/operations.md)
+繁體中文 | [简体中文](zh-CN/operations.md)
 
-How to deploy, configure, monitor, update and remove the service. Design is in [architecture.md](architecture.md).
+如何部署、設定、監控、升級和移除這項服務。設計見 [architecture.md](architecture.md)。
 
-## Deploy
+## 部署
 
-First run:
+第一次執行：
 
 ```bash
 docker compose up -d --build
 sudo tailscale serve --bg --https=8445 http://127.0.0.1:8445
 ```
 
-The UI is at `https://<host>.<tailnet>.ts.net:8445`, the OPDS catalog at `/opds/tw` and `/opds/cn` on the same address. There is no login: the service binds to loopback and the tailnet controls access.
+介面網址是 `https://<host>.<tailnet>.ts.net:8445`，OPDS 書目是同一位址的 `/opds/tw` 和 `/opds/cn`。沒有登入機制：服務只綁定本機回環位址，存取控制交給 tailnet。
 
-Deploying a new version without downtime risk:
+部署新版本、降低出錯風險的步驟：
 
-1. Build the candidate: `docker build -t lightnovel-epub-hub:candidate .`
-2. Smoke test it (offline selftest of every engine, one live lookup per source, OpenCC, SQLite): `docker run --rm --read-only --tmpfs /tmp lightnovel-epub-hub:candidate /app/bin/smoke`
-3. Keep the running image: `docker tag lightnovel-epub-hub:current lightnovel-epub-hub:previous`
-4. Promote: `docker tag lightnovel-epub-hub:candidate lightnovel-epub-hub:current`
-5. Restart on it: `docker compose up -d --no-build`
+1. 建置候選映像檔：`docker build -t lightnovel-epub-hub:candidate .`
+2. 跑 smoke test（每個引擎的離線 selftest、每個來源實際查一本書、OpenCC、SQLite）：`docker run --rm --read-only --tmpfs /tmp lightnovel-epub-hub:candidate /app/bin/smoke`
+3. 保留執行中的映像檔：`docker tag lightnovel-epub-hub:current lightnovel-epub-hub:previous`
+4. 升為正式版：`docker tag lightnovel-epub-hub:candidate lightnovel-epub-hub:current`
+5. 以新映像檔重啟：`docker compose up -d --no-build`
 
-CI (`.github/workflows/ci.yml`) runs the checks in [AGENTS.md](../AGENTS.md) on every push and builds the image, but smoke-tests it with `--offline`: the sites may block hosted runners, so the live lookups only run here.
+CI（`.github/workflows/ci.yml`）在每次 push 時執行 [AGENTS.md](../AGENTS.md) 列出的檢查並建置映像檔，但 smoke test 加上 `--offline`：網站可能封鎖 GitHub 代管的執行環境，所以實際查書只在這裡跑。
 
-The compose service runs with all capabilities dropped, `no-new-privileges`, a 2 GB memory limit and 512 processes at most; raise `mem_limit` in `compose.yaml` if a large job is killed. Its health check calls `/api/status` with the image's `python3` (the image has no curl), so `docker ps` shows `healthy` once the server answers; as with the [monitoring](#monitoring) check, a failing source does not make it unhealthy. The settings apply at the next `docker compose up -d`.
+compose 服務以丟棄所有 capabilities、`no-new-privileges`、2 GB 記憶體上限、最多 512 個行程的方式執行；大型工作被終止時，到 `compose.yaml` 調高 `mem_limit`。健康檢查用映像檔裡的 `python3` 呼叫 `/api/status`（映像檔沒有 curl），伺服器有回應時 `docker ps` 顯示 `healthy`；與[監控](#監控)的檢查一致，來源失效不會讓它變成 unhealthy。設定在下次 `docker compose up -d` 生效。
 
-A restart interrupts running downloads. They resume at the first unfinished volume when the service is back; a job that merges volumes into one file starts over. Deploy when the queue is idle if that matters, or pause all downloads first (the pause outlasts the restart).
+重啟會中斷執行中的下載。服務回來後，下載會從第一個未完成的卷繼續；合併成單一檔案的工作則整本重下。需要的話，請在佇列閒置時部署，或先全部暫停下載（暫停在重啟後仍然有效）。
 
-## Data
+## 資料
 
-Everything is in `./data` (mounted at `/data`):
+所有資料都在 `./data`（掛載到 `/data`）：
 
-| Path | Content |
+| 路徑 | 內容 |
 |---|---|
-| `app.db` | SQLite: catalog, jobs, downloads, probes, settings |
-| `library/繁體/<書名>/`, `library/简体/<书名>/` | EPUBs, names in each script. Older layouts are moved at start. |
-| `jobs/<id>/` | Job logs, kept 7 days |
-| `transfer/` | An uploaded import awaiting confirmation, the database saved before the last import, temporary exports |
-| `cache/`, `logs/` | Caches and logs |
+| `app.db` | SQLite：書目、工作、下載、探查、設定 |
+| `library/繁體/<書名>/`、`library/简体/<书名>/` | EPUB，名稱用各自的字形。舊版配置會在啟動時搬過來。 |
+| `jobs/<id>/` | 下載工作紀錄，保留 7 天 |
+| `transfer/` | 上傳後等待確認的匯入檔、上次匯入前保存的資料庫、暫存的匯出檔 |
+| `cache/`、`logs/` | 快取與紀錄 |
 
-To move or back up the data, use 匯出 in the settings dialog (the database, optionally with the library files) and 匯入 on the other side. An import first shows what the file holds, then replaces the database after saving the current one and adds the library files that do not exist yet; existing files are kept. An archive whose database records a file path outside the library is refused. 還原到匯入前 restores the saved database and deletes the files the import added; only the last import can be undone. An import waits while a download runs, and job logs are cleared because job ids change. Copying `data/` with the service stopped also works.
+搬移或備份資料時，在設定視窗按「匯出」（資料庫，可選擇包含書庫檔案），再到另一邊按「匯入」。匯入會先列出檔案內容，套用時先保存目前的資料庫再取代，並補上還沒有的書庫檔案，已有的檔案保留不動。資料庫記錄的檔案路徑若指向書庫以外，整份匯入檔會被拒絕。「還原到匯入前」會還原保存的資料庫，並刪除匯入加入的檔案；只能還原最近一次匯入。有下載進行中時無法匯入；工作編號會改變，所以下載工作紀錄會清空。停止服務後直接複製 `data/` 也可以。
 
-## Configuration
+## 設定
 
-Read at startup; an invalid value stops the server with exit code 78.
+啟動時讀取；值無效時伺服器會以結束碼 78 停止。
 
-| Variable | Default | Purpose |
+| 變數 | 預設值 | 用途 |
 |---|---|---|
-| `HOST` / `PORT` | `127.0.0.1` / `8445` | Listen address (image: `0.0.0.0`) |
-| `DATA_DIR` / `WEB_DIR` / `ENGINES_DIR` | `data` / `web` / `engines` | Paths |
-| `JOB_BIN` | `dart run bin/job.dart` | Job executable |
-| `WENKU8_COOKIE` | unset | Optional; not needed for downloads |
-| `UPSTREAM_VERSION` / `UPSTREAM_VERSION_FILE` | from image | Pinned upstream tag shown in the UI |
-| `UPSTREAM_CHECK` | on | `0` disables the daily upstream tag check |
-| `OPENCC_BIN` | `opencc` | OpenCC CLI |
-| `APP_UPDATE_URL` | GitHub `releases/latest` | Windows build: release feed of the update check (tests) |
+| `HOST` / `PORT` | `127.0.0.1` / `8445` | 監聽位址（映像檔：`0.0.0.0`） |
+| `DATA_DIR` / `WEB_DIR` / `ENGINES_DIR` | `data` / `web` / `engines` | 路徑 |
+| `JOB_BIN` | `dart run bin/job.dart` | 下載工作執行檔 |
+| `WENKU8_COOKIE` | 未設定 | 選用；下載不需要 |
+| `UPSTREAM_VERSION` / `UPSTREAM_VERSION_FILE` | 由映像檔提供 | 介面顯示的上游鎖定版本 |
+| `UPSTREAM_CHECK` | 開啟 | 設為 `0` 停用每日上游版本檢查 |
+| `OPENCC_BIN` | `opencc` | OpenCC 指令 |
+| `APP_UPDATE_URL` | GitHub `releases/latest` | Windows 版：更新檢查讀取的發布資訊網址（測試用） |
 
-The Windows folder changes these defaults ([Windows build](#windows-build)).
+Windows 資料夾會改變這些預設值（見 [Windows 版建置](#windows-版建置)）。
 
-## Windows build
+## Windows 版建置
 
-`scripts/build-windows.ps1` (PowerShell 5.1 or later, on Windows with the Dart SDK, the .NET SDK 8 or later, Python 3.13 and git on `PATH`) writes `dist\lightnovel-epub-hub\` and `dist\lightnovel-epub-hub-<version>-windows-x64.zip`. It compiles the server, job and bilinovel engine, builds the app window from `packaging/windows/app/` (NuGet restore in locked mode against `packages.lock.json`), fetches the pinned wenku8 upstream and installs its wheels into an embeddable Python, and adds OpenCC with the Microsoft C++ runtime DLLs it needs (`-VcRuntimeDir` names a folder that holds them; otherwise the newest of Visual Studio's redistributable folders and `System32`). The DLLs must carry Microsoft's signature and be at least as new as the toolset OpenCC was built with, read from `opencc.exe`; an older runtime makes OpenCC crash with an access violation. Python and OpenCC downloads are checked against pinned SHA-256 hashes and cached in `dist\cache\`.
+`scripts/build-windows.ps1`（PowerShell 5.1 以上，在 `PATH` 有 Dart SDK、.NET SDK 8 以上、Python 3.13 和 git 的 Windows 上執行）會產生 `dist\lightnovel-epub-hub\` 和 `dist\lightnovel-epub-hub-<version>-windows-x64.zip`。它編譯伺服器、job 和 bilinovel 引擎，從 `packaging/windows/app/` 建置應用程式視窗（NuGet 依 `packages.lock.json` 以鎖定模式還原），取得固定版本的 wenku8 上游並把套件裝進 embeddable Python，再加入 OpenCC 和它需要的 Microsoft C++ 執行階段 DLL（`-VcRuntimeDir` 指定放這些 DLL 的資料夾；沒指定時從 Visual Studio 的可轉散發資料夾和 `System32` 中取最新的版本）。這些 DLL 必須有 Microsoft 簽章，版本也不能比編譯 OpenCC 的工具組舊（從 `opencc.exe` 讀出）；版本太舊時 OpenCC 會因存取違規而崩潰。Python 和 OpenCC 的下載檔會比對固定的 SHA-256，並快取在 `dist\cache\`。
 
-The CI `windows` job runs the build, `dart test`, `bin\smoke.exe --offline` and `scripts\test-windows-update.ps1` (the built window exe as the updater, with the real `--apply-update` arguments, swapping and rolling back fabricated folders whose program is a stub; `-App` runs it against any build, e.g. in a Windows VM), and keeps the zip as an artifact for 14 days; a version tag also publishes it as a release (see [Releases](#releases)). `-Version` stamps that version into the app window's exe and the zip name; other builds say 0.0.0. The zip's entries use `/` as separators, and the script stops on a non-ASCII file name so every unzip tool shows the same names. Users start `lightnovel-epub-hub.exe`; `README.txt` covers SmartScreen, closing to the tray, the data folder, updating and removal. The window writes the server's output to `data\logs\server.log`, keeps its preferences in `data\window.json` and WebView2's profile in `data\webview\`. Starting at login is the per-user Run entry `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\lightnovel-epub-hub`, which starts the program with `--background` (tray only; the page loads when the window first opens). A library folder chosen in settings is stored in `data\library.json` (`{"dir": "D:\\輕小說"}`, plus `"moving"` while a move runs); without it the library is `data\library\`. When that folder is missing at start (an unplugged drive), the UI shows a banner and queued downloads wait, checking again every 30 s. `bin\server.exe` still runs alone in a console (it then opens the default browser), which helps when the window fails.
+CI 的 `windows` 工作會執行建置、`dart test`、`bin\smoke.exe --offline` 和 `scripts\test-windows-update.ps1`（以建置出的視窗 exe 當更新程式，用真實的 `--apply-update` 參數，對程式換成替身的假資料夾做換檔和回滾；`-App` 可以指定任何一個建置，例如在 Windows VM 裡），並把 zip 保留為 artifact 14 天；推送版本 tag 時還會把它發布成 release（見[發布版本](#發布版本)）。`-Version` 會把版本號寫進應用程式視窗的 exe 和 zip 檔名，其他建置則標示 0.0.0。zip 內的路徑以 `/` 分隔；遇到非 ASCII 的檔名時腳本會中止，讓每種解壓縮工具看到的檔名都一樣。使用者執行 `lightnovel-epub-hub.exe`；`README.txt` 說明 SmartScreen、縮到通知區域、資料資料夾、更新和移除。視窗把伺服器輸出寫到 `data\logs\server.log`，偏好存在 `data\window.json`，WebView2 的設定檔放在 `data\webview\`。登入時自動啟動是使用者層級的 Run 項目 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\lightnovel-epub-hub`，以 `--background` 啟動程式（只有通知區域圖示，第一次開啟視窗時才載入網頁）。在設定裡選的書庫資料夾記在 `data\library.json`（`{"dir": "D:\\輕小說"}`，搬移期間另有 `"moving"`）；沒有這個檔案時，書庫在 `data\library\`。啟動時那個資料夾不存在（例如外接硬碟沒接上），介面會顯示橫幅，佇列中的下載會等待，每 30 秒再檢查一次。`bin\server.exe` 仍可單獨在主控台執行（這時會開啟預設瀏覽器），視窗出問題時可以用來排查。
 
-The build writes `VERSION` (0.0.0 without `-Version`). The window offers one-click updates from the latest release: daily check (settings can turn it off), download and SHA-256 check by the server, install and restart by the window, rollback when the new version does not start ([architecture](architecture.md#behavior-worth-knowing) has the mechanism). A 0.0.0 build checks only when asked, and a folder the user cannot write (Program Files) gets the release page instead. `APP_UPDATE_URL` points the check at another feed in the GitHub API's release format, for testing. v0.1.0 has no updater; users replace it by hand once. Fixes to the updater (`Updater.cs`) and to the log kept on rollback reach users one release late, since the version being replaced runs them. After a rollback, `data\logs\update.log` and `server.prev.log` hold the failed version's story. `README.txt` tells users how to recover from an update cut short (unzip the release over the folder, keeping `data\`) and how to restore `data\update\app.db.bak`.
+建置會寫入 `VERSION`（沒有 `-Version` 時是 0.0.0）。視窗提供從最新 release 一鍵更新：每天檢查（設定裡可以關閉），由伺服器下載並核對 SHA-256，由視窗安裝並重新啟動，新版沒有正常啟動就還原（機制見[架構](architecture.md#需要知道的行為)）。0.0.0 的建置只在使用者要求時檢查；使用者無法寫入的資料夾（Program Files）改為提供下載頁。`APP_UPDATE_URL` 可以讓檢查改讀另一個 GitHub API 格式的發布資訊，供測試使用。v0.1.0 沒有更新程式，使用者要手動換掉一次。更新程式（`Updater.cs`）和回滾時保留記錄的修正，要晚一個版本才對使用者生效，因為執行它們的是被換掉的那個版本。還原之後，`data\logs\update.log` 和 `server.prev.log` 留有失敗那個版本的紀錄。`README.txt` 說明更新中斷時怎麼復原（把 release 解壓縮後覆蓋到資料夾，保留 `data\`），以及怎麼還原 `data\update\app.db.bak`。
 
-Inside the folder the configuration below defaults to the folder's own `data\`, `web\`, `engines\`, `bin\job.exe` and `opencc\`; `HOST` is always `127.0.0.1`, a request whose `Host` header names anything else gets 403, and the upstream check is off. Environment variables still override the paths.
+在資料夾內，上表的設定預設改用資料夾自己的 `data\`、`web\`、`engines\`、`bin\job.exe` 和 `opencc\`；`HOST` 固定為 `127.0.0.1`，`Host` 標頭不是本機名稱的請求回 403，上游版本檢查關閉。環境變數仍可覆寫路徑。
 
-## Releases
+## 發布版本
 
-Versions are `vMAJOR.MINOR.PATCH`, 0.x while the project is in development. Tag a commit on `main` whose CI passed with an annotated tag; its message becomes the release notes. Then push the tag:
+版本號格式是 `vMAJOR.MINOR.PATCH`，開發階段用 0.x。在 `main` 上挑一個 CI 通過的提交，打一個 annotated tag，tag 的訊息就是 release notes。接著推送這個 tag：
 
 ```bash
 git tag -a v0.1.0 -F notes.md
 git push origin v0.1.0
 ```
 
-CI runs every check on the tag, builds the Windows zip with that version, and the `release` job publishes a GitHub release with the zip. Installed Windows copies find it through `releases/latest` and verify the zip against the `digest` GitHub lists for the asset, so never replace a published asset by hand; publish a new version instead. The release notes are shown in the update dialog. A lightweight tag (no message) fails the job. That tag message is the project's changelog: there is no `CHANGELOG` file, so write it for readers of the release page. The zip is named after the version (`lightnovel-epub-hub-0.1.0-windows-x64.zip`); `https://github.com/ACaccel/lightnovel-epub-hub/releases/latest` always opens the newest release. To redo a failed release, delete the release and the tag on GitHub, fix the cause, and tag again. The Docker deploy is unaffected: it builds from the checkout.
+CI 會對這個 tag 跑完所有檢查，用這個版本號建置 Windows zip，再由 `release` 工作發布一個附上 zip 的 GitHub release。沒有訊息的 lightweight tag 會讓這個工作失敗。這則 tag 訊息就是專案的變更記錄：沒有 `CHANGELOG` 檔，所以要寫給看 release 頁面的人讀，並用繁體中文撰寫。zip 檔名帶有版本號（`lightnovel-epub-hub-0.1.0-windows-x64.zip`）；`https://github.com/ACaccel/lightnovel-epub-hub/releases/latest` 永遠開啟最新的 release。發布失敗時，先在 GitHub 刪掉該 release 和 tag，修正原因後再打一次 tag。Docker 部署不受影響，它是從工作目錄建置的。已安裝的 Windows 版透過 `releases/latest` 找到新版，並用 GitHub 為檔案列出的 `digest` 核對 zip，所以不要手動替換已發布的檔案，請改發布新版本。發布說明會顯示在更新對話框裡。
 
-## Pinned inputs
+## 固定的輸入
 
-Builds use only inputs that are pinned, so a rebuild gives the same result:
+建置只使用已固定的輸入，所以重建的結果相同：
 
-| Input | Where | Refresh |
+| 輸入 | 位置 | 更新方式 |
 |---|---|---|
-| GitHub Actions | `uses:` lines in `ci.yml`: a full commit SHA, the version in the trailing comment | `gh api repos/<owner>/<repo>/commits/<tag> --jq .sha`, then replace both |
-| Dart base image | `Dockerfile` and `docker/dev.Dockerfile`: the same `dart:stable@sha256:...`; `update.sh` refuses to run when they differ | pull `dart:stable`, copy the new digest into both |
-| Dart for Windows CI | `sdk:` of `setup-dart` in the `windows` job (3.14.2, the version of the image above); `pubspec.yaml` only sets the floor (`^3.11.0`) | move it with the Dart image |
-| Dart packages | `pubspec.lock`; CI, the image and the Windows build run `dart pub get --enforce-lockfile` and fail instead of re-resolving | `dart pub get` in the toolchain image, then regenerate the [notices](#third-party-notices) |
-| Python packages | `engines/wenku8/requirements.txt`: versions with SHA-256 hashes of the Linux (x86_64, aarch64) and Windows wheels; pip runs with `--require-hashes` and wheels only | keep the versions; to change one, hash its wheels for every platform (`pip download --no-deps --only-binary=:all:` per platform, then `sha256sum`) |
-| Debian base image, Python and OpenCC for Windows | digest in `Dockerfile`; version and SHA-256 in `build-windows.ps1` | change the digest or the version and hash together |
+| GitHub Actions | `ci.yml` 的 `uses:`：完整 commit SHA，版本寫在行尾註解 | `gh api repos/<owner>/<repo>/commits/<tag> --jq .sha`，兩處一起換 |
+| Dart 基底映像檔 | `Dockerfile` 與 `docker/dev.Dockerfile`：同一個 `dart:stable@sha256:...`；兩者不同時 `update.sh` 拒絕執行 | 拉新的 `dart:stable`，把新 digest 填進兩處 |
+| Windows CI 的 Dart | `windows` 工作裡 `setup-dart` 的 `sdk:`（3.14.2，與上述映像檔同版）；`pubspec.yaml` 只設下限（`^3.11.0`） | 隨 Dart 映像檔一起換 |
+| Dart 套件 | `pubspec.lock`；CI、映像檔與 Windows 建置都執行 `dart pub get --enforce-lockfile`，鎖定檔不符就失敗，不會重新解析 | 在工具鏈映像檔執行 `dart pub get`，再重新產生[第三方聲明](#第三方聲明) |
+| Python 套件 | `engines/wenku8/requirements.txt`：版本加上 Linux（x86_64、aarch64）與 Windows wheel 的 SHA-256；pip 以 `--require-hashes` 且只裝 wheel | 版本不動；要改版本時，替每個平台的 wheel 算雜湊（各平台執行 `pip download --no-deps --only-binary=:all:`，再 `sha256sum`） |
+| Debian 基底映像檔、Windows 的 Python 與 OpenCC | `Dockerfile` 的 digest；`build-windows.ps1` 的版本與 SHA-256 | digest 或版本與雜湊一起改 |
 
-Dependabot is not used because it opens pull requests on its own; refresh the pins by hand when a security notice or a needed feature calls for it. CI cancels a run when a newer push to the same ref starts; tag runs are never cancelled, since they publish the release.
+不使用 Dependabot，因為它會自行開 pull request；有安全公告或需要新功能時，再手動更新。CI 在同一個 ref 有較新的 push 時，會取消進行中的執行；tag 的執行不會被取消，因為它負責發布。
 
-## Third-party notices
+## 第三方聲明
 
-`THIRD_PARTY_NOTICES` lists the third-party software that ships and its license texts. The image carries it as `/app/THIRD_PARTY_NOTICES` and the Windows zip in its root (`scripts/build-windows.ps1` copies it). The section between the `DART PACKAGES` markers comes from `pubspec.lock`: after changing the lock file, run `scripts/third-party-notices.sh` (it uses the toolchain image `lightnovel-epub-hub-dev`, see [AGENTS.md](../AGENTS.md)) and commit the result. The rest is written by hand: when the engine requirements, an engine upstream, the OpenCC or Python version in `build-windows.ps1`, the WebView2 package or the vendored opencc-js change, update the matching block with the license text of that release.
+`THIRD_PARTY_NOTICES` 列出隨附的第三方軟體與授權全文。映像檔把它放在 `/app/THIRD_PARTY_NOTICES`，Windows zip 放在根目錄（`scripts/build-windows.ps1` 負責複製）。`DART PACKAGES` 標記之間的段落由 `pubspec.lock` 產生：鎖定檔變動後，執行 `scripts/third-party-notices.sh`（使用工具鏈映像檔 `lightnovel-epub-hub-dev`，見 [AGENTS.md](../AGENTS.md)）並提交結果。其餘內容手寫：引擎的 requirements、引擎上游、`build-windows.ps1` 裡的 OpenCC 或 Python 版本、WebView2 套件、內附的 opencc-js 有變動時，依該版本的授權文字更新對應區塊。
 
-## Monitoring
+## 監控
 
-LCM, the owner's own host manager, monitors the service as `lightnovel-epub-hub` by polling `/api/status`, which returns `indexes`, `sources`, `engines`, `upstream`, `health`, `settings`, `counts` and `bundle` (false for the service; the Windows build adds `library`). `health` holds, per source, `ok`, `since`, `reason` and `checkedAt` ([architecture.md](architecture.md) says how it is judged). The endpoint answers 200 even when a source fails: LCM judges the status code only, and restarting the service cannot fix a site. The UI shows a banner for a failing source and for a newer upstream tag. Job logs are in `data/jobs/<id>/`.
+LCM（作者自己的主機管理工具）以 `lightnovel-epub-hub` 為名，輪詢 `/api/status` 來監控服務；該端點回傳 `indexes`、`sources`、`engines`、`upstream`、`health`、`settings`、`counts` 和 `bundle`（服務版為 false；Windows 版另有 `library`）。`health` 列出每個來源的 `ok`、`since`、`reason` 和 `checkedAt`（判定方式見 [architecture.md](architecture.md)）。來源故障時這個端點仍回 200：LCM 只看回應代碼，而重啟服務修不好網站。來源故障或有較新的上游版本時，介面會顯示橫幅。下載工作紀錄在 `data/jobs/<id>/`。
 
-## Updating engines
+## 升級引擎
 
 ```bash
-scripts/update.sh bilinovel v0.2.53   # or: scripts/update.sh wenku8 <commit>
+scripts/update.sh bilinovel v0.2.53   # 或：scripts/update.sh wenku8 <commit>
 git push
 ```
 
-The Python engine's ref must be the full 40-hex commit. `update.sh` pins the new ref, builds a candidate, runs the smoke test, and only then swaps the running service (steps 3 to 5 above) and commits the pin. A Dart engine bump also runs `dart analyze` and `dart test` in the toolchain image first. The swap restarts the service, so the script stops while `/api/jobs` lists a running download (queued and paused ones survive the restart); wait for it or pass `--force` (`scripts/update.sh --force <engine> <ref>`). `JOBS_URL` points the check at another address. If a step fails it restores the pin and leaves the service alone. If upstream changed its API, fix only that engine's adapter ([engines.md](engines.md)).
+Python 引擎的 ref 必須是完整的 40 位十六進位 commit。`update.sh` 會鎖定新版本、建置候選映像檔、跑 smoke test，通過後才切換執行中的服務（上述步驟 3 到 5）並 commit 鎖定結果。Dart 引擎升級時，還會先在工具鏈映像檔裡執行 `dart analyze` 和 `dart test`。切換會重啟服務，所以 `/api/jobs` 列出執行中的下載時，腳本會停下來（排隊和暫停的下載重啟後會保留）；請等它完成，或加上 `--force`（`scripts/update.sh --force <engine> <ref>`）。`JOBS_URL` 可指定其他檢查位址。任何一步失敗，就還原鎖定並保持服務不動。上游改了介面時，只改該引擎的轉接程式（[engines.md](engines.md)）。
 
-## Recovery
+## 復原
 
-`scripts/rollback.sh` points `lightnovel-epub-hub:current` back at `:previous` and restarts without building. The image it replaces is kept as `:rolled-back`. The pin commit made by `update.sh` stays; `git revert` it if that upstream version should not be retried. Rollback does not touch `data/`.
+`scripts/rollback.sh` 把 `lightnovel-epub-hub:current` 指回 `:previous`，不建置直接重啟。被取代的映像檔保留為 `:rolled-back`。`update.sh` 產生的鎖定 commit 會留著；若不想再試那個上游版本，用 `git revert` 還原。復原不會動 `data/`。
 
-## Uninstall
+## 移除
 
 ```bash
 sudo tailscale serve --https=8445 off
-lcm resource retire lightnovel-epub-hub --reason uninstall --confirm lightnovel-epub-hub  # deregisters it from the owner's host manager (LCM); skip it elsewhere
+lcm resource retire lightnovel-epub-hub --reason uninstall --confirm lightnovel-epub-hub  # 從作者自己的主機管理工具（LCM）取消註冊；其他環境略過這行
 docker compose down --rmi all
 docker image rm lightnovel-epub-hub-dev lightnovel-epub-hub:previous 2>/dev/null
-rm -rf ~/lightnovel-epub-hub   # includes downloaded EPUBs
+rm -rf ~/lightnovel-epub-hub   # 包含已下載的 EPUB
 ```

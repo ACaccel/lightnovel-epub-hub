@@ -1,5 +1,5 @@
-# Builds the portable Windows folder and zip (docs/operations.md, "Windows
-# build"). Run on Windows from the repository root with the Dart SDK, the
+# Builds the portable Windows folder and zip (docs/operations.md,
+# "Windows 版建置"). Run on Windows from the repository root with the Dart SDK, the
 # .NET SDK (8 or later), Python 3.13 and git on PATH:
 #   powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1
 # Output: dist\lightnovel-epub-hub\ and

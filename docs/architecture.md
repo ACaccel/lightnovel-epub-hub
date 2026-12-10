@@ -1,96 +1,96 @@
-# Architecture
+# 架構
 
-English | [繁體中文](zh-TW/architecture.md) | [简体中文](zh-CN/architecture.md)
+繁體中文 | [简体中文](zh-CN/architecture.md)
 
-lightnovel-epub-hub is one Dart server process with a SQLite database, a static web UI, and download engines that run as child processes. It searches a local index of two sites (bilinovel, wenku8), compares their editions volume by volume, and downloads EPUBs into a library split by script (繁體, 简体). Setup is in [README.md](../README.md), running it in [operations.md](operations.md), the engine protocol in [engines.md](engines.md), and why these upstream tools in [sources.md](sources.md).
+lightnovel-epub-hub 是一個 Dart 伺服器行程，搭配 SQLite 資料庫、靜態網頁介面，以及以子行程執行的下載引擎。它搜尋兩個網站（bilinovel、wenku8）的本機索引，逐卷比較兩站的版本，並把 EPUB 下載到依字形分開的書庫（繁體、简体）。安裝見 [README.md](../README.md)，執行維運見 [operations.md](operations.md)，引擎協定見 [engines.md](engines.md)，選用這些上游工具的原因見 [sources.md](sources.md)。
 
-## Components
+## 元件
 
-| Component | Where | Role |
+| 元件 | 位置 | 職責 |
 |---|---|---|
-| Server | `bin/server.dart`, `lib/web/` | JSON API, OPDS catalog (`opds.dart`, one per script root), static files, hourly scheduler. One isolate, one SQLite connection (`lib/db.dart`). |
-| Job process | `bin/job.dart`, `lib/jobs/` | One download. The server starts it per job and talks to it through a JSON input file and tagged stdout lines (`job_protocol.dart`). |
-| Engines | `engines/<id>/`, `lib/engines/` | One upstream tool each, behind a CLI protocol ([engines.md](engines.md)). `lib/engines/` holds the manifest, registry and subprocess client. |
-| Upstream adapters | `lib/upstream/adapter.dart`, `engines/wenku8/adapter.py` | The only code that touches upstream tools. |
-| Catalog | `lib/catalog/` | Per-source indexers, normalization, search, cross-source matching and volume alignment. |
-| Probe | `lib/probe/` | Samples volumes before download through the engines' `inspect` command, with a cache. |
-| Post-processing | `lib/epub/` | Turns raw engine EPUBs into the final file, for every source. |
-| Library | `lib/library/` | Folder layout per script, file placement, script conversion, and the library folder's location (movable in the Windows build). |
-| Export and import | `lib/transfer/` | One ZIP with a database snapshot and optionally the library files; an import replaces the rows and merges the files. |
-| Follow and update checks | `lib/follow/`, `lib/update/` | New or changed volumes of followed works; upstream tag check; the Windows build's own update (`app_update.dart`). |
-| Web UI | `web/` | Plain JS, no build step. `?mock` runs it without a backend. |
-| Windows bundle | `lib/bundle.dart`, `scripts/build-windows.ps1`, `packaging/windows/` | A portable folder with compiled executables, an embedded Python for wenku8 and OpenCC. When `bin\job.exe` sits beside the server, paths default to the folder and the bind is forced to loopback. The app window (`packaging/windows/app/`, C#) starts `bin\server.exe --shell` without a console, shows the UI in WebView2 and keeps a tray icon; closing stdin stops the server, and a job object ends the server and its downloads if the window dies. `/api/status` reports `bundle`, and the UI hides the reader catalog there; in the window, library files open in place and the settings pick the library folder. |
+| 伺服器 | `bin/server.dart`、`lib/web/` | JSON API、OPDS 書目（`opds.dart`，每個字形根目錄一份）、靜態檔案、每小時排程。單一 isolate、單一 SQLite 連線（`lib/db.dart`）。 |
+| 下載行程 | `bin/job.dart`、`lib/jobs/` | 一次下載。伺服器為每個工作啟動一個，透過 JSON 輸入檔和 stdout 標記行溝通（`job_protocol.dart`）。 |
+| 引擎 | `engines/<id>/`、`lib/engines/` | 每個引擎包裝一個上游工具，使用命令列協定（[engines.md](engines.md)）。`lib/engines/` 放設定檔解析、登錄表和子行程用戶端。 |
+| 上游轉接程式 | `lib/upstream/adapter.dart`、`engines/wenku8/adapter.py` | 唯一接觸上游工具的程式碼。 |
+| 書目 | `lib/catalog/` | 各來源的索引器、正規化、搜尋、跨來源作品比對和分卷對齊。 |
+| 探查 | `lib/probe/` | 下載前透過引擎的 `inspect` 指令抽查分卷，並有快取。 |
+| 後處理 | `lib/epub/` | 把引擎產出的原始 EPUB 變成最終檔案，所有來源都走這裡。 |
+| 書庫 | `lib/library/` | 依字形的資料夾配置、檔案位置、繁簡轉換，以及書庫資料夾的位置（Windows 版可以搬移）。 |
+| 匯出與匯入 | `lib/transfer/` | 一個 ZIP 裝資料庫快照，可選擇加上書庫檔案；匯入時取代資料列並合併檔案。 |
+| 追蹤與更新檢查 | `lib/follow/`、`lib/update/` | 追蹤作品的新卷或變動；上游版本檢查；Windows 版自身的更新（`app_update.dart`）。 |
+| 網頁介面 | `web/` | 純 JS，無建置步驟。加上 `?mock` 可不啟動後端。 |
+| Windows 版 | `lib/bundle.dart`、`scripts/build-windows.ps1`、`packaging/windows/` | 免安裝資料夾，內含編譯好的執行檔、wenku8 用的內嵌 Python 和 OpenCC。伺服器旁邊有 `bin\job.exe` 時，路徑預設在資料夾內，並強制綁定回環位址。應用程式視窗（`packaging/windows/app/`，C#）以 `bin\server.exe --shell` 在背景啟動伺服器，用 WebView2 顯示介面，並放一個通知區域圖示；關閉 stdin 會停止伺服器，視窗意外結束時，job object 會結束伺服器和它的下載行程。`/api/status` 回報 `bundle`，介面在這個版本隱藏閱讀器書目；在視窗裡，書庫檔案直接開啟，設定可以選擇書庫資料夾。 |
 
-## Data flow
+## 資料流
 
-1. **Index.** Each source has an indexer. bilinovel listing pages are crawled; wenku8 book pages are probed one id at a time. Both write to the `books` table, and search reads only that table, because the sites' own search needs a captcha or login.
-2. **Book page.** `works.dart` groups books of both sources into one work (title and author matching, manual `work_links`) and aligns their volumes (subtitle first, then number, manual `volume_links`). Lookups for each source run in parallel with a time limit (`lib/web/settle.dart`), so a slow source shows as loading instead of blocking the page.
-3. **Probe.** Opening a book queues its volumes for `inspect`. The result (edition, illustration count, dead images) is cached in `probes`, and `recommendSource` in `lib/sources/preference.dart` picks a source per volume.
-4. **Job.** A download is a row in `jobs`. `JobRunner` runs one job per source at a time, each in its own `bin/job.dart` process, which drives the engine's `download` command.
-5. **Post-processing.** The job process rewrites every EPUB with `lib/epub/`: script conversion with OpenCC, language and media types, layout, cover, quality analysis, file name.
-6. **Placement.** The server stores the file under `library/<script>/<book>/` and records it in `downloads`. A re-download with the same source, edition and volumes replaces its file; any other file keeps its place and gets `［edition・source］` added to its name. Script conversion later adds a copy in the other script root without contacting the site.
+1. **建索引。** 每個來源有一個索引器。bilinovel 爬列表頁；wenku8 逐一探測書籍頁。兩者都寫入 `books` 資料表，搜尋只讀這張表，因為兩站內建的搜尋需要驗證碼或登入。
+2. **書籍頁。** `works.dart` 把兩個來源的書歸成一部作品（書名與作者比對，加上手動 `work_links`），並對齊分卷（先副標題，再卷號，加上手動 `volume_links`）。各來源的查詢並行執行並有時間上限（`lib/web/settle.dart`），所以較慢的來源顯示為讀取中，不會卡住整頁。
+3. **探查。** 打開書籍會把它的分卷排入 `inspect`。結果（版本、插圖數、壞圖）快取在 `probes`，再由 `lib/sources/preference.dart` 的 `recommendSource` 為每一卷選出建議來源。
+4. **下載工作。** 一次下載是 `jobs` 裡的一列。`JobRunner` 每個來源同時只跑一個工作，每個工作各在自己的 `bin/job.dart` 行程中驅動引擎的 `download` 指令。
+5. **後處理。** 下載行程用 `lib/epub/` 改寫每個 EPUB：OpenCC 繁簡轉換、語言與媒體類型、排版、封面、品質分析、檔名。
+6. **放置。** 伺服器把檔案存到 `library/<script>/<book>/` 並記錄在 `downloads`。來源、版本和分卷都相同的重新下載會取代原檔；其他檔案保留原位，檔名加上「［版本・來源］」。之後的繁簡轉換會在另一個字形根目錄新增副本，不需連回網站。
 
-## Behavior worth knowing
+## 需要知道的行為
 
-- A job interrupted by a restart resumes with the volumes not stored yet. A merged job (all volumes in one file) starts over.
-- Pausing a job ends its process the same way; it keeps its queue place and waits until resumed. Pausing all holds the queue (`jobs.paused` in `kv`) and returns running jobs to its head. Both outlast a restart.
-- App update (Windows window only): the server checks `releases/latest` daily, downloads the zip, checks the SHA-256 GitHub publishes and unpacks it to `data\update\staged\`. Applying pauses the queue, backs up `app.db` and prints `update-ready <folder>`; the window copies its exe to `data\update\updater\` and quits, and that copy swaps every top-level entry except `data\` (old ones go to `data\update\previous\`), starts the new version and waits up to 2 min for it to signal `Local\lightnovel-epub-hub-updated` when its server is ready; a tray icon shows meanwhile. Otherwise it puts the old files back, removes the new version's `-wal`/`-shm` and then restores the database, and starts the old version with `--update-failed <version>`. The next start resumes the queue the update paused; if the backup fails (a full disk), apply resumes it at once. The backup `data\update\app.db.bak` stays until the next update; the rest of `data\update\` is removed 10 min after a start. Each window start keeps the previous server log as `server.prev.log`, so a rollback keeps the failed version's log. Log: `data\logs\update.log`.
-- Probes run one process per source at a time, sources in parallel. A book's probing pauses when its page stops polling for 30 s. A rate limit pauses the source (2 min, doubling up to 32 min) and keeps its volumes queued. While a book page looks up a source, that source starts no new probe batch, since the sites rate-limit per address.
-- Source health (`lib/health/`): once a day each source's engine fetches a known book, retried once after 2 min. Downloads, probes and catalog runs also report their outcome: 5 failures within 24 h with no success in between mark the source failing, and any success clears it. A failing source is checked every hour. Rate limits never count. The state is in `kv` and shown in the UI and in `/api/status`.
-- Catalogs: both sources are checked daily and read in full weekly. bilinovel listing pages are crawled at 6 s per page (daily until a page has nothing new, resuming after a failed run), plus the Web轻小说 listing to mark web versions. wenku8 lists books only to logged-in users, so its ids are probed one at a time; daily only ids past the highest known one, and a book found missing is deleted only when a pass a day or more later finds it missing again.
-- Works match by normalized title (Japanese kanji forms and Traditional folded to Simplified; a trailing bracket counts as an alias unless it names a sequel, side story or collection), or by the same author with one title containing the other. A match must be each book's best candidate seen from both sides, so a web version listed as a book of its own never matches the 文庫 one.
-- Volumes align by subtitle first (allowing small translation differences), then by number. When several subtitle pairs contradict the numbers, the sources number the work differently and the remaining volumes are left for a manual volume link.
+- 服務重啟而中斷的下載工作，只會重下還沒存好的卷；合併成單一檔案的工作則整本重下。
+- 暫停工作也是這樣結束它的行程；工作保留佇列位置，等到繼續才再執行。全部暫停會停住整個佇列（`kv` 的 `jobs.paused`），並把執行中的工作放回隊首。兩者在重啟後都仍有效。
+- 軟體更新（只在 Windows 應用程式視窗）：伺服器每天查詢 `releases/latest`，下載 zip，核對 GitHub 公布的 SHA-256，解壓到 `data\update\staged\`。套用時暫停佇列、備份 `app.db`，並輸出 `update-ready <資料夾>`；視窗把自己的 exe 複製到 `data\update\updater\` 後結束，由這份複本替換 `data\` 以外的每個最上層項目（舊的移到 `data\update\previous\`），啟動新版，並最多等 2 分鐘讓新版在伺服器就緒後設定 `Local\lightnovel-epub-hub-updated`，這段期間通知區域會顯示圖示。等不到就放回舊檔案，先刪除新版的 `-wal`/`-shm` 再還原資料庫，然後以 `--update-failed <版本>` 啟動舊版。下次啟動會讓被更新暫停的佇列繼續；備份失敗（例如磁碟已滿）時，套用會立刻讓佇列繼續。備份 `data\update\app.db.bak` 保留到下一次更新；`data\update\` 裡的其他東西在啟動 10 分鐘後刪除。視窗每次啟動都把上一次的伺服器記錄保留為 `server.prev.log`，所以回滾後仍留有失敗版本的記錄。記錄：`data\logs\update.log`。
+- 探查每個來源同時一個行程，來源之間並行。書籍頁停止輪詢 30 秒後，該書的探查就暫停。遇到網站限制請求頻率時，該來源暫停（2 分鐘，連續發生時加倍，最多 32 分鐘），排隊的卷保留。網站依 IP 限制請求頻率，所以書籍頁查詢某個來源時，該來源不會開始新的探查批次。
+- 來源狀態（`lib/health/`）：每個來源的引擎每天讀一本已知的書，失敗時 2 分鐘後重試一次。下載、探查和書目更新也會回報結果：24 小時內連續失敗 5 次（中間沒有成功）就標為故障，之後任何一次成功就解除。故障中的來源每小時再檢查一次。請求頻率限制不算失敗。狀態存在 `kv`，顯示在介面和 `/api/status`。
+- 書目：兩個來源都每天檢查、每週完整重讀一次。嗶哩爬列表頁（每頁 6 秒；每天讀到沒有新變動的頁為止，中途失敗會從斷點續讀），另外重讀「Web轻小说」分類列表來標記 web 版。輕庫只對登入使用者提供書單，所以逐一探測書號；每天只查比已知最大書號更新的書號，書不見時，要隔一天以上的下一輪再次確認不見才刪除。
+- 作品比對依正規化書名（日文漢字與繁體都轉成簡體；書名結尾的括號視為別名，但標示續集、外傳或短篇集的括號保留）；對不上時，作者相同且其中一個書名包含另一個也算同一部。兩本書必須互相是對方的最佳候選，所以單獨成書的 web 版不會和文庫版配對。
+- 分卷先依副標題對齊（容許少量譯名差異），再依卷號。若有數組副標題配對和卷號矛盾，代表兩站編號方式不同，其餘分卷留給手動卷連結。
 
-## Constraints
+## 限制
 
-- Both sites rate-limit per address and wenku8 sits behind Cloudflare, so the engines' pacing and the probe rules above are limits, not tuning.
-- Tests never hit the network; engine fixtures are checked by each engine's `selftest`.
-- The image runs read-only as UID 1000 with only `/data` and `/tmp` writable.
-- The web UI's Content-Security-Policy (`lib/web/static_files.dart`) allows only same-origin scripts, styles and requests, and `data:` images: no inline scripts, event-handler attributes or `style` attributes; app.js sets styles through the CSSOM.
-- The same code runs on Linux and Windows. Platform differences stay in the engine manifest (`command_windows`), `lib/bundle.dart` and `lib/jobs/process_tree.dart` (Windows has no SIGTERM, so a cancel ends the process tree with `taskkill`).
-- The server is single-isolate and shares one SQLite connection. Anything that blocks for long belongs in a child process.
-- The book side panel never resizes or reflows the page: content shifts left to clear it (`body.has-panel` in `web/app.css`), and library covers open the panel instead of expanding in the grid, which split rows and shrank covers.
+- 兩站都依 IP 限制請求頻率，wenku8 又在 Cloudflare 後面，所以引擎的節奏和上述探查規則是限制，不是可以隨意調整的參數。
+- 測試不連網；引擎的測試資料由各引擎的 `selftest` 檢查。
+- 映像檔以 UID 1000 唯讀執行，只有 `/data` 和 `/tmp` 可寫。
+- Web UI 的 Content-Security-Policy（`lib/web/static_files.dart`）只允許同源的 script、樣式和請求，以及 `data:` 圖片：不能有 inline script、事件處理屬性或 `style` 屬性，app.js 透過 CSSOM 設定樣式。
+- 同一份程式碼在 Linux 和 Windows 上執行。平台差異只放在引擎 manifest（`command_windows`）、`lib/bundle.dart` 和 `lib/jobs/process_tree.dart`（Windows 沒有 SIGTERM，取消工作時用 `taskkill` 結束整個行程樹）。
+- 伺服器是單一 isolate，共用一條 SQLite 連線。會長時間阻塞的工作要放進子行程。
+- 書籍側邊面板不縮放、不重排頁面：內容向左移動讓出位置（`web/app.css` 的 `body.has-panel`），書庫封面改為開啟面板而不是在網格內展開，因為展開會拆開整列並縮小封面。
 
-## Key Decisions
+## 關鍵決策
 
-**Each engine is a separate process behind one CLI protocol.**
-Upstream tools bring their own language, dependencies and failure modes; a process boundary keeps them from the server and from each other, and a new source adds a directory. Rejected: linking upstream libraries into the server.
+**每個引擎是獨立行程，使用同一套命令列協定。**
+上游工具各有自己的語言、相依套件和失敗方式；行程邊界讓它們不影響伺服器，也不互相影響，新增來源只需新增一個目錄。放棄的方案：把上游函式庫連結進伺服器。
 
-**Never patch upstream; couple only in `lib/upstream/adapter.dart` and `engines/wenku8/adapter.py`.**
-Patches rot with every upstream release and make `scripts/update.sh` unsafe. Upstream quirks are fixed in the adapter or in `lib/epub/`. Rejected: forking the tools.
+**不修改上游；只在 `lib/upstream/adapter.dart` 和 `engines/wenku8/adapter.py` 耦合。**
+修改會隨每次上游發行失效，也讓 `scripts/update.sh` 不再安全。上游的問題在轉接程式或 `lib/epub/` 解決。放棄的方案：fork 這些工具。
 
-**All post-processing lives in `lib/epub/`, for every source.**
-Engines return raw EPUBs, so layout, script, cover and quality behave the same whatever the source and survive an engine swap. Rejected: per-engine fixes.
+**所有後處理都在 `lib/epub/`，所有來源通用。**
+引擎只回傳原始 EPUB，所以排版、字形、封面和品質判斷不論來源都一致，換引擎也不受影響。放棄的方案：每個引擎各自修正。
 
-**Separate `繁體/` and `简体/` library roots, with names in each script.**
-A reader should see one script only, and file and folder names must read naturally in it. A book can exist in both. Rejected: one tree with a script suffix on files, which mixes scripts in every listing.
+**書庫分成 `繁體/` 和 `简体/` 兩個根目錄，名稱用各自的字形。**
+讀者只該看到一種字形，檔名和資料夾名在該字形下也要自然。同一本書可以兩邊都有。放棄的方案：單一目錄樹、檔名加字形後綴，每份清單都會混雜兩種字形。
 
-**SQLite holds all state; the library holds only EPUB files.**
-One file holds catalog, jobs, downloads, probes and settings, so the data directory is `app.db` plus `library/`, and one connection in one isolate avoids locking. Rejected: a server database, which needs another container for a personal service.
+**所有狀態存在 SQLite，書庫只放 EPUB 檔案。**
+單一檔案保存書目、工作、下載、探查和設定，所以資料目錄就是 `app.db` 加上 `library/`；單一 isolate 單一連線也免去鎖定問題。放棄的方案：伺服器型資料庫，個人服務還得多一個容器。
 
-**An import replaces the rows over the live connection instead of swapping `app.db`.**
-Every component holds the one shared connection, so copying the archive's rows in one transaction changes the data without a restart, which the Windows build has no supervisor for. An older-schema archive is migrated on its own copy first; a newer one is refused. Rejected: replacing the file and restarting the process.
+**匯入時透過執行中的連線取代資料列，不替換 `app.db` 檔案。**
+每個元件都握著同一個共用連線，所以在一個交易內複製匯出檔的資料列，不必重啟就能換掉資料；Windows 版沒有負責重啟的程式。較舊結構的匯出檔先在自己的副本上遷移，較新的則拒絕。放棄的方案：替換檔案後重啟行程。
 
-**Library paths in the database always use `/`.**
-`downloads` rows and library keys are built with `p.posix`, so an exported database and its ZIP entries work on both Linux and Windows; file system calls accept `/` on Windows too. Rejected: native separators, which make an export from one platform miss every file on the other.
+**資料庫裡的書庫路徑一律用 `/`。**
+`downloads` 的資料列和書庫鍵值都用 `p.posix` 組成，所以匯出的資料庫和 ZIP 內的路徑在 Linux 和 Windows 上都能用；Windows 的檔案系統呼叫也接受 `/`。放棄的方案：用各平台原生的分隔符號，在一個平台匯出後，到另一個平台會找不到任何檔案。
 
-**Windows ships as a portable folder, not an installer or a single executable.**
-Unzipping is the whole install: data stays in `data\` beside the program, nothing needs administrator rights, and removing the folder removes everything. wenku8 runs on the python.org embeddable Python, since antivirus products often flag PyInstaller executables. Rejected: an installer (needs signing and an uninstaller) and one self-extracting file (slower start, more false positives).
+**Windows 版以免安裝資料夾發布，不做安裝程式或單一執行檔。**
+解壓縮就是安裝：資料放在程式旁邊的 `data\`，不需要系統管理員權限，刪掉資料夾就全部移除。wenku8 使用 python.org 的 embeddable Python，因為防毒軟體常誤判 PyInstaller 打包的執行檔。放棄的方案：安裝程式（需要簽章和解除安裝程式），以及單一自解壓縮檔（啟動較慢、誤判更多）。
 
-**The Windows window is a small WebView2 host around the same web UI.**
-Users expect an app window with its own icon and a tray, while the UI stays one code base for Docker and Windows. The host targets .NET Framework 4.8, which Windows 10 and 11 include, and passes its preferences (`data\window.json`) to the settings dialog over WebView2 messages. Rejected: Edge app mode (Edge's icon, no tray, the server's lifetime separate from the window) and a native UI rewrite.
+**Windows 視窗是包住同一套網頁介面的小型 WebView2 程式。**
+使用者期待有自己圖示的應用程式視窗和系統匣，而介面在 Docker 和 Windows 上維持同一份程式碼。視窗主程式以 .NET Framework 4.8 為目標（Windows 10 和 11 內建），並把偏好設定（`data\window.json`）透過 WebView2 訊息交給設定對話框。放棄的方案：Edge app 模式（Edge 的圖示、沒有系統匣、伺服器的生命週期與視窗分開）和原生介面重寫。
 
-**Opening files and picking folders go through the window, never an HTTP endpoint.**
-The server has no login, and any website open in the user's browser can send requests to `127.0.0.1`, so an endpoint that opens files would let it start programs. The page asks the WebView2 host instead, which only answers pages from the server's address and opens only existing `.epub` files. Rejected: `/api/files/<id>/open`.
+**開啟檔案和選擇資料夾透過視窗程式，不做成 HTTP 端點。**
+伺服器沒有登入，使用者瀏覽器裡開著的任何網站都能對 `127.0.0.1` 送出請求，開檔的端點會讓它們能啟動程式。所以網頁改請 WebView2 外殼處理，外殼只回應來自伺服器網址的頁面，也只開啟存在的 `.epub` 檔案。放棄的方案：`/api/files/<id>/open`。
 
-**The API refuses requests that another website sends.**
-The service has no login and any page in the user's browser can reach `127.0.0.1`, so a request whose `Sec-Fetch-Site` is not `same-origin` or `none` gets 403 when it changes state or goes to `/api/`; a missing header passes, for scripts and older browsers. DNS rebinding makes such a page same-origin, so the Windows build also accepts only the `Host` `127.0.0.1`, `localhost` or `[::1]`; Docker sits behind tailscale's HTTPS, where a rebound name fails the certificate. Rejected: a CSRF token (state in every page for the same protection) and an `Origin` or `Host` allowlist in Docker (the address depends on the tailnet name).
+**API 拒絕其他網站送來的請求。**
+服務沒有登入機制，而使用者瀏覽器裡的任何網頁都能連到 `127.0.0.1`，所以 `Sec-Fetch-Site` 不是 `same-origin` 或 `none` 的請求，只要會改變狀態或送往 `/api/`，就回 403；沒有這個標頭的請求照常放行，方便腳本和舊版瀏覽器。DNS rebinding 能讓這種網頁變成同源，所以 Windows 版另外只接受 `127.0.0.1`、`localhost`、`[::1]` 的 `Host`；Docker 版經由 tailscale 的 HTTPS 存取，改指向的網域過不了憑證檢查。放棄的方案：CSRF token（每個頁面都要帶狀態，保護效果相同）、Docker 版的 `Origin` 或 `Host` 允許清單（位址取決於 tailnet 名稱）。
 
-**The Windows library folder is stored beside the database, and only recorded files move.**
-`data\library.json` names the user's chosen folder and stays out of `app.db`, so an export never points at a folder that exists only on this computer. The folder may hold other books, so moving, exporting and pruning touch only files `downloads` records; a move writes its target first, so a crash midway is undone at the next start. Targets in the program folder (except `data\`) and in `data\update`, `data\jobs` and `data\cache` are refused, since an update or cleanup deletes them. Rejected: a setting row in `kv`, and moving the whole folder tree.
+**Windows 版的書庫位置存在資料庫旁邊，只搬有記錄的檔案。**
+使用者選的資料夾記在 `data\library.json`，不放進 `app.db`，所以匯出檔帶到另一台電腦時，不會指向只存在這台電腦的資料夾。該資料夾可能有使用者自己的書，因此搬移、匯出和清理都只處理 `downloads` 有記錄的檔案；搬移先把目標寫進 `library.json`，所以搬到一半當掉，下次啟動會把檔案還原。目標在程式資料夾裡（`data\` 除外），或在 `data\update`、`data\jobs`、`data\cache` 裡時一律拒絕，因為更新或清理會刪掉它們。放棄的方案：存在 `kv` 的設定，以及搬移或列出整個資料夾。
 
-**The Windows build updates itself through a copy of the old version's window.**
-A running program cannot replace its own files, so the window copies its exe out and that copy swaps the folder and rolls back unless the new version signals ready; that copy is the version the user already runs, so its steps are the tested ones. The `--apply-update` arguments, the ready event and `VERSION` stay fixed across releases, and startup work before the ready signal (migrations, library layout moves) must finish well within the 2-minute start window. The zip is trusted through GitHub's HTTPS and its published SHA-256, since the build is unsigned. Rejected: a separate updater program (one more file to keep compatible) and an installer framework (needs signing).
+**Windows 版透過舊版視窗的複本更新自己。**
+Windows 上執行中的程式無法替換自己的檔案，所以視窗把自己的 exe 複製到資料夾外，由這個複本替換資料夾，新版沒有就緒就還原；它就是使用者正在用的版本，所以步驟都是測過的那一套。`--apply-update` 的參數、就緒事件和 `VERSION` 檔在各版本之間維持不變，而就緒訊號之前的啟動工作（遷移、書庫結構調整）必須在 2 分鐘的啟動時限內遠遠做完。建置沒有簽章，所以 zip 的信任來源是 GitHub 的 HTTPS 和它公布的 SHA-256。放棄的方案：另外一支更新程式（多一個要維持相容的檔案）和安裝程式框架（需要簽章）。
 
-**Loopback bind plus tailnet instead of an app login.**
-The service binds to `127.0.0.1` (compose publishes the port on loopback only) and `tailscale serve` exposes it to the tailnet, so access control is the network's. Rejected: accounts and sessions, which add attack surface and state for a single-user tool. Exposing the port beyond loopback removes all protection.
+**綁定回環位址加 tailnet，不做應用程式登入。**
+服務綁定 `127.0.0.1`（compose 只在回環位址發布連接埠），由 `tailscale serve` 提供給 tailnet，所以存取控制交給網路。放棄的方案：帳號與 session，對單人工具只會增加攻擊面和狀態。把連接埠開到回環位址以外，就失去所有保護。
