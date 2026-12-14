@@ -10,12 +10,15 @@ services:
     # compose.override.yaml (docs/operations.md).
     ports:
       - "127.0.0.1:8445:8445"
+    # The owner of data/; scripts/deploy.sh records it in .env. Unset, the
+    # image's default user applies and data/ must belong to uid 1000.
+    user: "${APP_UID:-1000}:${APP_GID:-1000}"
     volumes:
       - ./data:/data
     read_only: true
     tmpfs:
       - /tmp
-    # The service needs no privileges: it listens above 1024 as uid 1000 and
+    # The service needs no privileges: it listens above 1024 as a plain user and
     # writes only to /data and /tmp.
     cap_drop:
       - ALL
