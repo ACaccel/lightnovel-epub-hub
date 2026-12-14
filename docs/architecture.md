@@ -45,7 +45,7 @@ lightnovel-epub-hub 是一個 Dart 伺服器行程，搭配 SQLite 資料庫、�
 
 - 兩站都依 IP 限制請求頻率，wenku8 又在 Cloudflare 後面，所以引擎的節奏和上述探查規則是限制，不是可以隨意調整的參數。
 - 測試不連網；引擎的測試資料由各引擎的 `selftest` 檢查。
-- 映像檔以 UID 1000 唯讀執行，只有 `/data` 和 `/tmp` 可寫。
+- 容器以非 root 使用者（`data/` 的擁有者，預設 UID 1000）唯讀執行，只有 `/data` 和 `/tmp` 可寫。
 - Web UI 的 Content-Security-Policy（`lib/web/static_files.dart`）只允許同源的 script、樣式和請求，以及 `data:` 圖片：不能有 inline script、事件處理屬性或 `style` 屬性，app.js 透過 CSSOM 設定樣式。
 - 同一份程式碼在 Linux 和 Windows 上執行。平台差異只放在引擎 manifest（`command_windows`）、`lib/bundle.dart` 和 `lib/jobs/process_tree.dart`（Windows 沒有 SIGTERM，取消工作時用 `taskkill` 結束整個行程樹）。
 - 伺服器是單一 isolate，共用一條 SQLite 連線。會長時間阻塞的工作要放進子行程。

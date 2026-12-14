@@ -2,22 +2,44 @@
 
 [繁體中文](../operations.md) | 简体中文
 
-如何部署、设置、监控、升级和移除这项服务。设计见 [architecture.md](architecture.md)。
+如何部署、设置、监控、升级和移除这项服务（Docker 版；Windows 版的用法见 [README](README.md#windows)）。设计见 [architecture.md](architecture.md)。
 
 ## 部署
 
-第一次运行：
+需要 Docker（含 Compose）和 git；`scripts/` 里的脚本另外需要 bash、curl 和 python3。
+
+第一次部署：
 
 ```bash
-docker compose up -d --build
+git clone https://github.com/ACaccel/lightnovel-epub-hub.git
+cd lightnovel-epub-hub
+scripts/deploy.sh
+```
+
+`deploy.sh` 会构建镜像、跑 smoke test、创建 `data/`、启动服务，并等它开始响应。完成后在主机的浏览器打开 `http://127.0.0.1:8445`。
+
+- **smoke test 会连接到两个网站**各查一本书。网站暂时连不上时，加上 `--offline` 只跑离线检查。
+- **`data/` 由脚本创建**，服务以这个文件夹所有者的身份运行，所以文件属于执行脚本的用户，不需要特定的 uid。脚本把 uid 和 gid 写进 `.env`（`APP_UID`、`APP_GID`；已列入 `.gitignore`），之后直接执行 `docker compose up -d` 也会沿用。以 root 执行脚本时，服务改用 uid 1000，不以 root 运行。
+- **`data/` 属于 root 时**（服务在文件夹创建前就被启动过，Docker 会以 root 创建它），脚本会先把它交还给执行脚本的用户。
+- **不用脚本**也可以：`mkdir -p data && docker compose up -d --build`。没有 `.env` 时服务以 uid 1000 运行，`data/` 必须属于这个 uid；不符时先执行一次脚本，或自己在 `.env` 写入 `APP_UID` 和 `APP_GID`。
+- **rootless Docker** 未支持：容器里的普通用户对不上主机的用户，脚本的写入检查会失败并停下来。
+- **第一次启动**会在后台建立两个网站的书目索引，需要数小时，界面顶部会显示进度；期间搜索结果不完整，但可以直接粘贴书籍网址。
+
+没有登录机制：服务只绑定本机回环地址，其他设备要通过下面两种方式之一连接。
+
+### 从其他设备使用
+
+有 [Tailscale](https://tailscale.com/) 时，把服务提供给自己的 tailnet：
+
+```bash
 sudo tailscale serve --bg --https=8445 http://127.0.0.1:8445
 ```
 
-界面网址是 `https://<host>.<tailnet>.ts.net:8445`，OPDS 书目是同一地址的 `/opds/tw` 和 `/opds/cn`。没有登录机制：服务只绑定本机回环地址，访问控制交给 tailnet。
+界面网址是 `https://<host>.<tailnet>.ts.net:8445`，OPDS 书目是同一地址的 `/opds/tw` 和 `/opds/cn`，在外面的网络也能用。访问控制交给 tailnet。
 
 ### 没有 Tailscale 时
 
-不执行 `tailscale serve` 那一行即可。管理界面没有登录机制，所以 8445 维持只在回环地址发布，界面在主机上用 `http://127.0.0.1:8445` 打开。
+管理界面没有登录机制，所以 8445 维持只在回环地址发布，界面在主机上用 `http://127.0.0.1:8445` 打开。
 
 要让同一个局域网上的阅读器抓书，另开只读端口：它只提供 `/opds` 和书库文件下载，没有界面和 API，也不接受 `GET`、`HEAD` 以外的请求。在 `compose.yaml` 旁边创建 `compose.override.yaml`（Compose 会自动合并；已列入 `.gitignore`，不影响更新）：
 
@@ -40,13 +62,22 @@ services:
 - **封面**：这个端口只提供文件内嵌的封面；没有内嵌封面的文件在阅读器里不显示封面。
 - 有 Tailscale 的部署不需要它，两种方式也可以同时使用。Windows 版不提供。
 
-部署新版本、降低出错风险的步骤：
+### 更新
 
-1. 构建候选镜像：`docker build -t lightnovel-epub-hub:candidate .`
-2. 跑 smoke test（每个引擎的离线 selftest、每个来源实际查一本书、OpenCC、SQLite）：`docker run --rm --read-only --tmpfs /tmp lightnovel-epub-hub:candidate /app/bin/smoke`
-3. 保留运行中的镜像：`docker tag lightnovel-epub-hub:current lightnovel-epub-hub:previous`
-4. 升为正式版：`docker tag lightnovel-epub-hub:candidate lightnovel-epub-hub:current`
-5. 以新镜像重启：`docker compose up -d --no-build`
+```bash
+git pull
+scripts/deploy.sh
+```
+
+脚本做的事和第一次部署相同，并降低出错风险：
+
+1. 构建候选镜像 `lightnovel-epub-hub:candidate`，运行中的服务不受影响。
+2. 对候选镜像跑 smoke test（每个引擎的离线 selftest、每个来源实际查一本书、OpenCC、SQLite）。失败就停在这里。
+3. 把运行中的镜像保留为 `:previous`，供[复原](#复原)使用。
+4. 把候选镜像升为 `:current`，并以它重启服务。
+5. 等服务响应 `/api/status`；一分钟内没有响应就以错误结束。
+
+切换会重启服务，所以有下载正在运行时，脚本会拒绝执行（排队和暂停的下载重启后会保留）；请等它完成，或加上 `--force`。`scripts/deploy.sh --check` 只检查这一点。服务不在 `http://127.0.0.1:8445` 时，用 `SERVICE_URL` 指定地址。
 
 CI（`.github/workflows/ci.yml`）在每次 push 时执行 [AGENTS.md](../../AGENTS.md) 列出的检查并构建镜像，但 smoke test 加上 `--offline`：网站可能屏蔽 GitHub 托管的运行环境，所以实际查书只在这里跑。
 
@@ -130,7 +161,7 @@ CI 会对这个 tag 跑完所有检查，用这个版本号构建 Windows zip，
 
 ## 监控
 
-LCM（作者自己的主机管理工具）以 `lightnovel-epub-hub` 为名，轮询 `/api/status` 来监控服务；该端点返回 `indexes`、`sources`、`engines`、`upstream`、`health`、`settings`、`counts` 和 `bundle`（服务版为 false；Windows 版另有 `library`；启用只读端口时另有 `readerPort`，设置 `OPDS_URL` 时另有 `readerUrl`）。`health` 列出每个来源的 `ok`、`since`、`reason` 和 `checkedAt`（判定方式见 [architecture.md](architecture.md)）。来源故障时这个端点仍返回 200：LCM 只看响应代码，而重启服务修不好网站。来源故障或有较新的上游版本时，界面会显示横幅。下载工作日志在 `data/jobs/<id>/`。
+监控工具可以轮询 `/api/status`（作者用自己的主机管理工具 LCM，以 `lightnovel-epub-hub` 为名）。该端点返回 `indexes`、`sources`、`engines`、`upstream`、`health`、`settings`、`counts` 和 `bundle`（服务版为 false；Windows 版另有 `library`；启用只读端口时另有 `readerPort`，设置 `OPDS_URL` 时另有 `readerUrl`）。`health` 列出每个来源的 `ok`、`since`、`reason` 和 `checkedAt`（判定方式见 [architecture.md](architecture.md)）。来源故障时这个端点仍返回 200：监控工具通常只看响应代码，而重启服务修不好网站。来源故障或有较新的上游版本时，界面会显示横幅。下载工作日志在 `data/jobs/<id>/`。
 
 ## 升级引擎
 
@@ -139,7 +170,7 @@ scripts/update.sh bilinovel v0.2.53   # 或：scripts/update.sh wenku8 <commit>
 git push
 ```
 
-Python 引擎的 ref 必须是完整的 40 位十六进制 commit。`update.sh` 会固定新版本、构建候选镜像、跑 smoke test，通过后才切换运行中的服务（上述步骤 3 到 5）并 commit 锁定结果。Dart 引擎升级时，还会先在工具链镜像里运行 `dart analyze` 和 `dart test`。切换会重启服务，所以 `/api/jobs` 列出运行中的下载时，脚本会停下来（排队和暂停的下载重启后会保留）；请等它完成，或加上 `--force`（`scripts/update.sh --force <engine> <ref>`）。`JOBS_URL` 可指定其他检查地址。任何一步失败，就还原锁定并保持服务不动。上游改了接口时，只改该引擎的适配器（[engines.md](engines.md)）。
+Python 引擎的 ref 必须是完整的 40 位十六进制 commit。`update.sh` 会固定新版本，用 `deploy.sh` 部署（[更新](#更新)的全部步骤），成功后 commit 锁定结果。Dart 引擎升级时，还会先在工具链镜像里运行 `dart analyze` 和 `dart test`。切换会重启服务，所以 `/api/jobs` 列出运行中的下载时，脚本会停下来（排队和暂停的下载重启后会保留）；请等它完成，或加上 `--force`（`scripts/update.sh --force <engine> <ref>`）。`SERVICE_URL` 可指定服务的地址。任何一步失败，就还原锁定并保持服务不动。上游改了接口时，只改该引擎的适配器（[engines.md](engines.md)）。
 
 ## 复原
 
@@ -148,7 +179,7 @@ Python 引擎的 ref 必须是完整的 40 位十六进制 commit。`update.sh` 
 ## 移除
 
 ```bash
-sudo tailscale serve --https=8445 off
+sudo tailscale serve --https=8445 off   # 有用 Tailscale 时
 lcm resource retire lightnovel-epub-hub --reason uninstall --confirm lightnovel-epub-hub  # 从作者自己的主机管理工具（LCM）取消注册；其他环境略过这行
 docker compose down --rmi all
 docker image rm lightnovel-epub-hub-dev lightnovel-epub-hub:previous 2>/dev/null

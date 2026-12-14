@@ -2,7 +2,7 @@
 
 [繁體中文](../architecture.md) | 简体中文
 
-lightnovel-epub-hub 是一个 Dart 服务器进程，搭配 SQLite 数据库、静态网页界面，以及以子进程运行的下载引擎。它搜索两个网站（bilinovel、wenku8）的本地索引，逐卷比较两站的版本，并把 EPUB 下载到依字形分开的书库（繁体、简体）。安装见 [README.md](../../README.zh-CN.md)，运维见 [operations.md](operations.md)，引擎协议见 [engines.md](engines.md)，选用这些上游工具的原因见 [sources.md](sources.md)。
+lightnovel-epub-hub 是一个 Dart 服务器进程，搭配 SQLite 数据库、静态网页界面，以及以子进程运行的下载引擎。它搜索两个网站（bilinovel、wenku8）的本地索引，逐卷比较两站的版本，并把 EPUB 下载到依字形分开的书库（繁体、简体）。安装见 [README.md](README.md)，运维见 [operations.md](operations.md)，引擎协议见 [engines.md](engines.md)，选用这些上游工具的原因见 [sources.md](sources.md)。
 
 ## 组件
 
@@ -45,7 +45,7 @@ lightnovel-epub-hub 是一个 Dart 服务器进程，搭配 SQLite 数据库、�
 
 - 两站都依 IP 限制请求频率，wenku8 又在 Cloudflare 后面，所以引擎的节奏和上述探查规则是限制，不是可以随意调整的参数。
 - 测试不联网；引擎的测试数据由各引擎的 `selftest` 检查。
-- 镜像以 UID 1000 只读运行，只有 `/data` 和 `/tmp` 可写。
+- 容器以非 root 用户（`data/` 的所有者，默认 UID 1000）只读运行，只有 `/data` 和 `/tmp` 可写。
 - Web UI 的 Content-Security-Policy（`lib/web/static_files.dart`）只允许同源的 script、样式和请求，以及 `data:` 图片：不能有 inline script、事件处理属性或 `style` 属性，app.js 通过 CSSOM 设置样式。
 - 同一份代码在 Linux 和 Windows 上运行。平台差异只放在引擎 manifest（`command_windows`）、`lib/bundle.dart` 和 `lib/jobs/process_tree.dart`（Windows 没有 SIGTERM，取消任务时用 `taskkill` 结束整个进程树）。
 - 服务器是单一 isolate，共用一条 SQLite 连接。会长时间阻塞的工作要放进子进程。

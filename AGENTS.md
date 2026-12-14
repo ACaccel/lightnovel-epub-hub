@@ -15,6 +15,7 @@ scripts/test-web.sh   # browser tests of web/ on mock data (test/browser/)
 docker run --rm -v "$PWD":/repo zricethezav/gitleaks:v8.24.2 git /repo --gitleaks-ignore-path /repo/.gitleaksignore   # secrets in history
 docker run --rm -v "$PWD":/repo -w /repo rhysd/actionlint:1.7.7   # after editing .github/workflows/
 scripts/third-party-notices.sh   # after changing dependencies; refreshes THIRD_PARTY_NOTICES
+scripts/deploy.sh   # candidate image, smoke test, then switches the running service (restarts it; only when asked)
 ```
 
 On Windows (CI job `windows`, or the test VM): `scripts/test-windows-update.ps1` runs the updater's swap and rollback against fabricated folders.
@@ -55,4 +56,4 @@ Releases: an annotated `vX.Y.Z` tag on `main` makes CI publish the Windows zip (
 - Library paths stored in the database use `/` (`p.posix`) on every platform.
 - Tests must not hit the network. Use `test/fixtures/` (engine fixtures live in `engines/<id>/fixtures/`, checked by `selftest`).
 - Bump engines only via `scripts/update.sh <engine> <ref>`.
-- Human docs are written in Traditional Chinese (Taiwan) and that version is authoritative: `README.md` and `docs/*.md`. The only translation is Simplified Chinese: `README.zh-CN.md`, and `docs/zh-CN/` mirroring `docs/` with the same file names; update it in the same change (OpenCC `tw2sp`, then mainland terms). No English human docs. Release notes (tag messages) are in Traditional Chinese. Code, comments, commit messages and agent docs (this file) stay in English.
+- Human docs are written in Traditional Chinese (Taiwan) and that version is authoritative: `README.md` and `docs/*.md`. The only translation is Simplified Chinese, under `docs/zh-CN/`: `README.md` there for the root one, and the files of `docs/` under the same names; update it in the same change (OpenCC `tw2sp`, then mainland terms). No English human docs. Release notes (tag messages) are in Traditional Chinese. Code, comments, commit messages and agent docs (this file) stay in English.
