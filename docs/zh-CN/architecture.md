@@ -8,7 +8,7 @@ lightnovel-epub-hub 是一个 Dart 服务器进程，搭配 SQLite 数据库、�
 
 | 组件 | 位置 | 职责 |
 |---|---|---|
-| 服务器 | `bin/server.dart`、`lib/web/` | JSON API、OPDS 书目（`opds.dart`，每个字形根目录一份）、静态文件、每小时调度。单一 isolate、单一 SQLite 连接（`lib/db.dart`）。 |
+| 服务器 | `bin/server.dart`、`lib/web/` | JSON API、OPDS 书目（`opds.dart`，每个字形根目录一份）、静态文件、每小时调度，以及选用的只读端口（`reader_port.dart`，只有书目和书库文件）。单一 isolate、单一 SQLite 连接（`lib/db.dart`）。 |
 | 下载进程 | `bin/job.dart`、`lib/jobs/` | 一次下载。服务器为每个工作启动一个，通过 JSON 输入文件和 stdout 标记行沟通（`job_protocol.dart`）。 |
 | 引擎 | `engines/<id>/`、`lib/engines/` | 每个引擎包装一个上游工具，使用命令行协议（[engines.md](engines.md)）。`lib/engines/` 放设置文件解析、注册表和子进程客户端。 |
 | 上游适配器 | `lib/upstream/adapter.dart`、`engines/wenku8/adapter.py` | 唯一接触上游工具的代码。 |
@@ -84,7 +84,7 @@ lightnovel-epub-hub 是一个 Dart 服务器进程，搭配 SQLite 数据库、�
 服务器没有登录，用户浏览器里开着的任何网站都能对 `127.0.0.1` 发出请求，打开文件的端点会让它们能启动程序。所以网页改请 WebView2 外壳处理，外壳只响应来自服务器网址的页面，也只打开存在的 `.epub` 文件。放弃的方案：`/api/files/<id>/open`。
 
 **API 拒绝其他网站发来的请求。**
-服务没有登录机制，而用户浏览器里的任何网页都能连到 `127.0.0.1`，所以 `Sec-Fetch-Site` 不是 `same-origin` 或 `none` 的请求，只要会改变状态或送往 `/api/`，就回 403；没有这个标头的请求照常放行，方便脚本和旧版浏览器。DNS rebinding 能让这种网页变成同源，所以 Windows 版另外只接受 `127.0.0.1`、`localhost`、`[::1]` 的 `Host`；Docker 版经由 tailscale 的 HTTPS 访问，改指向的网域过不了凭证检查。放弃的方案：CSRF token（每个页面都要带状态，保护效果相同）、Docker 版的 `Origin` 或 `Host` 允许清单（地址取决于 tailnet 名称）。
+服务没有登录机制，而用户浏览器里的任何网页都能连到 `127.0.0.1`，所以 `Sec-Fetch-Site` 不是 `same-origin` 或 `none` 的请求，只要会改变状态或送往 `/api/`，就回 403；没有这个标头的请求照常放行，方便脚本和旧版浏览器。DNS rebinding 能让这种网页变成同源，所以 Windows 版另外只接受 `127.0.0.1`、`localhost`、`[::1]` 的 `Host`；Docker 版经由 tailscale 的 HTTPS 访问，改指向的网域过不了凭证检查。只读端口没有可改变的状态；不设密码时这种网页读得到书目和文件，设了密码就读不到，因为浏览器不会替改指向的网域带上密码。放弃的方案：CSRF token（每个页面都要带状态，保护效果相同）、Docker 版的 `Origin` 或 `Host` 允许清单（地址取决于 tailnet 名称）。
 
 **Windows 版的书库位置存在数据库旁边，只搬有记录的文件。**
 用户选的文件夹记在 `data\library.json`，不放进 `app.db`，所以导出档带到另一台电脑时，不会指向只存在这台电脑的文件夹。该文件夹可能有用户自己的书，因此搬移、导出和清理都只处理 `downloads` 有记录的文件；搬移先把目标写进 `library.json`，所以搬到一半崩溃，下次启动会把文件还原。目标在程序文件夹里（`data\` 除外），或在 `data\update`、`data\jobs`、`data\cache` 里时一律拒绝，因为更新或清理会删掉它们。放弃的方案：存在 `kv` 的设置，以及搬移或列出整个文件夹。
@@ -92,5 +92,5 @@ lightnovel-epub-hub 是一个 Dart 服务器进程，搭配 SQLite 数据库、�
 **Windows 版通过旧版窗口的副本更新自己。**
 Windows 上运行中的程序无法替换自己的文件，所以窗口把自己的 exe 拷贝到文件夹外，由这个复本替换文件夹，新版没有就绪就还原；它就是用户正在用的版本，所以步骤都是测过的那一套。`--apply-update` 的参数、就绪事件和 `VERSION` 档在各版本之间维持不变，而就绪信号之前的启动工作（迁移、书库结构调整）必须在 2 分钟的启动时限内远远做完。建置没有签章，所以 zip 的信任来源是 GitHub 的 HTTPS 和它公布的 SHA-256。放弃的方案：另外一支更新程序（多一个要维持兼容的文件）和安装程序框架（需要签章）。
 
-**绑定回环地址加 tailnet，不做应用程序登录。**
-服务绑定 `127.0.0.1`（compose 只在回环地址发布端口），由 `tailscale serve` 提供给 tailnet，所以访问控制交给网络。放弃的方案：帐号与 session，对单人工具只会增加攻击面和状态。把端口开到回环地址以外，就失去所有保护。
+**管理界面只在回环地址或 tailnet，不做应用程序登录；局域网只拿到只读的书目端口。**
+服务绑定 `127.0.0.1`（compose 只在回环地址发布端口），由 `tailscale serve` 提供给 tailnet，所以访问控制交给网络。没有 tailnet 的部署另开只读端口（`OPDS_PORT`）发布到局域网，让其他设备上的阅读器抓书：上面只有书目和文件下载，可以加一组密码（HTTP Basic，阅读器的书目设置都有这个栏位），界面和 API 仍然不离开主机。放弃的方案：帐号与 session，对单人工具只会增加攻击面和状态；替主端口加密码后对外发布（整个 API 都成为攻击面）；把密钥放进书目网址（会留在记录和历史里）。把主端口开到回环地址以外，就失去所有保护。

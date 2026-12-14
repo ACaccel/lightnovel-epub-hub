@@ -5,6 +5,9 @@ services:
     container_name: lightnovel-epub-hub
     restart: unless-stopped
     # Loopback only; tailnet access goes through `tailscale serve --https=8445`.
+    # Never publish this port wider: it has no login. Readers on the local
+    # network get the read-only port instead, set up in an untracked
+    # compose.override.yaml (docs/operations.md).
     ports:
       - "127.0.0.1:8445:8445"
     volumes:

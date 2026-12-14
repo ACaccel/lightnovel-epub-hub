@@ -61,6 +61,15 @@ class Api {
 
   /// The Windows app's self-update; null elsewhere.
   final AppUpdater? appUpdate;
+
+  /// The read-only port that serves the reader catalog to the local
+  /// network, when one is configured; the UI shows it next to the catalog
+  /// address.
+  final int? readerPort;
+
+  /// The address other devices reach that port by, when the deployment
+  /// states it; without it the UI can only show the port.
+  final String? readerUrl;
   final DisplayText display;
 
   /// Fetches covers from the sites.
@@ -82,6 +91,8 @@ class Api {
     required this.health,
     this.bundle = false,
     this.appUpdate,
+    this.readerPort,
+    this.readerUrl,
     DisplayText? display,
     http.Client? client,
   }) : display = display ?? DisplayText(),
@@ -111,6 +122,14 @@ class Api {
         return _error(400, '請求內容不是有效的 JSON');
       }
     };
+  }
+
+  /// The library files alone, for the read-only port.
+  Handler get fileHandler {
+    final r = Router()
+      ..get('/files/$_id', _file)
+      ..get('/files/$_id/cover', _fileCover);
+    return r.call;
   }
 
   Router get router {
@@ -249,6 +268,8 @@ class Api {
       'settings': settings(),
       'counts': {'activeJobs': activeJobs, 'followUpdates': followUpdates},
       'bundle': bundle,
+      if (readerPort != null) 'readerPort': readerPort,
+      if (readerUrl != null) 'readerUrl': readerUrl,
       if (bundle) 'library': runner.library.toJson(),
       if (appUpdate != null) 'appUpdate': appUpdate!.summary(),
     });

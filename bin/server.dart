@@ -22,6 +22,7 @@ import 'package:lightnovel_epub_hub/update/upstream_check.dart';
 import 'package:lightnovel_epub_hub/web/api.dart';
 import 'package:lightnovel_epub_hub/web/host_check.dart';
 import 'package:lightnovel_epub_hub/web/opds.dart';
+import 'package:lightnovel_epub_hub/web/reader_port.dart' as reader_port;
 import 'package:lightnovel_epub_hub/web/static_files.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
@@ -53,6 +54,18 @@ class Config {
   /// Where the Windows build looks for its latest release.
   final Uri appUpdateFeed;
 
+  /// The read-only port for reader apps on the local network; null (the
+  /// default) leaves the catalog on the main port only.
+  final int? readerPort;
+
+  /// Password the read-only port asks for; null leaves it open.
+  final String? readerPassword;
+
+  /// How other devices reach the read-only port (`http://192.168.1.10:8446`),
+  /// without a trailing slash. In a container the server cannot find this
+  /// out, so the UI shows a complete catalog address only when it is given.
+  final String? readerUrl;
+
   Config._(
     this.dataDir,
     this.webDir,
@@ -64,6 +77,9 @@ class Config {
     this.upstreamCheck,
     this.appVersion,
     this.appUpdateFeed,
+    this.readerPort,
+    this.readerPassword,
+    this.readerUrl,
   );
 
   /// Reads configuration from the environment and fails fast when invalid.
@@ -76,6 +92,48 @@ class Config {
     // serves this computer only and has no engine updates to announce, since
     // its users cannot run scripts/update.sh.
     final bundled = windowsBundleRoot != null;
+    // Empty counts as unset, so a compose file can pass both through.
+    String? set(String name) => (env[name] ?? '').isEmpty ? null : env[name];
+    final readerPortText = bundled ? null : set('OPDS_PORT');
+    final readerPort = readerPortText == null
+        ? null
+        : int.tryParse(readerPortText);
+    final readerPassword = bundled ? null : set('OPDS_PASSWORD');
+    if (readerPortText != null &&
+        (readerPort == null ||
+            readerPort < 1 ||
+            readerPort > 65535 ||
+            readerPort == port)) {
+      errors.add('OPDS_PORT is invalid or the same as PORT');
+    }
+    final readerUrlText = bundled ? null : set('OPDS_URL');
+    final readerUri = readerUrlText == null
+        ? null
+        : Uri.tryParse(readerUrlText);
+    if (readerUrlText != null) {
+      if (readerPortText == null) errors.add('OPDS_URL needs OPDS_PORT');
+      // The catalog paths are appended to it, so it names a server only.
+      if (readerUri == null ||
+          !readerUri.isScheme('http') && !readerUri.isScheme('https') ||
+          readerUri.host.isEmpty ||
+          readerUri.userInfo.isNotEmpty ||
+          (readerUri.path.isNotEmpty && readerUri.path != '/') ||
+          readerUri.hasQuery ||
+          readerUri.hasFragment) {
+        errors.add('OPDS_URL is not an http(s) address without a path');
+      }
+    }
+    if (readerPassword != null) {
+      // Without the port the password would protect nothing, which is more
+      // likely a mistake than an intention.
+      if (readerPortText == null) errors.add('OPDS_PASSWORD needs OPDS_PORT');
+      if (readerPassword.length < reader_port.minReaderPasswordLength) {
+        errors.add(
+          'OPDS_PASSWORD is shorter than '
+          '${reader_port.minReaderPasswordLength} characters',
+        );
+      }
+    }
     final dataDir = env['DATA_DIR'] ?? inBundle('data') ?? 'data';
     final webDir = env['WEB_DIR'] ?? inBundle('web') ?? 'web';
     if (!Directory(webDir).existsSync()) errors.add('WEB_DIR $webDir missing');
@@ -126,6 +184,9 @@ class Config {
       !bundled && env['UPSTREAM_CHECK'] != '0',
       appVersion,
       feed!,
+      readerPort,
+      readerPassword,
+      readerUri?.origin,
     );
   }
 }
@@ -280,19 +341,20 @@ Future<void> main(List<String> args) async {
     health: health,
     bundle: windowsBundleRoot != null,
     appUpdate: appUpdate,
+    readerPort: config.readerPort,
+    readerUrl: config.readerUrl,
     client: httpClient,
   );
 
-  final opds = Opds(
-    library: api.libraryBooks,
-    sourceLabels: {
-      for (final s in engines.sources)
-        if (sources[s] != null) s: sources[s]!.label,
-    },
-  );
+  final sourceLabels = {
+    for (final s in engines.sources)
+      if (sources[s] != null) s: sources[s]!.label,
+  };
+  final opds = Opds(library: api.libraryBooks, sourceLabels: sourceLabels);
   var pipeline = const Pipeline().addMiddleware(_errorBoundary);
-  // The Windows build is reached as 127.0.0.1 only; Docker answers to its
-  // tailnet name behind tailscale's HTTPS, which DNS rebinding cannot fake.
+  // The Windows build is reached as 127.0.0.1 only; Docker answers on the
+  // loopback address or to its tailnet name behind tailscale's HTTPS, which
+  // DNS rebinding cannot fake.
   if (windowsBundleRoot != null) {
     pipeline = pipeline.addMiddleware(loopbackHostOnly());
   }
@@ -306,6 +368,33 @@ Future<void> main(List<String> args) async {
   final server = await shelf_io.serve(handler, config.host, config.port);
   server.autoCompress = true;
   stdout.writeln('Listening on http://${config.host}:${config.port}');
+  // Deployments without a private network publish this port instead of the
+  // main one: it carries the catalog and the files, never the UI or the API.
+  HttpServer? readerServer;
+  if (config.readerPort case final readerPort?) {
+    readerServer = await shelf_io.serve(
+      const Pipeline()
+          .addMiddleware(_errorBoundary)
+          .addHandler(
+            reader_port.readerPort(
+              catalog: Opds(
+                library: api.libraryBooks,
+                sourceLabels: sourceLabels,
+                siteCovers: false,
+              ).handler,
+              files: api.fileHandler,
+              password: config.readerPassword,
+            ),
+          ),
+      config.host,
+      readerPort,
+    );
+    readerServer.autoCompress = true;
+    stdout.writeln(
+      'Reader catalog (read-only) on http://${config.host}:$readerPort'
+      '${config.readerPassword == null ? ', no password' : ''}',
+    );
+  }
   if (shell) {
     stdout.writeln('ready $url');
   } else if (windowsBundleRoot != null) {
@@ -351,6 +440,7 @@ Future<void> main(List<String> args) async {
 
   Future<void> stop() async {
     await server.close(force: true);
+    await readerServer?.close(force: true);
     db.close();
     exit(0);
   }

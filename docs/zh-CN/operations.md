@@ -15,6 +15,31 @@ sudo tailscale serve --bg --https=8445 http://127.0.0.1:8445
 
 界面网址是 `https://<host>.<tailnet>.ts.net:8445`，OPDS 书目是同一地址的 `/opds/tw` 和 `/opds/cn`。没有登录机制：服务只绑定本机回环地址，访问控制交给 tailnet。
 
+### 没有 Tailscale 时
+
+不执行 `tailscale serve` 那一行即可。管理界面没有登录机制，所以 8445 维持只在回环地址发布，界面在主机上用 `http://127.0.0.1:8445` 打开。
+
+要让同一个局域网上的阅读器抓书，另开只读端口：它只提供 `/opds` 和书库文件下载，没有界面和 API，也不接受 `GET`、`HEAD` 以外的请求。在 `compose.yaml` 旁边创建 `compose.override.yaml`（Compose 会自动合并；已列入 `.gitignore`，不影响更新）：
+
+```yaml
+services:
+  app:
+    environment:
+      OPDS_PORT: "8446"
+      OPDS_PASSWORD: "<至少 8 个字符>"   # 不需要密码就删掉这行
+      OPDS_URL: "http://192.168.1.10:8446"   # 阅读器连到这台主机的地址，显示在设置窗口
+    ports:
+      - "192.168.1.10:8446:8446"   # 换成主机的局域网 IP
+```
+
+`docker compose up -d` 之后，在阅读器添加 `http://192.168.1.10:8446/opds/tw`（简体用 `/opds/cn`）。设置窗口的“阅读器书目”会显示这个网址，可以直接复制；没有设置 `OPDS_URL` 时，主机地址的部分要自己替换。
+
+- **密码**：HTTP Basic 验证，填在阅读器书目设置的密码栏，帐号栏任意。同一个地址一分钟内猜错 10 次，就要等这一分钟过去。不设密码时，同一个网络上的任何设备（以及它们打开的网页）都能读取书目和文件，但无法修改任何东西。
+- **防火墙**：Docker 发布的端口由 Docker 自己设置转发规则，不经过 ufw 等主机防火墙的一般规则，所以不需要另外开放端口，也不能靠 ufw 挡住它。开放范围由发布地址决定：写主机的局域网 IP（主机的 IP 要固定，否则容器会启动失败）。主机有公网 IP 时不要写成 `"8446:8446"`，那等于对所有网络开放。
+- **明文 HTTP**：只适合信任的局域网。要从外面的网络访问，请用 VPN，或在前面放提供 HTTPS 的反向代理并转发到这个端口。
+- **封面**：这个端口只提供文件内嵌的封面；没有内嵌封面的文件在阅读器里不显示封面。
+- 有 Tailscale 的部署不需要它，两种方式也可以同时使用。Windows 版不提供。
+
 部署新版本、降低出错风险的步骤：
 
 1. 构建候选镜像：`docker build -t lightnovel-epub-hub:candidate .`
@@ -56,6 +81,9 @@ compose 服务以丢弃所有 capabilities、`no-new-privileges`、2 GB 内存�
 | `UPSTREAM_VERSION` / `UPSTREAM_VERSION_FILE` | 由镜像提供 | 界面显示的上游固定版本 |
 | `UPSTREAM_CHECK` | 打开 | 设为 `0` 禁用每日上游版本检查 |
 | `OPENCC_BIN` | `opencc` | OpenCC 命令 |
+| `OPDS_PORT` | 未设置 | 选用；只读端口，只提供阅读器书目和书库文件（见[没有 Tailscale 时](#没有-tailscale-时)）。不能与 `PORT` 相同 |
+| `OPDS_PASSWORD` | 未设置 | 选用；只读端口要求的密码，至少 8 个字符，需要同时设置 `OPDS_PORT` |
+| `OPDS_URL` | 未设置 | 选用；其他设备连到只读端口的地址（`http://<主机 IP>:<端口>`，不含路径），只用来在设置窗口显示完整的书目网址，需要同时设置 `OPDS_PORT` |
 | `APP_UPDATE_URL` | GitHub `releases/latest` | Windows 版：更新检查读取的发布信息网址（测试用） |
 
 Windows 文件夹会改变这些默认值（见 [Windows 版构建](#windows-版构建)）。
@@ -102,7 +130,7 @@ CI 会对这个 tag 跑完所有检查，用这个版本号构建 Windows zip，
 
 ## 监控
 
-LCM（作者自己的主机管理工具）以 `lightnovel-epub-hub` 为名，轮询 `/api/status` 来监控服务；该端点返回 `indexes`、`sources`、`engines`、`upstream`、`health`、`settings`、`counts` 和 `bundle`（服务版为 false；Windows 版另有 `library`）。`health` 列出每个来源的 `ok`、`since`、`reason` 和 `checkedAt`（判定方式见 [architecture.md](architecture.md)）。来源故障时这个端点仍返回 200：LCM 只看响应代码，而重启服务修不好网站。来源故障或有较新的上游版本时，界面会显示横幅。下载工作日志在 `data/jobs/<id>/`。
+LCM（作者自己的主机管理工具）以 `lightnovel-epub-hub` 为名，轮询 `/api/status` 来监控服务；该端点返回 `indexes`、`sources`、`engines`、`upstream`、`health`、`settings`、`counts` 和 `bundle`（服务版为 false；Windows 版另有 `library`；启用只读端口时另有 `readerPort`，设置 `OPDS_URL` 时另有 `readerUrl`）。`health` 列出每个来源的 `ok`、`since`、`reason` 和 `checkedAt`（判定方式见 [architecture.md](architecture.md)）。来源故障时这个端点仍返回 200：LCM 只看响应代码，而重启服务修不好网站。来源故障或有较新的上游版本时，界面会显示横幅。下载工作日志在 `data/jobs/<id>/`。
 
 ## 升级引擎
 

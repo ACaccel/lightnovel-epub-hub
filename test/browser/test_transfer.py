@@ -70,4 +70,27 @@ def test_settings_show_the_opds_address(desktop):
     ui.open()
     open_settings(page)
     expect(page.locator("#opds-url")).to_have_text("http://127.0.0.1:8765/opds/tw")
+    expect(page.locator("#opds-lan")).to_be_hidden()
+    ui.assert_clean()
+
+
+def test_settings_show_the_read_only_port(desktop):
+    ui, page = desktop, desktop.page
+    ui.open(query="&readerport")
+    open_settings(page)
+    expect(page.locator("#opds-lan-url")).to_have_text("http://主機位址:8446/opds/tw")
+    # Nothing to copy until the deployment states the server's address.
+    expect(page.locator("#btn-opds-lan-copy")).to_be_hidden()
+    ui.assert_clean()
+
+
+def test_settings_copy_the_read_only_address(desktop):
+    ui, page = desktop, desktop.page
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    ui.open(query="&readerurl")
+    open_settings(page)
+    expect(page.locator("#opds-lan-url")).to_have_text("http://192.168.1.10:8446/opds/tw")
+    page.locator("#btn-opds-lan-copy").click()
+    expect(page.locator(".toast")).to_contain_text("已複製")
+    assert page.evaluate("navigator.clipboard.readText()") == "http://192.168.1.10:8446/opds/tw"
     ui.assert_clean()

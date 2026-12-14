@@ -36,9 +36,15 @@ class Opds {
   final Future<List<String>> Function(List<String>) normalize;
   final DateTime Function() _now;
 
+  /// Whether a work is shown with the cover from its site (under `/api/`).
+  /// The read-only port does not serve those, so its catalog shows the cover
+  /// embedded in the work's first listed file instead.
+  final bool siteCovers;
+
   Opds({
     required this.library,
     required this.sourceLabels,
+    this.siteCovers = true,
     Future<List<String>> Function(List<String>)? normalize,
     DateTime Function()? now,
   }) : normalize = normalize ?? normalizeAll,
@@ -168,7 +174,13 @@ class Opds {
                 '/opds/$code/works/${Uri.encodeComponent('${b['bookTitle']}')}',
             kind: _acquisition,
             updated: _latest([b]),
-            thumbnail: '${b['cover']}',
+            thumbnail: siteCovers
+                ? '${b['cover']}'
+                : switch (b['files']) {
+                    [final Map<dynamic, dynamic> file, ...] =>
+                      '${file['url']}/cover',
+                    _ => null,
+                  },
           ),
       ],
     );

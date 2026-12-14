@@ -23,7 +23,7 @@
 
 ## 執行
 
-Docker Compose 加 `tailscale serve`：指令、位址和更新步驟都在[維運](docs/operations.md#部署)。沒有登入機制：服務只綁定本機回環位址，存取控制交給 tailnet。
+Docker Compose 加 `tailscale serve`：指令、位址和更新步驟都在[維運](docs/operations.md#部署)。沒有登入機制：服務只綁定本機回環位址，存取控制交給 tailnet。沒有 Tailscale 時，介面在主機上使用，區域網路上的閱讀器透過選用的唯讀連接埠抓書（[設定方式](docs/operations.md#沒有-tailscale-時)）。
 
 Windows 上從[最新版本](https://github.com/ACaccel/lightnovel-epub-hub/releases/latest)下載 `lightnovel-epub-hub-<version>-windows-x64.zip`（也可以用 `scripts/build-windows.ps1` 自行建置，見 [維運](docs/operations.md#windows-版建置)），解壓縮後執行 `lightnovel-epub-hub.exe`。它只對這台電腦提供 `http://127.0.0.1:8445`，資料存在資料夾內；書庫可以在設定裡搬到其他資料夾。
 

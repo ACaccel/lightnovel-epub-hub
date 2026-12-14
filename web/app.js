@@ -350,6 +350,17 @@ function renderHealth(s) {
 // not offered, and its library folder can be moved.
 function renderLibraryLocation(s) {
   $('#opds-sec').hidden = !!s.bundle;
+  // The server cannot tell which address other devices reach it by (in
+  // Docker it sees only the container's). The deployment may state it;
+  // otherwise the host part is left to fill in and there is nothing to copy.
+  $('#opds-lan').hidden = !s.readerPort;
+  if (s.readerPort) {
+    const root = s.readerUrl || `http://主機位址:${s.readerPort}`;
+    $('#opds-lan-url').textContent = `${root}/opds/${state.lang === 'cn' ? 'cn' : 'tw'}`;
+    $('#btn-opds-lan-copy').hidden = !s.readerUrl;
+    $('#opds-lan-note').textContent = '同一個區域網路上的閱讀器請改用下面的網址，它只提供書目和檔案下載。' +
+      (s.readerUrl ? '' : '把「主機位址」換成這台主機的區域網路 IP；設定 OPDS_URL 後這裡會顯示完整網址。');
+  }
   $('#library-sec').hidden = !s.library;
   const lib = s.library;
   const el = $('#library-banner');
@@ -2224,18 +2235,19 @@ function initLibraryLocation() {
 
 function initOpds() {
   // The 简体 UI points at the 简体 catalog; each reader gets one script.
-  const url = `${location.origin}/opds/${state.lang === 'cn' ? 'cn' : 'tw'}`;
-  $('#opds-url').textContent = url;
-  $('#btn-opds-copy').addEventListener('click', async () => {
+  $('#opds-url').textContent = `${location.origin}/opds/${state.lang === 'cn' ? 'cn' : 'tw'}`;
+  const copies = (button, code) => button.addEventListener('click', async () => {
     try {
-      await navigator.clipboard.writeText(url);
+      await navigator.clipboard.writeText(code.textContent);
       toast('已複製');
     } catch {
       // Clipboard access needs HTTPS or localhost; select the text instead.
-      getSelection().selectAllChildren($('#opds-url'));
+      getSelection().selectAllChildren(code);
       toast('請手動複製選取的網址');
     }
   });
+  copies($('#btn-opds-copy'), $('#opds-url'));
+  copies($('#btn-opds-lan-copy'), $('#opds-lan-url'));
 }
 
 function initTransfer() {

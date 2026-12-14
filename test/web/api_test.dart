@@ -1245,6 +1245,17 @@ void main() {
       expect(await res.read().expand((c) => c).toList(), [1, 2, 3]);
     });
 
+    test('the read-only port gets the files and nothing else', () async {
+      final id = addDownload(bytes: [1, 2, 3]);
+      Future<Response> get(String path) async => api.fileHandler(
+        Request('GET', Uri.parse('http://192.168.1.5:8446$path')),
+      );
+      expect((await get('/files/$id')).statusCode, 200);
+      for (final path in ['/api/status', '/api/library', '/api/export']) {
+        expect((await get(path)).statusCode, 404, reason: path);
+      }
+    });
+
     test('a row pointing out of the library reaches no file', () async {
       final outside = File(p.join(tmp.path, 'outside.epub'))
         ..writeAsStringSync('not yours');
@@ -1543,6 +1554,8 @@ void main() {
     final s = await json('GET', '/api/status');
     expect(s['bundle'], false);
     expect(s.containsKey('library'), isFalse);
+    expect(s.containsKey('readerPort'), isFalse);
+    expect(s.containsKey('readerUrl'), isFalse);
     await json('GET', '/api/library/location', status: 404);
     await json(
       'POST',

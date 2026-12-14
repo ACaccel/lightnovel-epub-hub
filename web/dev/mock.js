@@ -119,7 +119,9 @@
   const down = new URLSearchParams(location.search).get('down');
 
   // `?mock&bundle` answers as the Windows build; `&away` puts its library
-  // folder on a drive that is not plugged in.
+  // folder on a drive that is not plugged in. `&readerport` answers as a
+  // server with the read-only catalog port on, `&readerurl` as one that
+  // also states its address.
   const params = new URLSearchParams(location.search);
   const bundle = params.has('bundle');
   const library = { dir: 'C:\\輕小說 EPUB 匯流站\\data\\library', defaultDir: 'C:\\輕小說 EPUB 匯流站\\data\\library', available: !params.has('away'), moving: null, error: null };
@@ -179,6 +181,8 @@
         indexes: { bilinovel: index, wenku8: wenkuIndex }, sources: LABELS, health: mockHealth(), upstream: { current: 'a1b2c3d', latest: 'e4f5a6b', updateAvailable: true, checkedAt: iso(now()) }, settings,
         counts: { activeJobs: jobs.filter((j) => ['queued', 'running', 'paused'].includes(j.status)).length, followUpdates: [...follows.values()].filter((f) => f.hasUpdate).length },
         bundle, ...(bundle ? { library: libraryState() } : {}),
+        ...(params.has('readerport') || params.has('readerurl') ? { readerPort: 8446 } : {}),
+        ...(params.has('readerurl') ? { readerUrl: 'http://192.168.1.10:8446' } : {}),
         ...(appUpdate ? { appUpdate: summary(appUpdateState()) } : {}),
       });
     }
