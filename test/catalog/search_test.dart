@@ -71,8 +71,8 @@ void main() {
     }
     final q = (await normalizeAll(['魔王'])).single;
     final ids = [for (final b in searchBooks(db, q)) b['id']];
-    // exact(3), prefix by rank (1), substring by rank (2 rank1, 6 rank2),
-    // wait: 學院魔王 -> 学院魔王 contains; 前綴魔王傳 contains.
+    // The exact title first, then titles starting with the query, titles
+    // containing it (in rank order), and last the author and tag matches.
     expect(ids, [3, 1, 2, 6, 4, 5]);
     expect(searchBooks(db, ''), isEmpty);
     expect(searchBooks(db, q, limit: 2), hasLength(2));
