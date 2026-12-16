@@ -4,7 +4,7 @@
 - `upstream/adapter.dart`: the **only** importer of `package:bili_novel_packer` (enforced by `test/upstream/import_boundary_test.dart`).
 - `db.dart`: schema, migrations, the one shared connection.
 - `sources/`: source registry and default-source preference.
-- `catalog/`: `indexer.dart` + `listing_parser.dart` (bilinovel listing crawl), `probe_indexer.dart` (wenku8 id probe), `source_indexer.dart` (indexer interface and status), `normalize.dart`, `search.dart`, `book_ref.dart` (book URL parser), `work_key.dart` (title key and alias rules), `works.dart` (cross-source matching, volume alignment).
+- `catalog/`: `indexer.dart` + `listing_parser.dart` (bilinovel listing crawl), `probe_indexer.dart` (wenku8 id probe), `source_indexer.dart` (indexer interface and status), `normalize.dart`, `search.dart`, `book_ref.dart` (book URL parser), `work_key.dart` (title key and alias rules), `seed.dart` (shipped catalog snapshot: export, first-run import), `works.dart` (cross-source matching, volume alignment).
 - `epub/`: post-processing: `postprocess.dart` (OpenCC, language, media types, `<center>`), `layout.dart`, `quality.dart` (edition and credit line), `cover_match.dart`, `cover.dart` (embedded cover, for OPDS), `script_detect.dart`, `file_name.dart`, `href.dart` (href decoding).
 - `library/`: `location.dart` (library folder; movable in the Windows build), `folder_names.dart` (`繁體/`, `简体/` roots and names), `script_layout.dart` (migrates older layouts), `placement.dart` (file identity; keeps other sources and editions), `convert.dart` (script conversion of finished files), `quality_backfill.dart`, `zip_names.dart` (ZIP entry names within the 260-byte limit).
 - `probe/`: pre-download probe queue and cache (engine `inspect`).

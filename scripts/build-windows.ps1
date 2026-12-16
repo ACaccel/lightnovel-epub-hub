@@ -219,6 +219,7 @@ try {
   }
 
   Copy-Item web $Out -Recurse
+  Copy-Item seed $Out -Recurse
   Copy-Item packaging\windows\*.txt $Out
   Copy-Item LICENSE, THIRD_PARTY_NOTICES $Out
   # Read by the server and the window to compare with the latest release;

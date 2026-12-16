@@ -23,7 +23,7 @@ scripts/deploy.sh
 - **`data/` 属于 root 时**（服务在文件夹创建前就被启动过，Docker 会以 root 创建它），脚本会先把它交还给执行脚本的用户。
 - **不用脚本**也可以：`mkdir -p data && docker compose up -d --build`。没有 `.env` 时服务以 uid 1000 运行，`data/` 必须属于这个 uid；不符时先执行一次脚本，或自己在 `.env` 写入 `APP_UID` 和 `APP_GID`。
 - **rootless Docker** 未支持：容器里的普通用户对不上主机的用户，脚本的写入检查会失败并停下来。
-- **第一次启动**会在后台建立两个网站的书目索引，需要数小时，界面顶部会显示进度；期间搜索结果不完整，但可以直接粘贴书籍网址。
+- **第一次启动**会导入内附的书目快照（`seed/catalog.json.gz`），所以马上能搜索；接着在后台把书目更新到最新，界面顶部会显示进度。快照超过 7 天时，这次更新会完整重读两个网站，需要数小时，期间搜索照常可用。没有快照文件时改为从网站建立书目，完成前搜索结果不完整。
 
 没有登录机制：服务只绑定本机回环地址，其他设备要通过下面两种方式之一连接。
 
@@ -112,6 +112,7 @@ compose 服务以丢弃所有 capabilities、`no-new-privileges`、2 GB 内存�
 | `UPSTREAM_VERSION` / `UPSTREAM_VERSION_FILE` | 由镜像提供 | 界面显示的上游固定版本 |
 | `UPSTREAM_CHECK` | 打开 | 设为 `0` 禁用每日上游版本检查 |
 | `OPENCC_BIN` | `opencc` | OpenCC 命令 |
+| `CATALOG_SEED` | `seed/catalog.json.gz`（镜像：`/app/seed/catalog.json.gz`） | 内附书目快照的路径；文件不存在时从网站建立书目 |
 | `OPDS_PORT` | 未设置 | 选用；只读端口，只提供阅读器书目和书库文件（见[没有 Tailscale 时](#没有-tailscale-时)）。不能与 `PORT` 相同 |
 | `OPDS_PASSWORD` | 未设置 | 选用；只读端口要求的密码，至少 8 个字符，需要同时设置 `OPDS_PORT` |
 | `OPDS_URL` | 未设置 | 选用；其他设备连到只读端口的地址（`http://<主机 IP>:<端口>`，不含路径），只用来在设置窗口显示完整的书目网址，需要同时设置 `OPDS_PORT` |
@@ -179,9 +180,10 @@ zip 保留为 artifact 14 天；推送版本 tag 时还会把它发布成 releas
 
 版本号格式是 `vMAJOR.MINOR.PATCH`，开发阶段用 0.x。
 
-1. 在 `main` 上挑一个 CI 通过的提交。
-2. 打一个 annotated tag，tag 的消息就是 release notes。
-3. 推送这个 tag。
+1. 在已部署的主机上运行 `scripts/export-catalog.sh` 更新书目快照，提交并推送。CI 连不到这两个网站，所以快照只能从有完整书目的部署导出。
+2. 在 `main` 上挑一个 CI 通过的提交。
+3. 打一个 annotated tag，tag 的消息就是 release notes。
+4. 推送这个 tag。
 
 ```bash
 git tag -a v0.1.0 -F notes.md

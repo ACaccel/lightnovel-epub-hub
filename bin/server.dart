@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:lightnovel_epub_hub/bundle.dart';
 import 'package:lightnovel_epub_hub/catalog/indexer.dart';
 import 'package:lightnovel_epub_hub/catalog/probe_indexer.dart';
+import 'package:lightnovel_epub_hub/catalog/seed.dart';
 import 'package:lightnovel_epub_hub/catalog/work_key.dart';
 import 'package:lightnovel_epub_hub/db.dart';
 import 'package:lightnovel_epub_hub/engines/engine.dart';
@@ -207,6 +208,8 @@ Future<void> main(List<String> args) async {
   for (final sub in ['library', 'jobs', 'cache', 'logs']) {
     Directory(p.join(config.dataDir, sub)).createSync(recursive: true);
   }
+  // Resolved before the working directory moves.
+  final catalogSeed = File(p.absolute(catalogSeedPath));
   // Upstream's global logger writes bili_novel.log into the cwd.
   Directory.current = p.join(config.dataDir, 'logs');
 
@@ -256,6 +259,16 @@ Future<void> main(List<String> args) async {
           probe: engines.forSource(source)!.probe,
         ),
   };
+  // A new installation searches the shipped snapshot at once; the indexers
+  // then update it instead of reading each site from the start.
+  try {
+    final seeded = importCatalogSeed(db, catalogSeed, sources: indexers.keys);
+    for (final e in seeded.entries) {
+      stdout.writeln('Catalog of ${e.key}: ${e.value} books from the snapshot');
+    }
+  } catch (e) {
+    stderr.writeln('catalog snapshot ${catalogSeed.path} not used: $e');
+  }
   final health = SourceHealth(
     db,
     sources: engines.sources.toList(),

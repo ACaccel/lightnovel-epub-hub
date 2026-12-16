@@ -9,6 +9,7 @@ scripts/check.sh   # every check; CI runs it with --ci (dart format then only ve
 scripts/test-web.sh   # only the browser tests of web/
 docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e PUB_CACHE=/app/.dart_tool/pub-cache -v "$PWD":/app -w /app lightnovel-epub-hub-dev dart test test/<file>   # one test file; check.sh builds the image
 scripts/third-party-notices.sh   # after changing dependencies; refreshes THIRD_PARTY_NOTICES
+scripts/export-catalog.sh   # before a release; refreshes seed/catalog.json.gz from data/app.db
 scripts/deploy.sh   # candidate image, smoke test, then switches the running service (restarts it; only when asked)
 ```
 
@@ -24,7 +25,8 @@ Releases: an annotated `vX.Y.Z` tag on `main` makes CI publish the Windows zip (
 - `web/`: static UI; read [docs/agents/web.md](docs/agents/web.md) before changing it.
 - `packaging/windows/` + `scripts/build-windows.ps1`: the Windows zip; rules in [packaging/windows/AGENTS.md](packaging/windows/AGENTS.md).
 - `test/`: Dart tests mirror `lib/`; helpers and browser tests in [test/AGENTS.md](test/AGENTS.md).
-- `scripts/`: check, deploy, rollback, engine update, notices.
+- `seed/catalog.json.gz`: catalog snapshot a new installation starts from; written only by `scripts/export-catalog.sh` (`tool/export_catalog_seed.dart`).
+- `scripts/`: check, deploy, rollback, engine update, notices, catalog snapshot.
 
 ## Docs
 

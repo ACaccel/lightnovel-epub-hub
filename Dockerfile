@@ -56,6 +56,7 @@ RUN apt-get update \
 COPY --from=build /out/ /app/
 COPY --from=engines-python /app/engines/ /app/engines/
 COPY web /app/web
+COPY seed /app/seed
 COPY LICENSE THIRD_PARTY_NOTICES /app/
 ENV HOST=0.0.0.0 \
     PORT=8445 \
@@ -63,6 +64,7 @@ ENV HOST=0.0.0.0 \
     WEB_DIR=/app/web \
     JOB_BIN=/app/bin/job \
     ENGINES_DIR=/app/engines \
+    CATALOG_SEED=/app/seed/catalog.json.gz \
     PYTHONDONTWRITEBYTECODE=1 \
     UPSTREAM_VERSION_FILE=/app/UPSTREAM_VERSION
 USER 1000:1000

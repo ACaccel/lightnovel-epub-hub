@@ -1,11 +1,13 @@
 // Post-build check run by scripts/update.sh inside a candidate image: proves
-// that OpenCC and SQLite load and that every engine passes its offline
+// that OpenCC and SQLite load, that the catalog snapshot is there and
+// readable, and that every engine passes its offline
 // selftest and can fetch a known book from its site. `--offline` skips the
 // site fetches, for CI runners whose addresses the sites may block.
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:lightnovel_epub_hub/bundle.dart';
+import 'package:lightnovel_epub_hub/catalog/seed.dart';
 import 'package:lightnovel_epub_hub/db.dart';
 import 'package:lightnovel_epub_hub/engines/engine.dart';
 import 'package:lightnovel_epub_hub/health/source_health.dart';
@@ -16,6 +18,7 @@ Future<void> main(List<String> args) async {
   final engines = EngineRegistry.load(
     Platform.environment['ENGINES_DIR'] ?? inBundle('engines') ?? 'engines',
   );
+  final catalogSeed = File(catalogSeedPath).absolute;
   // Engines may write logs to their cwd (upstream bili_novel_packer does).
   Directory.current = Directory.systemTemp.createTempSync('smoke');
   final checks = <String, Future<void> Function()>{
@@ -23,6 +26,13 @@ Future<void> main(List<String> args) async {
     'opencc': () async {
       final out = await openccConvert(['头发'], 's2tw');
       if (out.single != '頭髮') throw StateError('unexpected: $out');
+    },
+    'catalog snapshot': () async {
+      final counts = readCatalogSeedCounts(catalogSeed);
+      if (counts.isEmpty) throw StateError('no books in ${catalogSeed.path}');
+      stdout.writeln(
+        '  ${counts.entries.map((e) => '${e.key} ${e.value}').join(', ')}',
+      );
     },
     for (final engine in engines.engines) ...{
       if (engine.supports('selftest'))
