@@ -41,10 +41,12 @@ def use_ascii_ca_bundle() -> None:
     import ctypes
 
     buffer = ctypes.create_unicode_buffer(1024)
-    if ctypes.windll.kernel32.GetShortPathNameW(bundle, buffer, len(buffer)):
-        if buffer.value.isascii():
-            os.environ["CURL_CA_BUNDLE"] = buffer.value
-            return
+    if (
+        ctypes.windll.kernel32.GetShortPathNameW(bundle, buffer, len(buffer))
+        and buffer.value.isascii()
+    ):
+        os.environ["CURL_CA_BUNDLE"] = buffer.value
+        return
     import shutil
 
     folder = os.path.join(
@@ -561,10 +563,9 @@ def expect_error(argv: list[str], fetcher: FixtureFetcher, message: str) -> None
 
 
 def write_spec(spec: object) -> str:
-    handle = tempfile.NamedTemporaryFile(
+    with tempfile.NamedTemporaryFile(
         "w", suffix=".json", delete=False, encoding="utf-8"
-    )
-    with handle:
+    ) as handle:
         if isinstance(spec, str):
             handle.write(spec)
         else:

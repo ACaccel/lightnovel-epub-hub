@@ -1,6 +1,5 @@
-from playwright.sync_api import expect
-
 from conftest import BASE
+from playwright.sync_api import expect
 
 
 def test_no_warning_while_sources_work(desktop):

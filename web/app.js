@@ -1,5 +1,3 @@
-'use strict';
-
 // ---------- helpers ----------
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -41,7 +39,7 @@ const pad = (n) => String(n).padStart(2, '0');
 
 function fmtDate(iso) {
   const d = new Date(iso);
-  if (isNaN(d)) return '';
+  if (Number.isNaN(d.getTime())) return '';
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
@@ -62,7 +60,7 @@ function fmtClock(sec) {
 // Today shows the time only, this year drops the year.
 function fmtWhen(iso) {
   const d = new Date(iso);
-  if (isNaN(d)) return '';
+  if (Number.isNaN(d.getTime())) return '';
   const now = new Date();
   const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   if (d.toDateString() === now.toDateString()) return time;
@@ -175,7 +173,7 @@ async function api(path, { method = 'GET', body, quiet = false, text = false } =
   const isJson = (res.headers.get('content-type') || '').includes('json');
   const data = text ? await res.text() : isJson ? await res.json().catch(() => null) : await res.text();
   if (!res.ok) {
-    const err = new Error((data && data.error) || `操作失敗（${res.status}）`);
+    const err = new Error(data?.error || `操作失敗（${res.status}）`);
     if (!quiet) toast(err.message, 'error');
     throw err;
   }
@@ -845,7 +843,7 @@ function renderPanel() {
   const drawVols = () => clear(volsBox, bk.view === 'all' || !srcs.includes(bk.view) ? allView() : sourceView(bk.view));
   const drawProgress = () => {
     const p = bk.probe;
-    if (!p || !p.total) return clear(progEl);
+    if (!p?.total) return clear(progEl);
     const pct = Math.round((p.done / p.total) * 100);
     clear(progEl, p.running
       ? [h('span', {}, `品質探查 ${p.done} / ${p.total} 卷`), h('span', { class: 'prog-bar' }, h('i', { style: `width:${pct}%` })),
@@ -1248,7 +1246,7 @@ function endedHead(ended) {
 
 // Volume names usually repeat the book title ("魔女之旅 1"); show only the rest.
 function shortVolume(title, name) {
-  let rest = name.startsWith(title) ? name.slice(title.length).replace(/^[\s:：·\-—]+/, '') : name;
+  const rest = name.startsWith(title) ? name.slice(title.length).replace(/^[\s:：·\-—]+/, '') : name;
   if (!rest) return '全一卷';
   if (/^\d+$/.test(rest)) return `第 ${rest} 卷`;
   return rest;
@@ -1378,8 +1376,8 @@ function tickElapsed() {
   for (const el of document.querySelectorAll('.js-elapsed')) {
     const start = new Date(el.dataset.start).getTime();
     const [elT, etaT] = [el.querySelector('.t-el'), el.querySelector('.t-eta')];
-    el.hidden = isNaN(start);
-    if (isNaN(start)) continue;
+    el.hidden = Number.isNaN(start);
+    if (Number.isNaN(start)) continue;
     const id = el.closest('[data-job]')?.dataset.job;
     seen.add(id);
     const elapsed = (now - start) / 1000;
@@ -1783,7 +1781,7 @@ async function loadFollows(silent) {
 
 function fmtAgo(iso) {
   const t = new Date(iso).getTime();
-  if (isNaN(t)) return '';
+  if (Number.isNaN(t)) return '';
   const min = Math.round((Date.now() - t) / 60000);
   if (min < 1) return '剛剛';
   if (min < 60) return `${min} 分鐘前`;
@@ -2396,7 +2394,7 @@ async function init() {
       location.hash = tabHash('search');
     }
     state.q = input.value.trim();
-    if (state.results && state.results.length && state.q) {
+    if (state.results?.length && state.q) {
       location.hash = resultHref(state.results[0]);
     } else {
       runSearch(input.value, { openFirst: true });

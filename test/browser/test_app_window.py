@@ -1,7 +1,5 @@
 from playwright.sync_api import expect
 
-from conftest import BASE
-
 # Stands in for WebView2's window.chrome.webview: records what the page posts
 # and answers shell:get the way the Windows app does.
 FAKE_HOST = """

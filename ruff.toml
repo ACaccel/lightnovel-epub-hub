@@ -1,0 +1,6 @@
+# Lint only; `ruff format` is not applied to this repository.
+include = ["engines/**/*.py", "test/browser/**/*.py"]
+
+[lint.per-file-ignores]
+# The adapter must set up sys.path and the CA bundle before importing upstream.
+"engines/wenku8/adapter.py" = ["E402"]

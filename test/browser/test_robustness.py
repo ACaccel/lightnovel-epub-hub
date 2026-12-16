@@ -1,7 +1,6 @@
 """Link safety, hidden-tab polling, persistent error toasts and mock coverage."""
-from playwright.sync_api import expect
-
 from conftest import BASE
+from playwright.sync_api import expect
 
 # Counts requests to /api/jobs and lets a test flip document.hidden.
 HOOK = """
@@ -51,7 +50,7 @@ def test_unsafe_urls_do_not_become_links(desktop):
 
 
 def test_missing_mock_script_falls_back(desktop):
-    ui, page = desktop, desktop.page
+    page = desktop.page
     page.route("**/dev/mock.js", lambda route: route.fulfill(status=404, body="not found"))
     # Without the mock the real API does not exist either; the page must still render.
     page.route("**/api/**", lambda route: route.fulfill(status=503, body="{}", content_type="application/json"))
