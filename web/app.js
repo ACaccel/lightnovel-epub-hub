@@ -189,6 +189,7 @@ const state = {
   status: null,
   results: null,
   searching: false,
+  indexingShown: false,
   jobs: [],
   library: null,
   follows: null,
@@ -280,6 +281,16 @@ async function loadStatus() {
   renderStatus();
 }
 
+// A source's first pass over its catalog: until it ends, search misses the
+// books not reached yet. Later passes only refresh a complete catalog.
+const firstIndexing = (ix) => ix.state === 'building' && !ix.lastUpdated;
+
+// What to tell the user while a first pass runs, or null.
+function indexingNote() {
+  const building = Object.values(state.status?.indexes || {}).some(firstIndexing);
+  return building ? '首次建立書目需要數小時，期間搜尋結果不完整；找不到的書可以直接貼上書籍網址。' : null;
+}
+
 function renderStatus() {
   const s = state.status;
   if (!s) return;
@@ -296,17 +307,22 @@ function renderStatus() {
       // wenku8 is indexed by probing ids one by one, so its end is unknown
       // until enough ids in a row are missing; listing pages have a total.
       const byId = ix.pagesTotal > 1000;
+      const what = firstIndexing(ix) ? '首次建立書目' : '書目更新中';
       notes.push(byId
-        ? `${ix.label}書目更新中：已檢查 ${ix.pagesDone.toLocaleString()} 個書號，收錄 ${ix.bookCount.toLocaleString()} 本`
-        : `${ix.label}書目更新中：${ix.pagesDone}/${ix.pagesTotal} 頁，收錄 ${ix.bookCount.toLocaleString()} 本`);
+        ? `${ix.label}${what}：已檢查 ${ix.pagesDone.toLocaleString()} 個書號，收錄 ${ix.bookCount.toLocaleString()} 本`
+        : `${ix.label}${what}：${ix.pagesDone}/${ix.pagesTotal} 頁，收錄 ${ix.bookCount.toLocaleString()} 本`);
     } else if (ix.state === 'error') {
       warn = true;
       notes.push(`${ix.label}書目更新失敗${ix.error ? '：' + ix.error : ''}，目前收錄 ${ix.bookCount || 0} 本`);
     }
   }
+  const first = indexingNote();
+  if (first) notes.push(first);
   line.classList.toggle('warn', warn);
   line.hidden = !notes.length;
   line.textContent = notes.join('　');
+  // The search view explains an incomplete catalog too.
+  if (state.tab === 'search' && !!first !== state.indexingShown) renderSearch();
 
   renderHealth(s);
   renderLibraryLocation(s);
@@ -429,12 +445,15 @@ const resultKey = (b) => resultHref(b).replace('#/book/', '');
 
 function renderSearch(error) {
   const view = $('#view-search');
+  const indexing = indexingNote();
+  state.indexingShown = !!indexing;
   if (error) return clear(view, h('div', { class: 'empty' }, error));
   if (state.searching && !state.results) return clear(view, h('div', { class: 'empty' }, '搜尋中…'));
   if (state.results == null) {
     return clear(view, h('div', { class: 'empty' },
       h('p', {}, '輸入書名或作者即可搜尋。'),
-      h('p', { class: 'small' }, '也可以直接貼上書籍網址。')));
+      h('p', { class: 'small' }, '也可以直接貼上書籍網址。'),
+      indexing ? h('p', { class: 'small indexing-note' }, indexing) : null));
   }
   const only = state.searchSource;
   const shown = only === 'all' ? state.results : state.results.filter((b) => b.sources?.some((x) => x.source === only));
@@ -443,7 +462,9 @@ function renderSearch(error) {
       type: 'button', class: only === key ? 'on' : '', 'aria-pressed': String(only === key), 'data-src': key === 'all' ? null : key,
       onclick: () => { state.searchSource = key; renderSearch(); },
     }, label)));
-  if (!shown.length) return clear(view, state.results.length ? filter : null, h('div', { class: 'empty' }, '找不到符合的書'));
+  if (!shown.length) return clear(view, state.results.length ? filter : null, h('div', { class: 'empty' },
+    h('p', {}, '找不到符合的書'),
+    indexing ? h('p', { class: 'small indexing-note' }, indexing) : null));
   clear(view, filter, h('ul', { class: 'results' }, shown.map((b) => h('li', {},
     h('a', { class: 'card book-card' + (decodeURIComponent(resultKey(b)) === state.bookId ? ' active' : ''), href: resultHref(b) },
       coverImg(b),
