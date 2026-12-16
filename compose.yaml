@@ -29,7 +29,7 @@ services:
     pids_limit: 512
     # The image has no curl; python3 is there for the wenku8 engine. The
     # endpoint answers 200 even when a source is down (see docs/operations.md,
-    # "Monitoring"), so this only tells whether the server itself responds.
+    # "監控"), so this only tells whether the server itself responds.
     healthcheck:
       test:
         - CMD

@@ -79,7 +79,7 @@ scripts/deploy.sh
 
 切換會重啟服務，所以有下載正在執行時，腳本會拒絕執行（排隊和暫停的下載重啟後會保留）；請等它完成，或加上 `--force`。`scripts/deploy.sh --check` 只檢查這一點。服務不在 `http://127.0.0.1:8445` 時，用 `SERVICE_URL` 指定位址。
 
-CI（`.github/workflows/ci.yml`）在每次 push 時執行 [AGENTS.md](../AGENTS.md) 列出的檢查並建置映像檔，但 smoke test 加上 `--offline`：網站可能封鎖 GitHub 代管的執行環境，所以實際查書只在這裡跑。
+CI（`.github/workflows/ci.yml`）在每次 push 時執行 `scripts/check.sh --ci`，和本機的檢查相同（見 [README](../README.md#開發)）。其中的 smoke test 加上 `--offline`：網站可能封鎖 GitHub 代管的執行環境，所以實際查書只在部署時跑。
 
 compose 服務以丟棄所有 capabilities、`no-new-privileges`、2 GB 記憶體上限、最多 512 個行程的方式執行；大型工作被終止時，到 `compose.yaml` 調高 `mem_limit`。健康檢查用映像檔裡的 `python3` 呼叫 `/api/status`（映像檔沒有 curl），伺服器有回應時 `docker ps` 顯示 `healthy`；與[監控](#監控)的檢查一致，來源失效不會讓它變成 unhealthy。設定在下次 `docker compose up -d` 生效。
 
@@ -121,24 +121,80 @@ Windows 資料夾會改變這些預設值（見 [Windows 版建置](#windows-版
 
 ## Windows 版建置
 
-`scripts/build-windows.ps1`（PowerShell 5.1 以上，在 `PATH` 有 Dart SDK、.NET SDK 8 以上、Python 3.13 和 git 的 Windows 上執行）會產生 `dist\lightnovel-epub-hub\` 和 `dist\lightnovel-epub-hub-<version>-windows-x64.zip`。它編譯伺服器、job 和 bilinovel 引擎，從 `packaging/windows/app/` 建置應用程式視窗（NuGet 依 `packages.lock.json` 以鎖定模式還原），取得固定版本的 wenku8 上游並把套件裝進 embeddable Python，再加入 OpenCC 和它需要的 Microsoft C++ 執行階段 DLL（`-VcRuntimeDir` 指定放這些 DLL 的資料夾；沒指定時從 Visual Studio 的可轉散發資料夾和 `System32` 中取最新的版本）。這些 DLL 必須有 Microsoft 簽章，版本也不能比編譯 OpenCC 的工具組舊（從 `opencc.exe` 讀出）；版本太舊時 OpenCC 會因存取違規而崩潰。Python 和 OpenCC 的下載檔會比對固定的 SHA-256，並快取在 `dist\cache\`。
+`scripts/build-windows.ps1` 產生 `dist\lightnovel-epub-hub\` 和 `dist\lightnovel-epub-hub-<version>-windows-x64.zip`。在 Windows 上執行，需要 PowerShell 5.1 以上，以及 `PATH` 裡的 Dart SDK、.NET SDK 8 以上、Python 3.13 和 git。
 
-CI 的 `windows` 工作會執行建置、`dart test`、`bin\smoke.exe --offline` 和 `scripts\test-windows-update.ps1`（以建置出的視窗 exe 當更新程式，用真實的 `--apply-update` 參數，對程式換成替身的假資料夾做換檔和回滾；`-App` 可以指定任何一個建置，例如在 Windows VM 裡），並把 zip 保留為 artifact 14 天；推送版本 tag 時還會把它發布成 release（見[發布版本](#發布版本)）。`-Version` 會把版本號寫進應用程式視窗的 exe 和 zip 檔名，其他建置則標示 0.0.0。zip 內的路徑以 `/` 分隔；遇到非 ASCII 的檔名時腳本會中止，讓每種解壓縮工具看到的檔名都一樣。使用者執行 `lightnovel-epub-hub.exe`；`README.txt` 說明 SmartScreen、縮到通知區域、資料資料夾、更新和移除。視窗把伺服器輸出寫到 `data\logs\server.log`，偏好存在 `data\window.json`，WebView2 的設定檔放在 `data\webview\`。登入時自動啟動是使用者層級的 Run 項目 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\lightnovel-epub-hub`，以 `--background` 啟動程式（只有通知區域圖示，第一次開啟視窗時才載入網頁）。在設定裡選的書庫資料夾記在 `data\library.json`（`{"dir": "D:\\輕小說"}`，搬移期間另有 `"moving"`）；沒有這個檔案時，書庫在 `data\library\`。啟動時那個資料夾不存在（例如外接硬碟沒接上），介面會顯示橫幅，佇列中的下載會等待，每 30 秒再檢查一次。`bin\server.exe` 仍可單獨在主控台執行（這時會開啟預設瀏覽器），視窗出問題時可以用來排查。
+### 建置步驟
 
-建置會寫入 `VERSION`（沒有 `-Version` 時是 0.0.0）。視窗提供從最新 release 一鍵更新：每天檢查（設定裡可以關閉），由伺服器下載並核對 SHA-256，由視窗安裝並重新啟動，新版沒有正常啟動就還原（機制見[架構](architecture.md#需要知道的行為)）。0.0.0 的建置只在使用者要求時檢查；使用者無法寫入的資料夾（Program Files）改為提供下載頁。`APP_UPDATE_URL` 可以讓檢查改讀另一個 GitHub API 格式的發布資訊，供測試使用。v0.1.0 沒有更新程式，使用者要手動換掉一次。更新程式（`Updater.cs`）和回滾時保留記錄的修正，要晚一個版本才對使用者生效，因為執行它們的是被換掉的那個版本。還原之後，`data\logs\update.log` 和 `server.prev.log` 留有失敗那個版本的紀錄。`README.txt` 說明更新中斷時怎麼復原（把 release 解壓縮後覆蓋到資料夾，保留 `data\`），以及怎麼還原 `data\update\app.db.bak`。
+1. 編譯伺服器、job 和 bilinovel 引擎。
+2. 從 `packaging/windows/app/` 建置應用程式視窗（NuGet 依 `packages.lock.json` 以鎖定模式還原）。
+3. 取得固定版本的 wenku8 上游，並把套件裝進 embeddable Python。
+4. 加入 OpenCC 和它需要的 Microsoft C++ 執行階段 DLL。
+5. 寫入 `VERSION` 並打包 zip。
 
-在資料夾內，上表的設定預設改用資料夾自己的 `data\`、`web\`、`engines\`、`bin\job.exe` 和 `opencc\`；`HOST` 固定為 `127.0.0.1`，`Host` 標頭不是本機名稱的請求回 403，上游版本檢查關閉。環境變數仍可覆寫路徑。
+- **版本號**：`-Version` 會把版本號寫進 `VERSION`、應用程式視窗的 exe 和 zip 檔名；沒有指定時標示 0.0.0。
+- **C++ 執行階段 DLL**：`-VcRuntimeDir` 指定放這些 DLL 的資料夾；沒指定時從 Visual Studio 的可轉散發資料夾和 `System32` 中取最新的版本。DLL 必須有 Microsoft 簽章，版本也不能比編譯 OpenCC 的工具組舊（從 `opencc.exe` 讀出）；版本太舊時 OpenCC 會因存取違規而崩潰。
+- **下載檔**：Python 和 OpenCC 的下載檔會比對固定的 SHA-256，並快取在 `dist\cache\`。
+- **zip 內的路徑**以 `/` 分隔；遇到非 ASCII 的檔名時腳本會中止，讓每種解壓縮工具看到的檔名都一樣。
+
+### Windows 的 CI
+
+CI 的 `windows` 工作依序執行：
+
+1. 建置。
+2. `dart test`。
+3. `bin\smoke.exe --offline`。
+4. `scripts\test-windows-update.ps1`：以建置出的視窗 exe 當更新程式，用真實的 `--apply-update` 參數，對程式換成替身的假資料夾做換檔和回滾。`-App` 可以指定任何一個建置，例如在 Windows VM 裡。
+
+zip 保留為 artifact 14 天；推送版本 tag 時還會把它發布成 release（見[發布版本](#發布版本)）。
+
+### 資料夾的內容
+
+使用者執行 `lightnovel-epub-hub.exe`；`README.txt` 說明 SmartScreen、縮到通知區域、資料資料夾、更新和移除。
+
+| 路徑 | 內容 |
+|---|---|
+| `data\logs\server.log` | 視窗寫入的伺服器輸出 |
+| `data\window.json` | 視窗偏好 |
+| `data\webview\` | WebView2 的設定檔 |
+| `data\library.json` | 在設定裡選的書庫資料夾（`{"dir": "D:\\輕小說"}`，搬移期間另有 `"moving"`）；沒有這個檔案時，書庫在 `data\library\` |
+
+- **設定的預設值**：在資料夾內，[設定](#設定)表中的預設值改用資料夾自己的 `data\`、`web\`、`engines\`、`bin\job.exe` 和 `opencc\`；`HOST` 固定為 `127.0.0.1`，`Host` 標頭不是本機名稱的請求回 403，上游版本檢查關閉。環境變數仍可覆寫路徑。
+- **登入時自動啟動**：使用者層級的 Run 項目 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\lightnovel-epub-hub`，以 `--background` 啟動程式（只有通知區域圖示，第一次開啟視窗時才載入網頁）。
+- **書庫資料夾不存在**（例如外接硬碟沒接上）：介面會顯示橫幅，佇列中的下載會等待，每 30 秒再檢查一次。
+- **排查**：`bin\server.exe` 仍可單獨在主控台執行（這時會開啟預設瀏覽器），視窗出問題時可以用來排查。
+
+### 程式內更新
+
+視窗提供從最新 release 一鍵更新：每天檢查（設定裡可以關閉），由伺服器下載並核對 SHA-256，由視窗安裝並重新啟動，新版沒有正常啟動就還原（機制見[架構](architecture.md#windows-版的軟體更新)）。
+
+- 0.0.0 的建置只在使用者要求時檢查。
+- 使用者無法寫入的資料夾（Program Files）改為提供下載頁。
+- `APP_UPDATE_URL` 可以讓檢查改讀另一個 GitHub API 格式的發布資訊，供測試使用。
+- v0.1.0 沒有更新程式，使用者要手動換掉一次。
+- 更新程式（`Updater.cs`）和回滾時保留記錄的修正，要晚一個版本才對使用者生效，因為執行它們的是被換掉的那個版本。
+- 還原之後，`data\logs\update.log` 和 `server.prev.log` 留有失敗那個版本的紀錄。
+- `README.txt` 說明更新中斷時怎麼復原（把 release 解壓縮後覆蓋到資料夾，保留 `data\`），以及怎麼還原 `data\update\app.db.bak`。
 
 ## 發布版本
 
-版本號格式是 `vMAJOR.MINOR.PATCH`，開發階段用 0.x。在 `main` 上挑一個 CI 通過的提交，打一個 annotated tag，tag 的訊息就是 release notes。接著推送這個 tag：
+版本號格式是 `vMAJOR.MINOR.PATCH`，開發階段用 0.x。
+
+1. 在 `main` 上挑一個 CI 通過的提交。
+2. 打一個 annotated tag，tag 的訊息就是 release notes。
+3. 推送這個 tag。
 
 ```bash
 git tag -a v0.1.0 -F notes.md
 git push origin v0.1.0
 ```
 
-CI 會對這個 tag 跑完所有檢查，用這個版本號建置 Windows zip，再由 `release` 工作發布一個附上 zip 的 GitHub release。沒有訊息的 lightweight tag 會讓這個工作失敗。這則 tag 訊息就是專案的變更記錄：沒有 `CHANGELOG` 檔，所以要寫給看 release 頁面的人讀，並用繁體中文撰寫。zip 檔名帶有版本號（`lightnovel-epub-hub-0.1.0-windows-x64.zip`）；`https://github.com/ACaccel/lightnovel-epub-hub/releases/latest` 永遠開啟最新的 release。發布失敗時，先在 GitHub 刪掉該 release 和 tag，修正原因後再打一次 tag。Docker 部署不受影響，它是從工作目錄建置的。已安裝的 Windows 版透過 `releases/latest` 找到新版，並用 GitHub 為檔案列出的 `digest` 核對 zip，所以不要手動替換已發布的檔案，請改發布新版本。發布說明會顯示在更新對話框裡。
+CI 會對這個 tag 跑完所有檢查，用這個版本號建置 Windows zip，再由 `release` 工作發布一個附上 zip 的 GitHub release。
+
+- **tag 訊息**就是專案的變更記錄：沒有 `CHANGELOG` 檔，所以要寫給看 release 頁面的人讀，並用繁體中文撰寫。它也會顯示在更新對話框裡。沒有訊息的 lightweight tag 會讓 `release` 工作失敗。
+- **檔名與網址**：zip 檔名帶有版本號（`lightnovel-epub-hub-0.1.0-windows-x64.zip`）；`https://github.com/ACaccel/lightnovel-epub-hub/releases/latest` 永遠開啟最新的 release。
+- **發布失敗時**，先在 GitHub 刪掉該 release 和 tag，修正原因後再打一次 tag。
+- **不要手動替換已發布的檔案**，請改發布新版本：已安裝的 Windows 版透過 `releases/latest` 找到新版，並用 GitHub 為檔案列出的 `digest` 核對 zip。
+- Docker 部署不受影響，它是從工作目錄建置的。
 
 ## 固定的輸入
 
@@ -152,16 +208,29 @@ CI 會對這個 tag 跑完所有檢查，用這個版本號建置 Windows zip，
 | Dart 套件 | `pubspec.lock`；CI、映像檔與 Windows 建置都執行 `dart pub get --enforce-lockfile`，鎖定檔不符就失敗，不會重新解析 | 在工具鏈映像檔執行 `dart pub get`，再重新產生[第三方聲明](#第三方聲明) |
 | Python 套件 | `engines/wenku8/requirements.txt`：版本加上 Linux（x86_64、aarch64）與 Windows wheel 的 SHA-256；pip 以 `--require-hashes` 且只裝 wheel | 版本不動；要改版本時，替每個平台的 wheel 算雜湊（各平台執行 `pip download --no-deps --only-binary=:all:`，再 `sha256sum`） |
 | Debian 基底映像檔、Windows 的 Python 與 OpenCC | `Dockerfile` 的 digest；`build-windows.ps1` 的版本與 SHA-256 | digest 或版本與雜湊一起改 |
+| 檢查工具（Biome、ruff、shellcheck、actionlint、gitleaks、Playwright） | `scripts/check.sh` 與 `scripts/test-web.sh` 裡的映像檔標籤 | 改標籤後執行 `scripts/check.sh`；Playwright 的標籤要和 `test/browser/requirements.txt` 的版本一致 |
 
 不使用 Dependabot，因為它會自行開 pull request；有安全公告或需要新功能時，再手動更新。CI 在同一個 ref 有較新的 push 時，會取消進行中的執行；tag 的執行不會被取消，因為它負責發布。
 
 ## 第三方聲明
 
-`THIRD_PARTY_NOTICES` 列出隨附的第三方軟體與授權全文。映像檔把它放在 `/app/THIRD_PARTY_NOTICES`，Windows zip 放在根目錄（`scripts/build-windows.ps1` 負責複製）。`DART PACKAGES` 標記之間的段落由 `pubspec.lock` 產生：鎖定檔變動後，執行 `scripts/third-party-notices.sh`（使用工具鏈映像檔 `lightnovel-epub-hub-dev`，見 [AGENTS.md](../AGENTS.md)）並提交結果。其餘內容手寫：引擎的 requirements、引擎上游、`build-windows.ps1` 裡的 OpenCC 或 Python 版本、WebView2 套件、內附的 opencc-js 有變動時，依該版本的授權文字更新對應區塊。
+`THIRD_PARTY_NOTICES` 列出隨附的第三方軟體與授權全文。映像檔把它放在 `/app/THIRD_PARTY_NOTICES`，Windows zip 放在根目錄（`scripts/build-windows.ps1` 負責複製）。
+
+- **`DART PACKAGES` 標記之間的段落**由 `pubspec.lock` 產生：鎖定檔變動後，執行 `scripts/third-party-notices.sh` 並提交結果。它使用工具鏈映像檔 `lightnovel-epub-hub-dev`，`scripts/check.sh` 會建置這個映像檔。
+- **其餘內容手寫**：引擎的 requirements、引擎上游、`build-windows.ps1` 裡的 OpenCC 或 Python 版本、WebView2 套件、內附的 opencc-js 有變動時，依該版本的授權文字更新對應區塊。
 
 ## 監控
 
-監控工具可以輪詢 `/api/status`（作者用自己的主機管理工具 LCM，以 `lightnovel-epub-hub` 為名）。該端點回傳 `indexes`、`sources`、`engines`、`upstream`、`health`、`settings`、`counts` 和 `bundle`（服務版為 false；Windows 版另有 `library`；啟用唯讀連接埠時另有 `readerPort`，設定 `OPDS_URL` 時另有 `readerUrl`）。`health` 列出每個來源的 `ok`、`since`、`reason` 和 `checkedAt`（判定方式見 [architecture.md](architecture.md)）。來源故障時這個端點仍回 200：監控工具通常只看回應代碼，而重啟服務修不好網站。來源故障或有較新的上游版本時，介面會顯示橫幅。下載工作紀錄在 `data/jobs/<id>/`。
+監控工具可以輪詢 `/api/status`。來源故障時這個端點仍回 200：監控工具通常只看回應代碼，而重啟服務修不好網站。來源故障或有較新的上游版本時，介面會顯示橫幅。
+
+端點回傳的欄位：
+
+- `indexes`、`sources`、`engines`、`upstream`、`settings`、`counts`。
+- `health`：每個來源的 `ok`、`since`、`reason` 和 `checkedAt`（判定方式見 [architecture.md](architecture.md)）。
+- `bundle`：服務版為 false；Windows 版另有 `library`。
+- `readerPort`：啟用唯讀連接埠時才有；設定 `OPDS_URL` 時另有 `readerUrl`。
+
+下載工作紀錄在 `data/jobs/<id>/`。
 
 ## 升級引擎
 
@@ -178,10 +247,11 @@ Python 引擎的 ref 必須是完整的 40 位十六進位 commit。`update.sh` 
 
 ## 移除
 
+在專案資料夾裡執行：
+
 ```bash
 sudo tailscale serve --https=8445 off   # 有用 Tailscale 時
-lcm resource retire lightnovel-epub-hub --reason uninstall --confirm lightnovel-epub-hub  # 從作者自己的主機管理工具（LCM）取消註冊；其他環境略過這行
 docker compose down --rmi all
-docker image rm lightnovel-epub-hub-dev lightnovel-epub-hub:previous 2>/dev/null
-rm -rf ~/lightnovel-epub-hub   # 包含已下載的 EPUB
+docker image rm lightnovel-epub-hub-dev lightnovel-epub-hub:previous lightnovel-epub-hub:check 2>/dev/null
+cd .. && rm -rf lightnovel-epub-hub   # 包含已下載的 EPUB
 ```

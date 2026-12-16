@@ -26,7 +26,7 @@ for arg in "$@"; do
 done
 cd "$(dirname "$(readlink -f "$0")")/.."
 service_url="${SERVICE_URL:-http://127.0.0.1:8445}"
-jobs_url="${JOBS_URL:-$service_url/api/jobs}"
+jobs_url="$service_url/api/jobs"
 image=lightnovel-epub-hub
 
 # Fails while the running service has a running download: the switch restarts

@@ -2,7 +2,7 @@
 
 [繁體中文](../sources.md) | 简体中文
 
-评估于 2026-12-07 在本主机（台湾家用 IP）进行，记录每个引擎的选择理由，以及添加来源前要确认的事。这些网站经常更换反爬手段，引用任何结论前请重新测试。
+评估于 2026-12-07 在一台使用台湾家用 IP 的 Linux 主机上进行，记录每个引擎的选择理由，以及添加来源前要确认的事。这些网站经常更换反爬手段，引用任何结论前请重新测试。
 
 ## 内容从哪里来
 
@@ -27,7 +27,7 @@
 | 来源 | 引擎 | 理由 |
 |---|---|---|
 | 哔哩 | montaro2017/bili_novel_packer（Dart，MIT） | 同样 4 章的实测中，唯一产出完整且段落顺序正确内文的工具。它从 `chapterlog.js` 解析段落打乱规则、救回 `javascript:cid()` 章节，并追踪分页章节。每月发版；issue 首次回应中位数不到一天。 |
-| 轻库 | mojimoon/wenku8（Python，MIT） | 在本主机唯一能通过 Cloudflare 的工具（curl_cffi 仿真 Chrome 连接特征）。遇 429 会退避重试，能逐卷输出 EPUB 并保留原图。作者每天用它跑正式的自动化流程。 |
+| 轻库 | mojimoon/wenku8（Python，MIT） | 在测试主机上唯一能通过 Cloudflare 的工具（curl_cffi 仿真 Chrome 连接特征）。遇 429 会退避重试，能逐卷输出 EPUB 并保留原图。作者每天用它跑正式的自动化流程。 |
 
 同一卷在两站的比较（文学少女 第 1 卷）：
 
@@ -48,7 +48,7 @@
 | kotorimiku/epub_download | 命令行路径会崩溃；主要是 GUI 程序。 |
 | ShqWW/bilinovel-download | 只支持 Windows Edge，产生无效的 EPUB，没有授权条款。 |
 | lightnovel-center/linovelib2epub | 2025-06 起停更；用 OCR 处理字体混淆。 |
-| Messiahhh/wenku8-downloader | 工程质量好，但使用一般 `fetch`，在本主机会被 Cloudflare 挡。只能整本输出。 |
+| Messiahhh/wenku8-downloader | 工程质量好，但使用一般 `fetch`，在测试主机上会被 Cloudflare 挡。只能整本输出。 |
 | JeffersonQin/lightnovel_epub | 2022 年后未维护；需要交互输入。 |
 | lncrawl/lightnovel-crawler | 不支持任何中文轻小说网站。 |
 

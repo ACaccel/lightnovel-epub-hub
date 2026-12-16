@@ -262,8 +262,9 @@ class Api {
           },
       ],
       'upstream': upstream.status(),
-      // Always answered with 200: LCM judges the status code only and would
-      // restart the service for a site outage, which a restart cannot fix.
+      // Always answered with 200: monitors judge the status code only and
+      // would restart the service for a site outage, which a restart cannot
+      // fix.
       'health': health.toJson(),
       'settings': settings(),
       'counts': {'activeJobs': activeJobs, 'followUpdates': followUpdates},

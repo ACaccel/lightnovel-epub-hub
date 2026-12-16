@@ -70,18 +70,17 @@ scripts/deploy.sh
 
 ## 開發
 
-主機不需要安裝 Dart，所有檢查都在 Docker 裡執行：
+只需要 Docker，主機不用安裝 Dart 或其他工具。一道指令執行所有檢查：
 
 ```bash
-docker build -t lightnovel-epub-hub-dev -f docker/dev.Dockerfile docker
-D='docker run --rm -u 1000:1000 -e HOME=/tmp -e PUB_CACHE=/app/.dart_tool/pub-cache -v '"$PWD"':/app -w /app lightnovel-epub-hub-dev dart'
-$D pub get --enforce-lockfile && $D format . && $D analyze && $D test
-scripts/test-web.sh   # 介面的瀏覽器測試
+scripts/check.sh
 ```
+
+它會執行格式化、靜態分析、單元測試、各語言的 linter、介面的瀏覽器測試和機密掃描，並建置映像檔跑離線 smoke test。CI 執行同一支腳本。
 
 只改介面時不用啟動後端：執行 `python3 -m http.server 8765 -d web`，開啟 `http://127.0.0.1:8765/index.html?mock`，介面會使用示範資料。
 
-完整的檢查指令、目錄說明和專案規則在 [AGENTS.md](AGENTS.md)（英文，同時供 coding agent 使用）。
+目錄與元件的說明見[架構](docs/architecture.md#元件)。
 
 ## 授權
 
