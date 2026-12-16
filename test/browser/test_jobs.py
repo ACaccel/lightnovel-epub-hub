@@ -18,7 +18,10 @@ def add_jobs(ui, n):
 
 def test_pause_and_resume_one_job(desktop):
     ui, page = desktop, desktop.page
-    add_jobs(ui, 2)
+    # A mock job lasts a few seconds and the list can be that stale, so the
+    # running job may be the second by the time it is paused: a third one
+    # leaves a job to take its turn either way.
+    add_jobs(ui, 3)
     running = page.locator("#view-jobs li.running")
     expect(running).to_have_count(1, timeout=15000)
     running.locator(".js-pause").click()
