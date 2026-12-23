@@ -1,6 +1,6 @@
-# lightnovel-epub-hub
-
 [繁體中文](../../README.md) | 简体中文
+
+# lightnovel-epub-hub
 
 自托管网页服务：在哔哩轻小说（bilinovel）和轻小说文库（wenku8）搜索轻小说，并下载成 EPUB。下载交给未经修改的开源工具，包装成**引擎**（[engines.md](engines.md)）：[bili_novel_packer](https://github.com/Montaro2017/bili_novel_packer) 和 [mojimoon/wenku8](https://github.com/mojimoon/wenku8)（[选用原因](sources.md)）。
 
@@ -20,7 +20,7 @@
 - **导出与导入**：把数据库（可含书库文件）导出成一个 ZIP，到另一台电脑导入，之后也能还原。
 - **相关资源**：顶部的“资源”链接列出阅读器、朗读引擎和本站使用的开源工具。
 
-各项功能的规则和设计理由见[架构](architecture.md)。
+各项功能的规则和设计理由见[架构](architecture.md)，各版本的变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 快速开始
 
@@ -40,7 +40,7 @@
 
 ### Docker
 
-需要 Docker（含 Compose）、git、bash、curl 和 python3。
+需要 GNU/Linux 主机、Docker（含 Compose）、git、bash、curl 和 python3，而且当前用户能运行 `docker`。
 
 ```bash
 git clone https://github.com/ACaccel/lightnovel-epub-hub.git
@@ -50,10 +50,10 @@ scripts/deploy.sh
 
 第一次构建需要几分钟。完成后在这台主机的浏览器打开 `http://127.0.0.1:8445`。
 
-- **数据**：脚本会创建 `data/`，数据库和下载的书都在里面，文件属于执行脚本的用户。
-- **测试连不上网站时**：脚本启动前会连到两个网站各查一本书；网站暂时故障时改用 `scripts/deploy.sh --offline`。
-- **从手机或其他设备使用**：服务没有登录机制，所以只对本机开放。要从其他设备连接，用 [Tailscale](operations.md#从其他设备使用)（完整界面，在外面也能用）；没有 Tailscale 时，局域网上的阅读器可以通过[只读端口](operations.md#没有-tailscale-时)抓书。
-- **更新**：`git pull && scripts/deploy.sh`。它会先测试新版本再切换，并保留旧版供恢复（[运维](operations.md#更新)）。
+- **数据**：数据库和下载的书都在 `data/`（[数据](operations.md#数据)）。
+- **测试连不上网站时**：网站暂时故障、部署前的 smoke test 查不到书时，改用 `scripts/deploy.sh --offline`。
+- **从手机或其他设备使用**：服务没有登录机制，所以只对本机开放。要从其他设备连接，用 [Tailscale](operations.md#从其他设备使用)（完整界面，在外面也能用；要在 `.env` 设置 `ALLOWED_HOSTS`）；没有 Tailscale 时，局域网上的阅读器可以通过[只读端口](operations.md#没有-tailscale-时)抓书。
+- **更新**：`git pull && scripts/deploy.sh`（[更新](operations.md#更新)）。
 
 ### 第一次使用
 
@@ -63,26 +63,29 @@ scripts/deploy.sh
 
 ## 文档
 
-- [operations.md](operations.md)：部署、从其他设备使用、设置、更新、升级引擎、恢复、移除。
+- [docs/operations.md](operations.md)：部署、更新、从其他设备使用、数据、设置、监控、升级引擎、回滚、移除，以及 Windows 版构建、发布版本、固定的输入和第三方声明。
 - [architecture.md](architecture.md)：组件、数据流、关键决策。
-- [engines.md](engines.md)：引擎协议与配置文件。
+- [docs/engines.md](engines.md)：引擎协议与配置文件，以及添加引擎的步骤。
 - [sources.md](sources.md)：选用这些来源和工具的原因。
+- [CHANGELOG.md](CHANGELOG.md)：各版本的变更。
 
 ## 开发
 
-只需要 Docker，主机不用安装 Dart 或其他工具。一条命令执行所有检查：
+需要 Docker 和 python3（第三方声明的检查用），主机不用安装 Dart。一条命令运行所有检查：
 
 ```bash
 scripts/check.sh
 ```
 
-它会执行格式化、静态分析、单元测试、各语言的 linter、界面的浏览器测试和密钥扫描，并构建镜像跑离线 smoke test。CI 执行同一个脚本。
+它检查 Dart 版本固定是否一致、zh-CN 翻译的标题结构、Dart 的格式化与静态分析、单元测试（在没有网络的容器里）、第三方声明是否最新、JS、Python、shell 和 workflow 的 linter、界面的浏览器测试和密钥扫描，并构建镜像跑离线 smoke test。CI 运行同一个脚本；Windows 版的检查（`scripts/check-windows.ps1`）只在 CI 运行。
+
+要在每次 commit 前扫描密钥，每个 clone 运行一次 `git config core.hooksPath .githooks`。
 
 只改界面时不用启动后端：执行 `python3 -m http.server 8765 -d web`，打开 `http://127.0.0.1:8765/index.html?mock`，界面会使用示范数据。
 
 目录与组件的说明见[架构](architecture.md#组件)。
 
-## 授权
+## 许可
 
 MIT（[LICENSE](../../LICENSE)）。镜像和 Windows zip 另含第三方软件，包括引擎的上游工具（bili_novel_packer 已编译进可执行文件），许可见 [THIRD_PARTY_NOTICES](../../THIRD_PARTY_NOTICES)。
 

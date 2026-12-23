@@ -1,8 +1,10 @@
-# 来源与引擎的选择
-
 [繁體中文](../sources.md) | 简体中文
 
-评估于 2026-12-07 在一台使用台湾家用 IP 的 Linux 主机上进行，记录每个引擎的选择理由，以及添加来源前要确认的事。这些网站经常更换反爬手段，引用任何结论前请重新测试。
+# 来源与引擎的选择
+
+2026-12-07 用台湾家用 IP 的 Linux 主机评估，记录每个引擎的选择理由，以及添加来源前要确认的事（登记步骤见[添加引擎](engines.md#添加引擎)）。这些网站经常更换反爬手段，引用任何结论前请重新测试。
+
+下文以界面上的简称称呼两个来源：“哔哩”是哔哩轻小说（bilinovel，另一个域名是 linovelib），“轻库”是轻小说文库（wenku8）。
 
 ## 内容从哪里来
 
@@ -12,7 +14,7 @@
 
 ## 下载前探查
 
-书籍页面打开时，以及追踪中书籍尚未下载的卷，`lib/probe/` 会通过引擎的 `inspect` 命令（[engines.md](engines.md)）抽样每一卷。结果按卷的 key 缓存 30 天（失败只保留一小时）；已下载的卷改用文件分析的结果，前提是下载时的卷 key 与当前相同。接着 `lib/sources/preference.dart` 的 `recommendSource` 为每一卷挑选来源：先排除已下架的副本（整本下架，或抽样看到下架公告的卷），再比版本（台版 > 网译 > web版 > 不明；依同书其他卷推测，或依译者署名推定的版本，低于确认的版本），然后是有无插图、图片是否失效、探查失败的排在成功的后面，最后按来源偏好。已下架的副本不能选取下载，服务器也会拒绝为已下架的书创建下载任务。
+书籍页面打开时，以及追踪中书籍尚未下载的卷，`lib/probe/` 会通过引擎的 `inspect` 命令（[engines.md](engines.md)）抽样每一卷，再为每一卷建议来源；缓存与排序规则见[架构](architecture.md#需要知道的行为)。两站的实测：
 
 | | 哔哩 | 轻库 |
 |---|---|---|
@@ -20,14 +22,14 @@
 | 请求间隔 | 每页 4 秒、每张图 6 秒（上游的限制） | 每页 1.0–1.8 秒；遇 429 退避 |
 | 实测，第一卷含目录 | 6.3 秒 | 4.9 秒 |
 | 转载信息位置 | 插图章节第一页 | 第一个正文章节 |
-| 插图数 | 只算第一页；较长的章节标为不完整（86 第 10 集：29 张中的 7 张） | 完整 |
+| 插图数 | 只算第一页；较长的章节标为不完整（《86－不存在的战区－》第 10 集：29 张中的 7 张） | 完整 |
 
 ## 采用的引擎
 
 | 来源 | 引擎 | 理由 |
 |---|---|---|
-| 哔哩 | montaro2017/bili_novel_packer（Dart，MIT） | 同样 4 章的实测中，唯一产出完整且段落顺序正确内文的工具。它从 `chapterlog.js` 解析段落打乱规则、救回 `javascript:cid()` 章节，并追踪分页章节。每月发版；issue 首次回应中位数不到一天。 |
-| 轻库 | mojimoon/wenku8（Python，MIT） | 在测试主机上唯一能通过 Cloudflare 的工具（curl_cffi 仿真 Chrome 连接特征）。遇 429 会退避重试，能逐卷输出 EPUB 并保留原图。作者每天用它跑正式的自动化流程。 |
+| 哔哩 | montaro2017/bili_novel_packer（Dart，MIT） | 同样 4 章的实测中，唯一产出完整且段落顺序正确内文的工具。它从 `chapterlog.js` 解析段落打乱规则、救回 `javascript:cid()` 章节，并追踪分页章节。每月发版；issue 首次响应中位数不到一天。 |
+| 轻库 | mojimoon/wenku8（Python，MIT） | 在测试主机上唯一能通过 Cloudflare 的工具（curl_cffi 仿真 Chrome 连接特征）。遇 429 会退避重试，能逐卷输出 EPUB 并保留原图。 |
 
 同一卷在两站的比较（文学少女 第 1 卷）：
 
@@ -42,19 +44,19 @@
 
 | 工具 | 结果 |
 |---|---|
-| saudadez21/novel-downloader | linovelib 部分的改写（2026-11-29，尚未发版）每章只抓到约 480 字，是被截断的页面，还会漏掉 `cid()` 章节。它的轻库支持搭配 curl_cffi 可以运作。2025-12 到 2026-10 几乎没有维护。 |
-| guohuiyuan/go-novel-dl（AGPL） | linovelib 内文第 20 段之后顺序错乱。轻库支持需要登录。只能整本输出，图片强制转成 JPEG。有 REST API。 |
-| bestnite/bilinovel-downloader | 需要 Playwright，结束码永远是 0，有数据竞争问题，遇到 `cid()` 链接会失败。 |
+| saudadez21/novel-downloader | 哔哩（linovelib）部分的改写（2026-11-29，尚未发版）每章只抓到约 480 字，是被截断的页面，还会漏掉 `cid()` 章节。它的轻库支持搭配 curl_cffi 可以运行。2025-12 到 2026-10 几乎没有维护。 |
+| guohuiyuan/go-novel-dl（AGPL） | 哔哩（linovelib）内文第 20 段之后顺序错乱。轻库支持需要登录。只能整本输出，图片强制转成 JPEG。有 REST API。 |
+| bestnite/bilinovel-downloader | 需要 Playwright，退出码永远是 0，有数据竞争问题，遇到 `cid()` 链接会失败。 |
 | kotorimiku/epub_download | 命令行路径会崩溃；主要是 GUI 程序。 |
-| ShqWW/bilinovel-download | 只支持 Windows Edge，产生无效的 EPUB，没有授权条款。 |
+| ShqWW/bilinovel-download | 只支持 Windows Edge，生成无效的 EPUB，没有授权条款。 |
 | lightnovel-center/linovelib2epub | 2025-06 起停更；用 OCR 处理字体混淆。 |
-| Messiahhh/wenku8-downloader | 工程质量好，但使用一般 `fetch`，在测试主机上会被 Cloudflare 挡。只能整本输出。 |
+| Messiahhh/wenku8-downloader | 使用一般 `fetch`，在测试主机上会被 Cloudflare 挡。只能整本输出。 |
 | JeffersonQin/lightnovel_epub | 2022 年后未维护；需要交互输入。 |
 | lncrawl/lightnovel-crawler | 不支持任何中文轻小说网站。 |
 
 ## 轻库的事实
 
-- 网站在 Cloudflare 挑战之后。一般 HTTP 用户端（curl、Dart dio、requests、aiohttp、httpx）会得到 403，无头 Playwright 会被要求验证，curl_cffi 搭配 Chrome 设置可以通过。
+- 网站在 Cloudflare 挑战之后。一般 HTTP 客户端（curl、Dart dio、requests、aiohttp、httpx）会得到 403，无头 Playwright 会被要求验证，curl_cffi 搭配 Chrome 设置可以通过。
 - 书籍页、目录与章节不需要登录；书目列表（`articlelist.php`）、搜索与论坛需要。
 - 部分书因版权被撤下：书籍页会有公告，章节只剩那一句公告。
 - 官方 App API（`app.wenku8.com`）据报自 2026-10 起失效。

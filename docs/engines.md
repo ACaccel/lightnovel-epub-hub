@@ -1,8 +1,8 @@
-# 下載引擎
-
 繁體中文 | [简体中文](zh-CN/engines.md)
 
-伺服器本身不抓取網站。每個**引擎**把一個上游工具包裝在下列協定之後，以獨立行程執行。新增或升級工具時，只會動到它的 `engines/<id>/` 目錄；Dart 引擎另外還有自己的 `bin/engine_<id>.dart` 進入點。
+# 下載引擎
+
+伺服器本身不抓取網站。每個**引擎**把一個上游工具包裝在下列協定之後，以獨立行程執行。升級工具時只會動到它的版本鎖定，上游改了介面時再改它的轉接程式（[升級引擎](operations.md#升級引擎)）；新增工具要另外登記幾處（[新增引擎](#新增引擎)）。
 
 ## 目錄結構
 
@@ -10,8 +10,9 @@
 engines/<id>/
   engine.json      設定檔（見下）
   adapter.*        把上游工具轉成本協定的轉接程式（Python 引擎）
-  engine           Dart 引擎的啟動程式，轉接程式隨伺服器一起建置
-  ...              執行所需檔案（requirements.txt、fixtures）
+  engine           Dart 引擎的啟動程式；轉接程式是 bin/engine_<id>.dart，隨伺服器一起建置
+  fixtures/        selftest 使用的離線測試資料
+  ...              其他執行所需檔案（例如 requirements.txt）
 ```
 
 在映像檔中，每個引擎位於 `$ENGINES_DIR/<id>/`（預設 `/app/engines`）。Python 引擎各有獨立的 `venv/`，上游程式碼放在 `upstream/`，兩者都由 Dockerfile 依設定檔建置，因此引擎之間不會共用相依套件。
@@ -33,7 +34,8 @@ engines/<id>/
 
 | 欄位 | 意義 |
 |---|---|
-| `sources` | 引擎服務的來源 id。同一來源由第一個列出它的引擎負責。 |
+| `sources` | 引擎服務的來源 id。同一來源由第一個列出它的引擎負責（依引擎 id 排序）。 |
+| `upstream.repo` | 上游的 GitHub 專案；伺服器每天檢查它有沒有新版本。 |
 | `upstream.ref` | 鎖定的 tag 或 commit。`runtime: dart` 時僅供參考，實際鎖定在 `pubspec.yaml`。 |
 | `runtime` | `python`（Dockerfile 建立 venv 並 checkout `upstream.ref`）或 `dart`（與伺服器一起建置）。 |
 | `command` | 指令前段。`{dir}` 代表引擎目錄。 |
@@ -46,7 +48,7 @@ engines/<id>/
 
 ### `info <bookId>`
 
-輸出一個 JSON 物件後以 0 結束：
+輸出一個 JSON 物件後以 0 結束，最多 2 分鐘：
 
 ```json
 {"id": "1", "title": "…", "author": "…", "status": "…", "tags": ["…"],
@@ -94,6 +96,8 @@ engines/<id>/
 
 單一卷失敗時輸出 `error` 行；整次呼叫失敗（目錄、請求頻率限制）時依照下方的錯誤規則處理。
 
+`probe` 和 `inspect` 在 stdout 或 stderr 超過 10 分鐘沒有任何輸出時，伺服器會結束行程並當成失敗。等待網站的請求頻率限制時，也要在這個時限內輸出一行紀錄。
+
 ### `download <spec.json>`
 
 ```json
@@ -109,7 +113,7 @@ engines/<id>/
 | `progress` | `done`（目前完成的章數） |
 | `output` | `path`（絕對路徑）、`volumes`（檔案內的卷名） |
 | `warning` | `message`，選用 `missingImages` |
-| `error` | `message` |
+| `error` | `message`，選用 `code`（見[錯誤](#錯誤)） |
 
 其他 stdout 與 stderr 的內容都保留為工作紀錄。只有每個要求的卷都產生了 `output`，才能以 0 結束。
 
@@ -117,26 +121,27 @@ engines/<id>/
 
 ### `selftest`（選用）
 
-執行離線檢查（fixtures、匯入），成功時以 0 結束。每個候選映像檔都會在 smoke test 中執行它。
+執行離線檢查（fixtures、匯入），成功時以 0 結束，最多 5 分鐘。每個候選映像檔都會在 smoke test 中執行它。
 
 ### 錯誤
 
 失敗時引擎以非 0 結束，並把 `{"error": "<給使用者看的訊息>"}` 印在 stdout 最後一行。`download` 失敗時還要先送出同樣訊息的 `error` 事件；沒有收到事件時，下載工作行程會改用這一行。
 
+網站限制請求頻率時，錯誤行和 `error` 事件都加上 `"code": "rate_limited"`，例如 `{"error": "…", "code": "rate_limited"}`。這是目前唯一定義的代碼；伺服器只依這個欄位判斷，不看訊息文字。有這個代碼的失敗不算來源故障，探查會暫停該來源一段時間。沒有 `code` 的失敗都是一般失敗。
+
 ## 後處理
 
-引擎只回傳原始 EPUB。下載工作行程會用 `lib/epub/` 處理所有引擎的輸出：轉換成選定的字形（繁體或简体）、排版、品質標示與檔名。引擎不可自行做這些事。
-
-## 升級引擎
-
-```bash
-scripts/update.sh <engine> <ref>   # 例如 bilinovel v0.2.53、wenku8 <commit>
-```
-
-腳本會修改版本鎖定、建置候選映像檔，並在切換前對每個引擎做 smoke test。上游若改了介面，只需修改該引擎的轉接程式。
+引擎只回傳原始 EPUB，不可自行轉換字形、排版或改檔名；所有引擎的輸出都由 `lib/epub/` 處理（[架構](architecture.md#關鍵決策)）。
 
 ## 新增引擎
 
-1. 建立 `engines/<id>/engine.json` 與轉接程式，至少實作 `info` 和 `download`（來源需要時再加 `probe`）。
-2. 若是新的執行環境，在 Dockerfile 加一個建置階段。
-3. 若是新的來源，在 `lib/sources/sources.dart` 登記它的顯示名稱與書目建立方式。
+1. **引擎目錄**：建立 `engines/<id>/engine.json` 與轉接程式，至少實作 `info` 和 `download`；來源的書目要逐一探測書號時再加 `probe`。`selftest` 使用 `engines/<id>/fixtures/` 的離線資料，因為測試不連網。
+2. **建置**：`runtime: python` 的引擎由 Dockerfile 的 `engines-python` 階段自動建置。Dart 引擎要有 `bin/engine_<id>.dart`，上游鎖定在 `pubspec.yaml`，並在 Dockerfile 的 `build` 階段加上編譯步驟（目前只編譯 `engine_bilinovel`）。新的執行環境要在 Dockerfile 加一個建置階段。
+3. **Windows 版**：`scripts/build-windows.ps1` 逐一列出每個引擎要複製和編譯的檔案，把新引擎加進去；Windows 上的指令不同時，在設定檔寫 `command_windows`。
+4. **新的來源**：
+   - 在 `lib/sources/sources.dart` 登記顯示名稱（`label`）、抓封面時送出的 `referer`、網站的網域（`domains`）和書籍網址（`bookUrl`）。封面只從 `domains`（含子網域）抓取，貼上的書籍網址也靠它辨認，所以網站用到的每個網域都要列出。
+   - 在 `lib/catalog/book_ref.dart` 加上書籍網址的路徑規則。
+   - 書目：引擎支援 `probe` 時，伺服器自動用 `ProbeIndexer` 建立書目；否則要在 `bin/server.dart` 接上自己的索引器（bilinovel 的列表爬取就是這樣）。
+   - 在 `lib/health/source_health.dart` 的 `healthProbeBooks` 填一本已知的書號。沒有它，這個來源沒有每日的狀態檢查，smoke test 也不會實際查書。
+   - 在 `web/app.js` 的 `SOURCE_SHORT` 加上介面用的簡稱。
+5. **授權與說明**：在 `THIRD_PARTY_NOTICES` 加上上游的授權（[第三方聲明](operations.md#第三方聲明)），並把評估結果寫進 [sources.md](sources.md)。
