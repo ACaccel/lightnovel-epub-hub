@@ -2,6 +2,8 @@ services:
   app:
     build: .
     image: lightnovel-epub-hub:current
+    # A fixed name for `docker logs` and `docker exec`. A second instance on
+    # the same host would clash on port 8445 anyway.
     container_name: lightnovel-epub-hub
     restart: unless-stopped
     # Loopback only; tailnet access goes through `tailscale serve --https=8445`.
@@ -13,6 +15,11 @@ services:
     # The owner of data/; scripts/deploy.sh records it in .env. Unset, the
     # image's default user applies and data/ must belong to uid 1000.
     user: "${APP_UID:-1000}:${APP_GID:-1000}"
+    # Optional; set them in .env (gitignored), which Compose reads. Empty
+    # means unset. See docs/operations.md.
+    environment:
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}
+      WENKU8_COOKIE: ${WENKU8_COOKIE:-}
     volumes:
       - ./data:/data
     read_only: true
@@ -27,15 +34,16 @@ services:
     # Ceilings against a runaway job; normal use stays far below them.
     mem_limit: 2g
     pids_limit: 512
-    # The image has no curl; python3 is there for the wenku8 engine. The
-    # endpoint answers 200 even when a source is down (see docs/operations.md,
+    # The image has no curl; python3 is there for the wenku8 engine. PORT comes
+    # from the container's environment, so an override that changes it keeps
+    # the check working. The endpoint answers 200 even when a source is down (see docs/operations.md,
     # "監控"), so this only tells whether the server itself responds.
     healthcheck:
       test:
         - CMD
         - python3
         - -c
-        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8445/api/status', timeout=5)
+        - import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/api/status' % (os.environ.get('PORT') or '8445'), timeout=5)
       interval: 60s
       timeout: 10s
       retries: 3

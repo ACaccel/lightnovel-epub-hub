@@ -33,11 +33,11 @@ COPY engines /src/engines
 RUN set -e; mkdir -p /app/engines; \
     for dir in /src/engines/*/; do \
       id=$(basename "$dir"); \
-      field() { python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); print(eval("m" + sys.argv[2]))' "$dir/engine.json" "$1"; }; \
-      [ "$(field '["runtime"]')" = python ] || continue; \
+      field() { python3 -c 'import functools,json,sys; print(functools.reduce(lambda v, k: v[k], sys.argv[2:], json.load(open(sys.argv[1]))))' "$dir/engine.json" "$@"; }; \
+      [ "$(field runtime)" = python ] || continue; \
       out=/app/engines/$id; cp -r "$dir" "$out"; \
       git init -q "$out/upstream"; \
-      git -C "$out/upstream" fetch -q --depth 1 "$(field '["upstream"]["repo"]')" "$(field '["upstream"]["ref"]')"; \
+      git -C "$out/upstream" fetch -q --depth 1 "$(field upstream repo)" "$(field upstream ref)"; \
       git -C "$out/upstream" checkout -q FETCH_HEAD; \
       rm -rf "$out/upstream/.git"; \
       python3 -m venv "$out/venv"; \

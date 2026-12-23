@@ -5,3 +5,7 @@ data/
 dist/
 compose.override.yaml
 .env
+.env.tmp
+notes.md
+engines/*/venv/
+engines/*/upstream/
