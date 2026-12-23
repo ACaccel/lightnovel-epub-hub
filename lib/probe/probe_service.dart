@@ -60,8 +60,9 @@ class ProbeService {
   /// about 6 for bilinovel, 4 to 5 for wenku8).
   final double defaultSecondsPerVolume;
 
-  /// Told how each probe batch went (null error for success).
-  final void Function(String source, String? error)? onBatch;
+  /// Told how each probe batch went (null error for success, else what the
+  /// engine threw).
+  final void Function(String source, Object? error)? onBatch;
   final DateTime Function() _now;
 
   final Map<String, _Book> _books = {};
@@ -297,8 +298,8 @@ class ProbeService {
       onBatch?.call(book.source, null);
     } catch (e) {
       stderr.writeln('probe ${book.source}/${book.bookId} failed: $e');
-      onBatch?.call(book.source, errorText(e));
-      final limited = _isRateLimit(e);
+      onBatch?.call(book.source, e);
+      final limited = isRateLimit(e);
       if (!limited) {
         // An engine-level failure (catalog, site down) would repeat for the
         // rest of the book: record it once for every queued volume.
@@ -323,8 +324,6 @@ class ProbeService {
           : previous * 0.7 + seconds * 0.3;
     }
   }
-
-  static bool _isRateLimit(Object e) => '$e'.contains('429');
 
   void _fail(_Book book, _Task task, String error) {
     store.save(

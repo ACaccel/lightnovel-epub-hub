@@ -5,7 +5,9 @@ const double traditionalThreshold = 0.6;
 
 const int _maxSampleChars = 20000;
 
-bool _isCjk(int r) =>
+/// Whether the code point [r] is a CJK ideograph of the unified block or
+/// its extension A, the characters that OpenCC converts.
+bool isCjkIdeograph(int r) =>
     (r >= 0x4E00 && r <= 0x9FFF) || (r >= 0x3400 && r <= 0x4DBF);
 
 /// Share of script-specific characters in [text] that are Traditional.
@@ -17,7 +19,7 @@ Future<double> traditionalRatio(String text) async {
   final counts = <String, int>{};
   var seen = 0;
   for (final rune in text.runes) {
-    if (!_isCjk(rune)) continue;
+    if (!isCjkIdeograph(rune)) continue;
     final ch = String.fromCharCode(rune);
     counts[ch] = (counts[ch] ?? 0) + 1;
     if (++seen >= _maxSampleChars) break;

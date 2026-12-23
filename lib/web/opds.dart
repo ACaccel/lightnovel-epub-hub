@@ -3,6 +3,7 @@ import 'package:shelf_router/shelf_router.dart';
 import 'package:xml/xml.dart';
 
 import '../catalog/normalize.dart';
+import '../library/library_book.dart';
 import '../text/script.dart';
 
 const _navigation = 'application/atom+xml;profile=opds-catalog;kind=navigation';
@@ -18,8 +19,10 @@ const _opdsNs = 'http://opds-spec.org/2010/catalog';
 const _recentLimit = 50;
 
 /// Reads a library listing; see `Api.libraryBooks`.
-typedef LibraryListing =
-    Future<List<Map<String, Object?>>> Function({bool traditional});
+typedef LibraryListing = Future<List<LibraryBook>> Function({bool traditional});
+
+/// A file with the book folder it is in.
+typedef _BookFile = ({LibraryBook book, LibraryFile file});
 
 /// OPDS 1.2 catalog of the library, so reader apps (Readest, KOReader,
 /// Moon+ Reader) can browse it and download files directly.
@@ -68,7 +71,7 @@ class Opds {
 
   Future<Response> _root(Request _) async {
     final all = await library();
-    final present = {for (final b in all) b['script']};
+    final present = {for (final b in all) b.script};
     return _feed(
       path: '/opds',
       kind: _navigation,
@@ -136,9 +139,7 @@ class Opds {
     if (script == null) return Response.notFound('');
     final books = await _scriptBooks(script);
     final files = _filesOf(books)
-      ..sort(
-        (a, b) => '${b.file['createdAt']}'.compareTo('${a.file['createdAt']}'),
-      );
+      ..sort((a, b) => b.file.createdAt.compareTo(a.file.createdAt));
     return _acquisitionFeed(
       code,
       path: '/opds/$code/recent',
@@ -151,7 +152,7 @@ class Opds {
     final script = _scripts[code];
     if (script == null) return Response.notFound('');
     final books = await _scriptBooks(script)
-      ..sort((a, b) => '${a['bookTitle']}'.compareTo('${b['bookTitle']}'));
+      ..sort((a, b) => a.bookTitle.compareTo(b.bookTitle));
     final tw = script == Script.traditional;
     return _feed(
       path: '/opds/$code/works',
@@ -162,25 +163,20 @@ class Opds {
       entries: [
         for (final b in books)
           _navEntry(
-            id: '$code:work:${b['bookTitle']}',
-            title: '${b['bookTitle']}',
+            id: '$code:work:${b.bookTitle}',
+            title: b.bookTitle,
             content: [
-              if ('${b['author'] ?? ''}'.isNotEmpty) '${b['author']}',
-              tw
-                  ? '${(b['files'] as List).length} 個檔案'
-                  : '${(b['files'] as List).length} 个文件',
+              if (b.author case final author? when author.isNotEmpty) author,
+              tw ? '${b.files.length} 個檔案' : '${b.files.length} 个文件',
             ].join(' · '),
-            href:
-                '/opds/$code/works/${Uri.encodeComponent('${b['bookTitle']}')}',
+            href: '/opds/$code/works/${Uri.encodeComponent(b.bookTitle)}',
             kind: _acquisition,
             updated: _latest([b]),
             thumbnail: siteCovers
-                ? '${b['cover']}'
-                : switch (b['files']) {
-                    [final Map<dynamic, dynamic> file, ...] =>
-                      '${file['url']}/cover',
-                    _ => null,
-                  },
+                ? b.cover
+                : b.files.isEmpty
+                ? null
+                : '${b.files.first.url}/cover',
           ),
       ],
     );
@@ -192,13 +188,13 @@ class Opds {
     final title = Uri.decodeComponent(name);
     final books = [
       for (final b in await _scriptBooks(script))
-        if (b['bookTitle'] == title) b,
+        if (b.bookTitle == title) b,
     ];
     if (books.isEmpty) return Response.notFound('');
     // Volume order: the file names carry the volume, so name order is
     // reading order for the usual 第N卷 naming.
     final files = _filesOf(books)
-      ..sort((a, b) => '${a.file['name']}'.compareTo('${b.file['name']}'));
+      ..sort((a, b) => a.file.name.compareTo(b.file.name));
     return _acquisitionFeed(
       code,
       path: '/opds/$code/works/$name',
@@ -214,7 +210,7 @@ class Opds {
     final tw = script == Script.traditional;
     final bySource = <String, int>{};
     for (final f in files) {
-      bySource.update('${f.file['source']}', (n) => n + 1, ifAbsent: () => 1);
+      bySource.update(f.file.source, (n) => n + 1, ifAbsent: () => 1);
     }
     return _feed(
       path: '/opds/$code/sources',
@@ -241,8 +237,8 @@ class Opds {
     if (script == null) return Response.notFound('');
     final files = [
       for (final f in _filesOf(await _scriptBooks(script)))
-        if (f.file['source'] == source) f,
-    ]..sort((a, b) => '${a.file['name']}'.compareTo('${b.file['name']}'));
+        if (f.file.source == source) f,
+    ]..sort((a, b) => a.file.name.compareTo(b.file.name));
     if (files.isEmpty) return Response.notFound('');
     return _acquisitionFeed(
       code,
@@ -261,10 +257,10 @@ class Opds {
     final books = await _scriptBooks(script);
     final keys = await normalize([
       q,
-      for (final b in books) ...['${b['bookTitle']}', '${b['author'] ?? ''}'],
+      for (final b in books) ...[b.bookTitle, b.author ?? ''],
     ]);
     final query = keys.first;
-    final hits = <Map<String, Object?>>[];
+    final hits = <LibraryBook>[];
     for (var i = 0; i < books.length; i++) {
       final title = keys[1 + i * 2], author = keys[2 + i * 2];
       if (query.isNotEmpty &&
@@ -274,7 +270,7 @@ class Opds {
       }
     }
     final files = _filesOf(hits)
-      ..sort((a, b) => '${a.file['name']}'.compareTo('${b.file['name']}'));
+      ..sort((a, b) => a.file.name.compareTo(b.file.name));
     return _acquisitionFeed(
       code,
       path: '/opds/$code/search?q=${Uri.encodeQueryComponent(q)}',
@@ -306,45 +302,31 @@ class Opds {
     return _xml(b, _openSearch);
   }
 
-  Future<List<Map<String, Object?>>> _scriptBooks(Script script) async =>
+  Future<List<LibraryBook>> _scriptBooks(Script script) async =>
       _books(await library(traditional: script == Script.traditional), script);
 
-  static List<Map<String, Object?>> _books(
-    List<Map<String, Object?>> all,
-    Script script,
-  ) => [
+  static List<LibraryBook> _books(List<LibraryBook> all, Script script) => [
     for (final b in all)
-      if (b['script'] == script.variant) b,
+      if (b.script == script.variant) b,
   ];
 
-  static List<Object?> _files(List<Map<String, Object?>> all, Script script) =>
-      [for (final b in _books(all, script)) ...(b['files'] as List)];
+  static List<LibraryFile> _files(List<LibraryBook> all, Script script) => [
+    for (final b in _books(all, script)) ...b.files,
+  ];
 
-  static List<({Map<String, Object?> book, Map<String, Object?> file})>
-  _filesOf(List<Map<String, Object?>> books) => [
+  static List<_BookFile> _filesOf(List<LibraryBook> books) => [
     for (final b in books)
-      for (final f in (b['files'] as List).cast<Map<String, Object?>>())
-        (book: b, file: f),
+      for (final f in b.files) (book: b, file: f),
   ];
 
   /// Newest file time of [books]; the epoch when there are none.
-  DateTime _latest(List<Map<String, Object?>> books) {
-    DateTime? latest;
-    for (final b in books) {
-      for (final f in (b['files'] as List).cast<Map<String, Object?>>()) {
-        final t = DateTime.tryParse('${f['createdAt']}');
-        if (t != null && (latest == null || t.isAfter(latest))) latest = t;
-      }
-    }
-    return latest ?? DateTime.utc(1970);
-  }
+  DateTime _latest(List<LibraryBook> books) => _latestFile(_filesOf(books));
 
   Response _acquisitionFeed(
     String code, {
     required String path,
     required String title,
-    required List<({Map<String, Object?> book, Map<String, Object?> file})>
-    files,
+    required List<_BookFile> files,
   }) {
     final tw = code == 'tw';
     return _feed(
@@ -359,16 +341,16 @@ class Opds {
             b.element(
               'entry',
               nest: () {
-                b.element('title', nest: '${file['name']}');
+                b.element('title', nest: file.name);
                 b.element(
                   'id',
-                  nest: 'urn:lightnovel-epub-hub:file:${file['id']}',
+                  nest: 'urn:lightnovel-epub-hub:file:${file.id}',
                 );
-                b.element('updated', nest: _iso(file['createdAt']));
-                if ('${book['author'] ?? ''}'.isNotEmpty) {
+                b.element('updated', nest: _iso(file.createdAt));
+                if (book.author case final author? when author.isNotEmpty) {
                   b.element(
                     'author',
-                    nest: () => b.element('name', nest: '${book['author']}'),
+                    nest: () => b.element('name', nest: author),
                   );
                 }
                 b.element(
@@ -380,10 +362,10 @@ class Opds {
                   'content',
                   attributes: {'type': 'text'},
                   nest: [
-                    '${book['bookTitle']}',
-                    (file['volumes'] as List).join('、'),
-                    sourceLabels[file['source']] ?? '${file['source']}',
-                    _size(file['size']),
+                    book.bookTitle,
+                    file.volumes.join('、'),
+                    sourceLabels[file.source] ?? file.source,
+                    _size(file.size),
                   ].where((s) => s.isNotEmpty).join(' · '),
                 );
                 // Each file links its own embedded cover; the site's cover
@@ -396,7 +378,7 @@ class Opds {
                     'link',
                     attributes: {
                       'rel': rel,
-                      'href': '${file['url']}/cover',
+                      'href': '${file.url}/cover',
                       'type': 'image/jpeg',
                     },
                   );
@@ -405,9 +387,9 @@ class Opds {
                   'link',
                   attributes: {
                     'rel': 'http://opds-spec.org/acquisition',
-                    'href': '${file['url']}',
+                    'href': file.url,
                     'type': _epub,
-                    if (file['size'] is int) 'length': '${file['size']}',
+                    'length': '${file.size}',
                   },
                 );
               },
@@ -417,12 +399,11 @@ class Opds {
     );
   }
 
-  DateTime _latestFile(
-    List<({Map<String, Object?> book, Map<String, Object?> file})> files,
-  ) {
+  /// Newest time of [files]; the epoch when there are none.
+  static DateTime _latestFile(List<_BookFile> files) {
     DateTime? latest;
     for (final (book: _, :file) in files) {
-      final t = DateTime.tryParse('${file['createdAt']}');
+      final t = DateTime.tryParse(file.createdAt);
       if (t != null && (latest == null || t.isAfter(latest))) latest = t;
     }
     return latest ?? DateTime.utc(1970);
@@ -528,13 +509,13 @@ class Opds {
     headers: {'Content-Type': '$type;charset=utf-8'},
   );
 
-  static String _iso(Object? createdAt) =>
-      (DateTime.tryParse('$createdAt') ?? DateTime.utc(1970))
+  static String _iso(String createdAt) =>
+      (DateTime.tryParse(createdAt) ?? DateTime.utc(1970))
           .toUtc()
           .toIso8601String();
 
-  static String _size(Object? bytes) {
-    if (bytes is! int || bytes <= 0) return '';
+  static String _size(int bytes) {
+    if (bytes <= 0) return '';
     if (bytes >= 1048576) return '${(bytes / 1048576).toStringAsFixed(1)} MB';
     return '${(bytes / 1024).round()} KB';
   }

@@ -1,5 +1,6 @@
 import 'package:lightnovel_epub_hub/catalog/source_indexer.dart';
 import 'package:lightnovel_epub_hub/db.dart';
+import 'package:lightnovel_epub_hub/engines/protocol.dart';
 import 'package:lightnovel_epub_hub/health/source_health.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
@@ -15,15 +16,20 @@ class _Indexer implements SourceIndexer {
     bookCount: 0,
   );
 
-  void set(IndexState state, {String? error, DateTime? lastUpdated}) =>
-      status = IndexStatus(
-        state: state,
-        pagesDone: 0,
-        pagesTotal: 0,
-        bookCount: 0,
-        error: error,
-        lastUpdated: lastUpdated,
-      );
+  void set(
+    IndexState state, {
+    String? error,
+    DateTime? lastUpdated,
+    bool rateLimited = false,
+  }) => status = IndexStatus(
+    state: state,
+    pagesDone: 0,
+    pagesTotal: 0,
+    bookCount: 0,
+    error: error,
+    lastUpdated: lastUpdated,
+    rateLimited: rateLimited,
+  );
 
   @override
   Future<void> ensureFresh() async {}
@@ -41,6 +47,7 @@ void main() {
     check: (source) async {
       checked.add(source);
       final error = outcomes[source]?.call();
+      if (error is Exception) throw error;
       if (error != null) throw StateError('$error');
     },
     retryDelay: Duration.zero,
@@ -91,7 +98,8 @@ void main() {
         expect(of(h, 'wenku8'), {
           'ok': false,
           'since': now.toIso8601String(),
-          'reason': 'Bad state: HTTP 503',
+          // The message alone, without Dart's "Bad state:" prefix.
+          'reason': 'HTTP 503',
           'checkedAt': now.toIso8601String(),
         });
         expect(h.isOk('bilinovel'), isTrue);
@@ -107,12 +115,23 @@ void main() {
     );
 
     test('a rate limit is no verdict', () async {
-      outcomes['wenku8'] = () => 'HTTP 429';
+      outcomes['wenku8'] = () =>
+          const EngineException('請稍後再試', code: rateLimitedCode);
       final h = make();
       await h.checkIfDue();
       expect(h.isOk('wenku8'), isTrue);
       // Only one attempt: retrying a rate limit makes it worse.
       expect(checked.where((s) => s == 'wenku8'), hasLength(1));
+    });
+
+    test('a message that only mentions 429 is a failure', () async {
+      // The engine's code decides, not the text: these digits also occur in
+      // book ids and addresses.
+      outcomes['wenku8'] = () => 'HTTP 500: /book/1429.htm';
+      final h = make();
+      await h.checkIfDue();
+      expect(h.isOk('wenku8'), isFalse);
+      expect(checked.where((s) => s == 'wenku8'), hasLength(2));
     });
   });
 
@@ -155,7 +174,7 @@ void main() {
     test('rate limits and unknown sources are ignored', () {
       final h = make();
       for (var i = 0; i < 10; i++) {
-        h.report('wenku8', error: '輕小說文庫限制請求頻率（HTTP 429）');
+        h.report('wenku8', error: '輕小說文庫限制請求頻率', rateLimited: true);
         h.report('esjzone', error: 'x');
       }
       expect(h.isOk('wenku8'), isTrue);
@@ -183,6 +202,18 @@ void main() {
     expect(h.toJson(), before);
 
     ix.set(IndexState.idle, lastUpdated: now.add(const Duration(days: 1)));
+    h.observeIndexer(ix);
+    expect(h.isOk('wenku8'), isTrue);
+  });
+
+  test('an indexer stopped by a rate limit is not counted', () {
+    final h = make();
+    final ix = _Indexer()..set(IndexState.idle, lastUpdated: now);
+    h.observeIndexer(ix);
+    for (var i = 0; i < 4; i++) {
+      h.report('wenku8', error: 'x');
+    }
+    ix.set(IndexState.error, error: '請稍後再試', rateLimited: true);
     h.observeIndexer(ix);
     expect(h.isOk('wenku8'), isTrue);
   });

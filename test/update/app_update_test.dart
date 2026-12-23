@@ -13,6 +13,8 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
+import '../support/permissions.dart';
+
 final _feed = Uri.parse('https://example.test/releases/latest');
 final _zipUrl = Uri.parse('https://example.test/app-0.2.0.zip');
 
@@ -64,7 +66,9 @@ void main() {
     runner = JobRunner(
       db,
       dataDir: p.join(root.path, 'data'),
-      command: const JobCommand('false'),
+      // Never started: without an engine directory a job fails before
+      // it spawns a process.
+      command: const JobCommand('no-job-process'),
       engineDir: (_) => null,
     );
     announced = [];
@@ -343,32 +347,37 @@ void main() {
     expect(Directory(u.stagedDir).existsSync(), isFalse);
   });
 
-  test('a failed backup cancels the update and resumes downloads', () async {
-    final u = updater(zip: releaseZip());
-    await u.check();
-    u.startDownload();
-    await settle(u);
-    // The backup cannot be written; nothing else in the folder changes.
-    Process.runSync('chmod', ['555', u.updateDir]);
-    addTearDown(() => Process.runSync('chmod', ['755', u.updateDir]));
-    await expectLater(
-      u.apply(),
-      throwsA(
-        isA<AppUpdateException>().having(
-          (e) => e.message,
-          'message',
-          contains('備份資料庫'),
+  test(
+    'a failed backup cancels the update and resumes downloads',
+    () async {
+      final u = updater(zip: releaseZip());
+      await u.check();
+      u.startDownload();
+      await settle(u);
+      // The backup cannot be written; nothing else in the folder changes.
+      Process.runSync('chmod', ['555', u.updateDir]);
+      addTearDown(() => Process.runSync('chmod', ['755', u.updateDir]));
+      await expectLater(
+        u.apply(),
+        throwsA(
+          isA<AppUpdateException>().having(
+            (e) => e.message,
+            'message',
+            contains('備份資料庫'),
+          ),
         ),
-      ),
-    );
-    expect(announced, isEmpty);
-    expect(runner.queuePaused, isFalse);
-    expect(
-      db.select("SELECT 1 FROM kv WHERE key LIKE 'appUpdate.resume'"),
-      isEmpty,
-    );
-    expect(u.status()['state'], 'ready');
-  }, testOn: '!windows');
+      );
+      expect(announced, isEmpty);
+      expect(runner.queuePaused, isFalse);
+      expect(
+        db.select("SELECT 1 FROM kv WHERE key LIKE 'appUpdate.resume'"),
+        isEmpty,
+      );
+      expect(u.status()['state'], 'ready');
+    },
+    testOn: '!windows',
+    skip: permissionTestSkip,
+  );
 
   test('apply waits for an import or a library move', () async {
     final u = updater(zip: releaseZip(), busy: () => true);

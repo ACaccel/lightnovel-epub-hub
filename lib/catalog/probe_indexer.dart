@@ -30,11 +30,7 @@ class ProbeIndexer implements SourceIndexer {
   /// missing again deletes it.
   final Duration missingGrace;
 
-  IndexState _state = IndexState.idle;
-  int _done = 0;
-  int _total = 0;
-  String? _error;
-  bool _running = false;
+  final _run = IndexRun();
 
   ProbeIndexer(
     this.db, {
@@ -52,21 +48,15 @@ class ProbeIndexer implements SourceIndexer {
   String get _kvNewDone => 'catalog.$source.incremental.done_at';
 
   @override
-  IndexStatus get status => IndexStatus(
-    state: _state,
-    pagesDone: _done,
-    pagesTotal: _total,
-    bookCount: countBooks(db, source),
-    lastUpdated: _lastDone(),
-    error: _error,
-  );
+  IndexStatus get status =>
+      _run.status(bookCount: countBooks(db, source), lastUpdated: _lastDone());
 
   @override
   Future<void> ensureFresh() async {
-    if (_running) return;
-    final full = _time(_kvFullDone);
+    if (_run.running) return;
+    final full = DateTime.tryParse(kvGet(db, _kvFullDone) ?? '');
     final now = DateTime.now().toUtc();
-    if (_kvGet(_kvNext) != null ||
+    if (kvGet(db, _kvNext) != null ||
         full == null ||
         now.difference(full) > fullEvery) {
       await buildFull();
@@ -78,22 +68,22 @@ class ProbeIndexer implements SourceIndexer {
 
   /// Probes every id from the saved position (1 at first), then marks the
   /// pass done. Books that disappeared are removed.
-  Future<void> buildFull() => _guarded(IndexState.building, () async {
-    final start = int.tryParse(_kvGet(_kvNext) ?? '') ?? 1;
-    _done = start - 1;
-    _total = _maxId();
-    await _walk(start, onBatch: (next) => _kvSet(_kvNext, '$next'));
-    db.execute('DELETE FROM kv WHERE key = ?', [_kvNext]);
-    _kvSet(_kvFullDone, nowIso());
+  Future<void> buildFull() => _run.guarded(IndexState.building, () async {
+    final start = int.tryParse(kvGet(db, _kvNext) ?? '') ?? 1;
+    _run.done = start - 1;
+    _run.total = _maxId();
+    await _walk(start, onBatch: (next) => kvSet(db, _kvNext, '$next'));
+    kvDelete(db, _kvNext);
+    kvSet(db, _kvFullDone, nowIso());
   });
 
   /// Probes ids past the highest known one, to pick up new books.
-  Future<void> probeNew() => _guarded(IndexState.updating, () async {
+  Future<void> probeNew() => _run.guarded(IndexState.updating, () async {
     final start = _maxId() + 1;
-    _done = 0;
-    _total = missStop;
+    _run.done = 0;
+    _run.total = missStop;
     await _walk(start);
-    _kvSet(_kvNewDone, nowIso());
+    kvSet(db, _kvNewDone, nowIso());
   });
 
   /// Probes batches from [start] until [missStop] consecutive ids past the
@@ -124,8 +114,8 @@ class ProbeIndexer implements SourceIndexer {
         throw StateError('連續 $failures 本書讀取失敗，網站可能暫時無法連線');
       }
       await _store(entries);
-      _done += entries.length;
-      if (_total < _maxId()) _total = _maxId();
+      _run.done += entries.length;
+      if (_run.total < _maxId()) _run.total = _maxId();
       id = to + 1;
       onBatch?.call(id);
       if (misses >= missStop) break;
@@ -236,22 +226,6 @@ class ProbeIndexer implements SourceIndexer {
     }
   }
 
-  Future<void> _guarded(IndexState state, Future<void> Function() body) async {
-    if (_running) return;
-    _running = true;
-    _state = state;
-    _error = null;
-    try {
-      await body();
-      _state = IndexState.idle;
-    } catch (e) {
-      _state = IndexState.error;
-      _error = errorText(e);
-    } finally {
-      _running = false;
-    }
-  }
-
   int _maxId() =>
       db
               .select('SELECT MAX(id) FROM books WHERE source = ?', [source])
@@ -260,26 +234,7 @@ class ProbeIndexer implements SourceIndexer {
           as int? ??
       0;
 
-  String? _kvGet(String key) {
-    final rows = db.select('SELECT value FROM kv WHERE key = ?', [key]);
-    return rows.isEmpty ? null : rows.first['value'] as String;
-  }
-
-  void _kvSet(String key, String value) => db.execute(
-    'INSERT INTO kv (key, value) VALUES (?, ?) '
-    'ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-    [key, value],
-  );
-
-  DateTime? _time(String key) => DateTime.tryParse(_kvGet(key) ?? '');
-
-  DateTime? _lastDone() {
-    final times = [
-      _time(_kvFullDone),
-      _time(_kvNewDone),
-    ].whereType<DateTime>().toList()..sort();
-    return times.isEmpty ? null : times.last;
-  }
+  DateTime? _lastDone() => latestKvTime(db, [_kvFullDone, _kvNewDone]);
 }
 
 /// Search breaks ties by ascending rank, so newer update dates must rank

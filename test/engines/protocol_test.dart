@@ -1,4 +1,5 @@
 import 'package:lightnovel_epub_hub/engines/protocol.dart';
+import 'package:lightnovel_epub_hub/text/opencc.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -103,5 +104,27 @@ void main() {
     expect(errorText(Exception('plain')), 'plain');
     expect(errorText(ArgumentError()), 'Invalid argument(s)');
     expect(errorText(42), '42');
+    expect(errorText(const EngineException('engine said')), 'engine said');
+    expect(errorText(OpenccException('opencc exited with 1')), startsWith('o'));
+  });
+
+  test('an engine failure is read from its error line or error event', () {
+    final line = EngineException.fromJson({
+      'error': '請稍後再試',
+      'code': 'rate_limited',
+    })!;
+    expect(line.message, '請稍後再試');
+    expect(line.code, rateLimitedCode);
+    final event = EngineException.fromJson({
+      'type': 'error',
+      'message': '找不到這本書',
+    })!;
+    expect(event.message, '找不到這本書');
+    expect(event.code, isNull);
+    // A code of another type is no code; anything else is not a failure.
+    expect(EngineException.fromJson({'error': 'x', 'code': 7})!.code, isNull);
+    expect(EngineException.fromJson({'id': '1', 'title': 'x'}), isNull);
+    expect(EngineException.fromJson({'type': 'error'}), isNull);
+    expect(EngineException.fromJson({'error': 5}), isNull);
   });
 }

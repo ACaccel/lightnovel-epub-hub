@@ -3,22 +3,31 @@
 // readable, and that every engine passes its offline
 // selftest and can fetch a known book from its site. `--offline` skips the
 // site fetches, for CI runners whose addresses the sites may block.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:lightnovel_epub_hub/bundle.dart';
 import 'package:lightnovel_epub_hub/catalog/seed.dart';
+import 'package:lightnovel_epub_hub/config.dart';
 import 'package:lightnovel_epub_hub/db.dart';
 import 'package:lightnovel_epub_hub/engines/engine.dart';
 import 'package:lightnovel_epub_hub/health/source_health.dart';
 import 'package:lightnovel_epub_hub/text/opencc.dart';
 
+/// Selftests are offline and take seconds; this only bounds a hung one.
+const _selftestTimeout = Duration(minutes: 5);
+
 Future<void> main(List<String> args) async {
   final offline = args.contains('--offline');
+  final env = Platform.environment;
   final engines = EngineRegistry.load(
-    Platform.environment['ENGINES_DIR'] ?? inBundle('engines') ?? 'engines',
+    enginesDirOf(env, bundleRoot: windowsBundleRoot),
   );
-  final catalogSeed = File(catalogSeedPath).absolute;
+  openccBin = openccBinOf(env, bundleRoot: windowsBundleRoot);
+  final catalogSeed = File(
+    catalogSeedOf(env, bundleRoot: windowsBundleRoot).path,
+  ).absolute;
   // Engines may write logs to their cwd (upstream bili_novel_packer does).
   Directory.current = Directory.systemTemp.createTempSync('smoke');
   final checks = <String, Future<void> Function()>{
@@ -38,15 +47,28 @@ Future<void> main(List<String> args) async {
       if (engine.supports('selftest'))
         'engine ${engine.manifest.id} selftest': () async {
           final argv = engine.command('selftest');
-          final r = await Process.run(
+          final process = await Process.start(
             argv.first,
             argv.skip(1).toList(),
             environment: engine.environment,
-            stdoutEncoding: utf8,
-            stderrEncoding: utf8,
           );
-          if (r.exitCode != 0) {
-            throw StateError('exit ${r.exitCode}: ${r.stdout}${r.stderr}');
+          const decoder = Utf8Decoder(allowMalformed: true);
+          final output = [
+            process.stdout.transform(decoder).join(),
+            process.stderr.transform(decoder).join(),
+          ];
+          final int code;
+          try {
+            code = await process.exitCode.timeout(_selftestTimeout);
+          } on TimeoutException {
+            // A hung selftest would hang scripts/update.sh and CI with it.
+            process.kill(ProcessSignal.sigkill);
+            throw StateError(
+              'no result within ${_selftestTimeout.inMinutes} minutes',
+            );
+          }
+          if (code != 0) {
+            throw StateError('exit $code: ${(await output.wait).join()}');
           }
         },
       if (!offline)

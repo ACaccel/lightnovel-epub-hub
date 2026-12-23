@@ -517,6 +517,9 @@ void _addClass(XmlElement el, String cls) {
 /// Converts half-width `?!,;:` next to Chinese text to full width, so
 /// `嗶～!? 」` becomes `嗶～！？」`. Marks between Latin text or digits stay.
 String fullWidthPunctuation(String v) => v.replaceAllMapped(_halfPunct, (m) {
+  // Wider than isCjkIdeograph: CJK and full-width punctuation, the ellipsis
+  // and the em dash count as Chinese text too, since `!?` after `」` or `…`
+  // is still Chinese punctuation.
   bool cjk(int i) {
     if (i < 0 || i >= v.length) return false;
     final c = v.codeUnitAt(i);

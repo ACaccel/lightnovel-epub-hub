@@ -45,12 +45,16 @@ Future<void> main(List<String> args) async {
       event({'type': 'output', 'path': copy('book.epub', 'a.epub'), 'volumes': ['v1']});
       event({'type': 'output', 'path': copy('book.epub', 'b.epub'), 'volumes': ['v2']});
     case 'event-error':
-      event({'type': 'error', 'message': '限制請求頻率（HTTP 429）'});
-      out(jsonEncode({'error': '限制請求頻率（HTTP 429）'}));
+      event({'type': 'error', 'message': '限制請求頻率', 'code': 'rate_limited'});
+      out(jsonEncode({'error': '限制請求頻率', 'code': 'rate_limited'}));
       exitCode = 1;
     case 'plain-error':
       out('Traceback ...');
-      out(jsonEncode({'error': 'HTTP 429'}));
+      out(jsonEncode({'error': '請稍後再試', 'code': 'rate_limited'}));
+      exitCode = 1;
+    case 'uncoded-error':
+      event({'type': 'error', 'message': '找不到這本書'});
+      out(jsonEncode({'error': '找不到這本書'}));
       exitCode = 1;
     case 'broken':
       event({'type': 'output', 'path': copy('broken.epub', 'a.epub'), 'volumes': ['v1']});
@@ -214,16 +218,30 @@ void main() {
     expect(events.last, {'type': 'done'});
   });
 
-  test('relays the engine error event', () async {
+  test('relays the engine error event with its code', () async {
     final (code, events, _) = await runJob('event-error');
     expect(code, 1);
-    expect(errorOf(events), '限制請求頻率（HTTP 429）');
+    expect(events.last, {
+      'type': 'error',
+      'message': '限制請求頻率',
+      'code': 'rate_limited',
+    });
   });
 
   test('falls back to the engine\'s plain error line', () async {
     final (code, events, _) = await runJob('plain-error');
     expect(code, 1);
-    expect(errorOf(events), 'HTTP 429');
+    expect(events.last, {
+      'type': 'error',
+      'message': '請稍後再試',
+      'code': 'rate_limited',
+    });
+  });
+
+  test('an error without a code is relayed without one', () async {
+    final (code, events, _) = await runJob('uncoded-error');
+    expect(code, 1);
+    expect(events.last, {'type': 'error', 'message': '找不到這本書'});
   });
 
   test('a file that fails post-processing fails the job at once', () async {

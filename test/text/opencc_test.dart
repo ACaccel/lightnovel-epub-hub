@@ -35,7 +35,7 @@ void main() {
       openccConvert(['书'], 'no-such-config'),
       throwsA(isA<OpenccException>()),
     );
-    expect(OpenccException('x').toString(), 'OpenccException: x');
+    expect(OpenccException('x').toString(), 'x');
   });
 
   test('t2s and jp2t convert in the other direction', () async {

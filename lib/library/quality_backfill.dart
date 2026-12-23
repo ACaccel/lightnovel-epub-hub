@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
@@ -28,7 +29,7 @@ Future<int> backfillQuality(Database db, String libraryDir) async {
     if (!file.existsSync()) continue;
     final VolumeQuality quality;
     try {
-      quality = analyzeEpub(await file.readAsBytes());
+      quality = await _analyze(file.path);
     } catch (e) {
       // A damaged file must not stop the rest of the library.
       stderr.writeln('quality backfill: skipped $path: $e');
@@ -54,3 +55,9 @@ Future<int> backfillQuality(Database db, String libraryDir) async {
   }
   return analysed;
 }
+
+/// Reads the quality signals of the EPUB at [path] in another isolate:
+/// unpacking and scanning a book blocks for a moment, and a library has
+/// many, so here it would stall every request of the server meanwhile.
+Future<VolumeQuality> _analyze(String path) =>
+    Isolate.run(() => analyzeEpub(File(path).readAsBytesSync()));

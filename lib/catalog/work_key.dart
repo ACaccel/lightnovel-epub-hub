@@ -1,5 +1,6 @@
 import 'package:sqlite3/sqlite3.dart';
 
+import '../db.dart';
 import 'normalize.dart';
 
 final _alias = RegExp(r'\s*[(（【\[][^()（）【】\[\]]*[)）】\]]\s*$');
@@ -29,16 +30,16 @@ Future<List<String>> workKeys(List<String> titles) =>
 /// are recomputed once.
 const catalogKeysVersion = 3;
 
+/// The `kv` key holding the [catalogKeysVersion] the stored keys were made
+/// with.
+const catalogKeysVersionKey = 'catalog.keys_version';
+
 /// Recomputes the normalized title, author and tag columns and the work
 /// key of every book when they were made by an older version of the rules,
 /// and fills in keys of books indexed before keys existed. Returns the
 /// number of rows updated.
 Future<int> refreshCatalogKeys(Database db) async {
-  final stored = db.select(
-    "SELECT value FROM kv WHERE key = 'catalog.keys_version'",
-  );
-  final current =
-      stored.isNotEmpty && stored.first['value'] == '$catalogKeysVersion';
+  final current = kvGet(db, catalogKeysVersionKey) == '$catalogKeysVersion';
   final rows = db.select(
     'SELECT source, id, title, author, tags FROM books'
     '${current ? " WHERE work_key = ''" : ''}',
@@ -79,9 +80,6 @@ Future<int> refreshCatalogKeys(Database db) async {
       rethrow;
     }
   }
-  db.execute(
-    "INSERT OR REPLACE INTO kv (key, value) VALUES ('catalog.keys_version', ?)",
-    ['$catalogKeysVersion'],
-  );
+  kvSet(db, catalogKeysVersionKey, '$catalogKeysVersion');
   return rows.length;
 }

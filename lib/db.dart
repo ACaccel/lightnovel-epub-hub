@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:sqlite3/sqlite3.dart';
 
 /// Opens the application database and applies the schema.
@@ -20,7 +22,7 @@ Database openMemoryDatabase() {
 }
 
 /// The schema this build writes; an import refuses anything newer.
-const schemaVersion = 14;
+const schemaVersion = 15;
 
 /// Applies schema steps up to [target]; tests pass a lower target to build
 /// an older schema and then migrate it.
@@ -91,8 +93,8 @@ void _applySteps(Database db, int current, int target) {
     );
   }
   if (current < 8 && target >= 8) {
-    // bilinovel probes before this counted only the visible part of the
-    // illustration page; they are a cache, so drop them to be measured again.
+    // Drops bilinovel probes that counted only the visible part of the
+    // illustration page; they are a cache, so they are measured again.
     db.execute("DELETE FROM probes WHERE source = 'bilinovel'");
   }
   if (current < 9 && target >= 9) {
@@ -111,8 +113,9 @@ void _applySteps(Database db, int current, int target) {
           other_volume)
       )
     ''');
-    // bilinovel answered most probe requests with a cut-off page (the probe
-    // sent no Accept header), which read as volumes without illustrations.
+    // Drops bilinovel probes read from a cut-off page: the site sends one
+    // to requests without an Accept header, and it reads as volumes without
+    // illustrations.
     db.execute("DELETE FROM probes WHERE source = 'bilinovel'");
   }
   if (current < 10 && target >= 10) {
@@ -134,8 +137,9 @@ void _applySteps(Database db, int current, int target) {
   }
   if (current < 13 && target >= 13) {
     // 1 when the file names no edition and one was inferred from a fan
-    // translator's credit (inferEdition). Files without an edition are
-    // analysed again, as the credit reading now knows more forms.
+    // translator's credit (resolveEditions). Files without an edition are
+    // marked for analysis again, so credit forms that an older reading did
+    // not recognise get their edition.
     db.execute(
       'ALTER TABLE downloads ADD COLUMN edition_inferred INTEGER NOT NULL '
       'DEFAULT 0',
@@ -143,15 +147,17 @@ void _applySteps(Database db, int current, int target) {
     db.execute("UPDATE downloads SET images = NULL WHERE editions = ''");
   }
   if (current < 14 && target >= 14) {
-    // Probes read credits like downloaded files now (resolveEditions).
-    // Probes without an edition kept no credit lines to read again, so they
-    // are dropped and sampled again when the book is next opened.
+    // Probes infer editions from credits like downloaded files do
+    // (resolveEditions). Probes without an edition kept no credit lines to
+    // read again, so they are dropped and sampled again when the book is
+    // next opened.
     db.execute(
       'ALTER TABLE probes ADD COLUMN edition_inferred INTEGER NOT NULL '
       'DEFAULT 0',
     );
     db.execute("DELETE FROM probes WHERE editions = '' AND error IS NULL");
   }
+  if (current < 15 && target >= 15) _migrateV15(db);
 }
 
 void _createV1(Database db) {
@@ -296,7 +302,7 @@ void _migrateV4(Database db) {
       PRIMARY KEY (source, book_id, other_source)
     );
   ''');
-  // Catalog keys now name the source; the bilinovel crawl keeps its state.
+  // Catalog keys name their source; the bilinovel crawl keeps its state.
   db.execute(
     "UPDATE kv SET key = 'catalog.bilinovel.' || substr(key, 9) "
     "WHERE key LIKE 'catalog.%' AND key NOT LIKE 'catalog.bilinovel.%'",
@@ -326,5 +332,60 @@ void _migrateV5(Database db) {
     );
   ''');
 }
+
+/// Fills the volume lists of follows that report an update but have only
+/// the summary sentence (rows written before step 7 added the lists), by
+/// parsing that sentence, so readers need only the lists. Drops
+/// `upstream.latest` and `upstream.checked_at`: the upstream check keeps its
+/// result per engine (`upstream.<engine>.*`), so nothing reads them.
+void _migrateV15(Database db) {
+  List<String> part(String summary, String label) {
+    final m = RegExp('$label[^：]*：([^；]*)').firstMatch(summary);
+    return m == null ? const [] : m.group(1)!.split('、');
+  }
+
+  final rows = db.select(
+    'SELECT source, book_id, update_summary FROM follows '
+    "WHERE has_update = 1 AND new_volumes = '[]' AND changed_volumes = '[]'",
+  );
+  for (final r in rows) {
+    final summary = r['update_summary'] as String;
+    db.execute(
+      'UPDATE follows SET new_volumes = ?, changed_volumes = ? '
+      'WHERE source = ? AND book_id = ?',
+      [
+        jsonEncode(part(summary, '未下載')),
+        jsonEncode(part(summary, '內容有更新')),
+        r['source'],
+        r['book_id'],
+      ],
+    );
+  }
+  db.execute(
+    "DELETE FROM kv WHERE key IN ('upstream.latest', 'upstream.checked_at')",
+  );
+}
+
+/// The value stored under [key] in the `kv` table, or null.
+String? kvGet(Database db, String key) {
+  final rows = db.select('SELECT value FROM kv WHERE key = ?', [key]);
+  return rows.isEmpty ? null : rows.first['value'] as String;
+}
+
+/// Stores [value] under [key] in the `kv` table, replacing any old value.
+void kvSet(Database db, String key, String value) => db.execute(
+  'INSERT INTO kv (key, value) VALUES (?, ?) '
+  'ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+  [key, value],
+);
+
+/// Removes [key] from the `kv` table.
+void kvDelete(Database db, String key) =>
+    db.execute('DELETE FROM kv WHERE key = ?', [key]);
+
+/// [s] with the wildcards of a `LIKE` pattern escaped, for patterns that
+/// declare `ESCAPE '\'`.
+String escapeLike(String s) =>
+    s.replaceAll(r'\', r'\\').replaceAll('%', r'\%').replaceAll('_', r'\_');
 
 String nowIso() => DateTime.now().toUtc().toIso8601String();

@@ -20,6 +20,7 @@ void main() {
 
   test('each source keeps its place among equally good results', () async {
     final db = openMemoryDatabase();
+    addTearDown(db.close);
     // bilinovel ranks by listing position, wenku8 by a large date value.
     for (final (source, id, rank) in [
       ('bilinovel', 1, 5),
@@ -33,11 +34,12 @@ void main() {
         [source, id, rank],
       );
     }
-    expect([for (final b in searchBooks(db, '魔女')) b['id']], [1, 3, 2, 4]);
+    expect([for (final b in searchBooks(db, '魔女')) b.id], [1, 3, 2, 4]);
   });
 
   test('search ranking', () async {
     final db = openMemoryDatabase();
+    addTearDown(db.close);
     final rows = [
       // id, title, author, tags, rank
       (1, '魔王學院', '甲', '奇幻', 5),
@@ -70,7 +72,7 @@ void main() {
       );
     }
     final q = (await normalizeAll(['魔王'])).single;
-    final ids = [for (final b in searchBooks(db, q)) b['id']];
+    final ids = [for (final b in searchBooks(db, q)) b.id];
     // The exact title first, then titles starting with the query, titles
     // containing it (in rank order), and last the author and tag matches.
     expect(ids, [3, 1, 2, 6, 4, 5]);
@@ -79,7 +81,7 @@ void main() {
     expect(searchBooks(db, '%'), isEmpty);
     expect(searchBooks(db, '100'), hasLength(1));
     expect(searchBooks(db, '_'), isEmpty);
-    expect(searchBooks(db, q).last['tags'], ['魔王', '战斗']);
+    expect(searchBooks(db, q).last.tags, ['魔王', '战斗']);
   });
 
   test('serial statuses of both sources read the same', () {
@@ -109,11 +111,24 @@ void main() {
       (source: 'wenku8', id: 99),
       (source: 'bilinovel', id: 1),
     ]);
-    expect([for (final r in rows) r['source']], ['wenku8', 'bilinovel']);
-    expect(rows.first['blocked'], isTrue);
-    expect(rows.last['blocked'], isFalse);
-    expect(rows.first['tags'], ['奇幻', '恋爱']);
-    expect(rows.first['workKey'], 'k');
+    expect([for (final r in rows) r.source], ['wenku8', 'bilinovel']);
+    expect(rows.first.blocked, isTrue);
+    expect(rows.last.blocked, isFalse);
+    expect(rows.first.tags, ['奇幻', '恋爱']);
+    expect(rows.first.workKey, 'k');
+    expect(rows.first.toJson(), {
+      'source': 'wenku8',
+      'id': 1,
+      'workKey': 'k',
+      'blocked': true,
+      'title': '书',
+      'author': '',
+      'status': '',
+      'tags': ['奇幻', '恋爱'],
+      'words': '',
+      'rating': '',
+      'intro': '',
+    });
     expect(booksByRef(db, const []), isEmpty);
   });
 }

@@ -9,15 +9,6 @@ const _sigW = 16, _sigH = 24;
 /// stays below 0.006, while different pages start around 0.02.
 const _sameThreshold = 0.012;
 
-/// Whether [candidate] is a larger rendering of the same picture as
-/// [cover]: bigger, with the same aspect ratio and nearly the same pixels
-/// once both are reduced to a small signature. Undecodable input is never a
-/// match.
-bool isLargerSameImage(List<int> cover, List<int> candidate) {
-  final small = CoverImage.decode(cover);
-  return small != null && small.isSmallerRenderingOf(candidate);
-}
-
 /// A decoded cover with its signature, computed once so that comparing it
 /// with several candidates does not decode the cover again.
 class CoverImage {
@@ -33,8 +24,9 @@ class CoverImage {
     return CoverImage._(image.width, image.height, _signature(image));
   }
 
-  /// Whether [candidate] is a larger rendering of this picture (see
-  /// [isLargerSameImage]).
+  /// Whether [candidate] is a larger rendering of this picture: bigger, with
+  /// the same aspect ratio and nearly the same pixels once both are reduced
+  /// to a small signature. An undecodable candidate is never a match.
   bool isSmallerRenderingOf(List<int> candidate) {
     final large = _decode(candidate);
     if (large == null) return false;

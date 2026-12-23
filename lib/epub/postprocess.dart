@@ -7,6 +7,7 @@ import 'package:xml/xml.dart';
 
 import '../text/script.dart';
 import 'href.dart';
+import 'image_type.dart';
 import 'layout.dart';
 import 'script_detect.dart';
 
@@ -100,8 +101,9 @@ Future<PostprocessResult> _process(
     try {
       final doc = XmlDocument.parse(_decode(entries[name]!));
       (isXhtml ? xhtmlDocs : xmlDocs)[name] = doc;
-    } on XmlException {
+    } on XmlException catch (e) {
       // Leave unparseable entries untouched rather than failing the book.
+      stderr.writeln('postprocess: skipping $name (${e.message})');
     } on FormatException {
       // Not UTF-8: converting would have to guess, so leave it as it is.
       stderr.writeln('postprocess: skipping $name (invalid UTF-8)');
@@ -224,9 +226,7 @@ class _Target {
   }
 }
 
-bool _hasCjk(String s) => s.runes.any(
-  (r) => (r >= 0x3400 && r <= 0x4DBF) || (r >= 0x4E00 && r <= 0x9FFF),
-);
+bool _hasCjk(String s) => s.runes.any(isCjkIdeograph);
 
 void _addText(String entry, XmlText node, List<_Target> out) {
   final v = node.value;
@@ -378,7 +378,7 @@ bool _fixOpf(
             p.posix.join(opfDir, decodeHref(href.split('#').first)),
           )];
       if (entry == null) continue;
-      final sniffed = _sniffImage(entry.readBytes()!);
+      final sniffed = sniffImage(entry.readBytes()!);
       if (sniffed != null && sniffed != type) {
         el.setAttribute('media-type', sniffed);
         changed = true;
@@ -386,22 +386,4 @@ bool _fixOpf(
     }
   }
   return changed;
-}
-
-String? _sniffImage(List<int> b) {
-  bool at(int i, List<int> sig) {
-    if (b.length < i + sig.length) return false;
-    for (var k = 0; k < sig.length; k++) {
-      if (b[i + k] != sig[k]) return false;
-    }
-    return true;
-  }
-
-  if (at(0, [0xFF, 0xD8, 0xFF])) return 'image/jpeg';
-  if (at(0, [0x89, 0x50, 0x4E, 0x47])) return 'image/png';
-  if (at(0, [0x47, 0x49, 0x46, 0x38])) return 'image/gif';
-  if (at(0, [0x52, 0x49, 0x46, 0x46]) && at(8, [0x57, 0x45, 0x42, 0x50])) {
-    return 'image/webp';
-  }
-  return null;
 }

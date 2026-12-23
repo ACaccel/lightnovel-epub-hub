@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
@@ -6,6 +7,7 @@ import 'package:sqlite3/sqlite3.dart';
 import '../db.dart';
 import '../epub/postprocess.dart';
 import '../epub/quality.dart';
+import '../text/opencc.dart';
 import '../text/script.dart';
 import 'folder_names.dart';
 import 'placement.dart';
@@ -61,7 +63,7 @@ Future<int> convertLibraryFiles(
     out.parent.createSync(recursive: true);
     final temp = File('${out.path}.part');
     try {
-      await convertEpubScript(source.path, temp.path, script: script);
+      await _convert(source.path, temp.path, script);
     } catch (_) {
       if (temp.existsSync()) temp.deleteSync();
       if (newFolder != null &&
@@ -110,6 +112,18 @@ Future<int> convertLibraryFiles(
     created++;
   }
   return created;
+}
+
+/// Converts the EPUB at [input] into [script] at [output] in another
+/// isolate: unpacking, parsing and repacking a whole book blocks for
+/// seconds, which here would stall every request of the server meanwhile.
+Future<void> _convert(String input, String output, Script script) {
+  // Top-level state is per isolate, so the configured tool is handed over.
+  final bin = openccBin;
+  return Isolate.run(() async {
+    openccBin = bin;
+    await convertEpubScript(input, output, script: script);
+  });
 }
 
 /// Removes `.epub.part` files that a crash left in [script]'s folders. They

@@ -7,7 +7,7 @@ import 'package:archive/archive.dart';
 /// The site reposts community uploads and keeps their credit line, e.g.
 /// "臺版 轉自 輕之國度" or "網譯web版 轉自 百度貼吧"; that line is the only
 /// reliable signal of the edition. A file without one but with a fan
-/// translator's credit gets an inferred edition ([inferEdition]).
+/// translator's credit gets an inferred edition ([resolveEditions]).
 enum Edition {
   /// Text of the official Taiwanese release.
   taiwan('tw', '台版'),
@@ -79,9 +79,6 @@ class VolumeQuality {
 /// web serial when the source files the book as a web novel, otherwise of
 /// the published edition. Null when the credits name an edition or nothing
 /// points to a fan translation.
-Edition? inferEdition(VolumeQuality quality, {required bool webNovel}) =>
-    _infer(quality.editions, quality.fanCredit, webNovel);
-
 Edition? _infer(List<Edition> named, bool fanCredit, bool webNovel) =>
     named.isEmpty && fanCredit ? (webNovel ? Edition.web : Edition.fan) : null;
 
@@ -96,8 +93,9 @@ Edition? _infer(List<Edition> named, bool fanCredit, bool webNovel) =>
   webNovel: webNovel,
 );
 
-/// [named] editions, or the inferred one ([inferEdition]) when there are none;
-/// shared by downloaded files and pre-download probes so both read credits
+/// [named] editions, or, when there are none, the one a fan credit points
+/// to: a fan translation of the web serial when the source files the book
+/// as a web novel, otherwise of the published edition. Shared by downloaded files and pre-download probes so both read credits
 /// the same way.
 ({List<Edition> editions, bool inferred}) resolveEditions(
   List<Edition> named, {

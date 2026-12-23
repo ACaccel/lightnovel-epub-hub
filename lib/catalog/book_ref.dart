@@ -3,11 +3,6 @@ import '../sources/sources.dart';
 /// A book in one source.
 typedef BookRef = ({String source, int id});
 
-const _hosts = {
-  bilinovel: ['bilinovel.com', 'bilinovel.net', 'linovelib.com'],
-  wenku8: ['wenku8.net', 'wenku8.com', 'wenku8.cc'],
-};
-
 final _paths = {
   bilinovel: [
     RegExp(r'^/novel/(\d+)\.html$'),
@@ -29,10 +24,9 @@ BookRef? parseBookRef(String input) {
   final text = input.trim();
   final uri = Uri.tryParse(text.contains('://') ? text : 'https://$text');
   if (uri == null || !uri.hasAuthority) return null;
-  final host = uri.host.toLowerCase();
-  for (final MapEntry(key: source, value: hosts) in _hosts.entries) {
-    if (!hosts.any((h) => host == h || host.endsWith('.$h'))) continue;
-    for (final p in _paths[source]!) {
+  for (final MapEntry(key: source, value: site) in sources.entries) {
+    if (!site.serves(uri.host)) continue;
+    for (final p in _paths[source] ?? const <RegExp>[]) {
       final m = p.firstMatch(uri.path);
       if (m == null) continue;
       final raw = m.groupCount > 0 ? m.group(1) : uri.queryParameters['id'];

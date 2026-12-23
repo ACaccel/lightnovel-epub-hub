@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../db.dart';
-import '../engines/protocol.dart';
 import '../sources/sources.dart';
 import 'listing_parser.dart';
 import 'normalize.dart';
@@ -40,11 +39,7 @@ class CatalogIndexer implements SourceIndexer {
   /// books that were not otherwise updated.
   final Duration fullEvery;
 
-  IndexState _state = IndexState.idle;
-  int _pagesDone = 0;
-  int _pagesTotal = 0;
-  String? _error;
-  bool _running = false;
+  final _run = IndexRun();
 
   CatalogIndexer(
     this.db, {
@@ -58,36 +53,30 @@ class CatalogIndexer implements SourceIndexer {
   });
 
   @override
-  IndexStatus get status => IndexStatus(
-    state: _state,
-    pagesDone: _pagesDone,
-    pagesTotal: _pagesTotal,
-    bookCount: countBooks(db, _source),
-    lastUpdated: _lastDone(),
-    error: _error,
-  );
+  IndexStatus get status =>
+      _run.status(bookCount: countBooks(db, _source), lastUpdated: _lastDone());
 
   /// Crawls every page, resuming from the persisted page after a restart.
-  Future<void> buildFull() => _guarded(IndexState.building, () async {
-    var page = int.tryParse(_kvGet(_kvNextPage) ?? '') ?? 1;
+  Future<void> buildFull() => _run.guarded(IndexState.building, () async {
+    var page = int.tryParse(kvGet(db, _kvNextPage) ?? '') ?? 1;
     if (page < 1) page = 1;
     var first = true;
-    _pagesDone = page - 1;
-    while (_pagesTotal == 0 || page <= _pagesTotal) {
+    _run.done = page - 1;
+    while (_run.total == 0 || page <= _run.total) {
       if (!first) await _delay();
       first = false;
       final parsed = await _fetchParsed(page);
-      if (parsed.totalPages != null) _pagesTotal = parsed.totalPages!;
-      if (_pagesTotal == 0) _pagesTotal = page;
+      if (parsed.totalPages != null) _run.total = parsed.totalPages!;
+      if (_run.total == 0) _run.total = page;
       await _upsert(parsed.entries, page);
-      _pagesDone = page;
+      _run.done = page;
       page++;
-      if (page <= _pagesTotal) {
-        _kvSet(_kvNextPage, '$page');
+      if (page <= _run.total) {
+        kvSet(db, _kvNextPage, '$page');
       }
     }
-    _kvSet(_kvFullDone, nowIso());
-    db.execute('DELETE FROM kv WHERE key = ?', [_kvNextPage]);
+    kvSet(db, _kvFullDone, nowIso());
+    kvDelete(db, _kvNextPage);
   });
 
   /// Re-reads the newest pages until one contains no new or changed book.
@@ -96,52 +85,53 @@ class CatalogIndexer implements SourceIndexer {
   /// means everything older is known, however long the service was down.
   /// A crawl that failed part way records its page: the pages before it are
   /// unchanged on the next run, which must not stop there.
-  Future<void> updateIncremental() => _guarded(IndexState.updating, () async {
-    final resumeAt = int.tryParse(_kvGet(_kvIncNext) ?? '') ?? 1;
-    _pagesDone = 0;
-    _pagesTotal = incrementalMaxPages;
-    for (var page = 1; page <= incrementalMaxPages; page++) {
-      if (page > 1) await _delay();
-      final parsed = await _fetchParsed(page);
-      if (parsed.totalPages != null && parsed.totalPages! < _pagesTotal) {
-        _pagesTotal = parsed.totalPages!;
-      }
-      final changed = await _upsert(parsed.entries, page);
-      _pagesDone = page;
-      if (page >= _pagesTotal || (!changed && page >= resumeAt)) break;
-      _kvSet(_kvIncNext, '${page + 1}');
-    }
-    db.execute('DELETE FROM kv WHERE key = ?', [_kvIncNext]);
-    _kvSet(_kvIncDone, nowIso());
-  });
+  Future<void> updateIncremental() =>
+      _run.guarded(IndexState.updating, () async {
+        final resumeAt = int.tryParse(kvGet(db, _kvIncNext) ?? '') ?? 1;
+        _run.done = 0;
+        _run.total = incrementalMaxPages;
+        for (var page = 1; page <= incrementalMaxPages; page++) {
+          if (page > 1) await _delay();
+          final parsed = await _fetchParsed(page);
+          if (parsed.totalPages != null && parsed.totalPages! < _run.total) {
+            _run.total = parsed.totalPages!;
+          }
+          final changed = await _upsert(parsed.entries, page);
+          _run.done = page;
+          if (page >= _run.total || (!changed && page >= resumeAt)) break;
+          kvSet(db, _kvIncNext, '${page + 1}');
+        }
+        kvDelete(db, _kvIncNext);
+        kvSet(db, _kvIncDone, nowIso());
+      });
 
   /// Reads the whole web novel listing and marks exactly the books on it
   /// as web versions. Marks change only after every page was read, so a
   /// failed walk leaves the previous marks in place.
-  Future<void> markWeb() => _guarded(IndexState.updating, () async {
+  Future<void> markWeb() => _run.guarded(IndexState.updating, () async {
     final fetch = fetchWebPage;
     if (fetch == null) return;
     final ids = <int>{};
-    _pagesDone = 0;
-    _pagesTotal = 0;
-    for (var page = 1; page == 1 || page <= _pagesTotal; page++) {
+    _run.done = 0;
+    _run.total = 0;
+    for (var page = 1; page == 1 || page <= _run.total; page++) {
       if (page > 1) await _delay();
       final parsed = await _fetchParsed(page, fetch);
-      if ((parsed.totalPages ?? page) > _pagesTotal) {
-        _pagesTotal = parsed.totalPages ?? page;
+      if ((parsed.totalPages ?? page) > _run.total) {
+        _run.total = parsed.totalPages ?? page;
       }
       ids.addAll([for (final e in parsed.entries) e.id]);
-      _pagesDone = page;
+      _run.done = page;
     }
     db.execute('BEGIN');
     try {
-      db.execute("UPDATE books SET web = 0 WHERE source = '$_source'");
+      db.execute('UPDATE books SET web = 0 WHERE source = ?', [_source]);
       final mark = db.prepare(
-        "UPDATE books SET web = 1 WHERE source = '$_source' AND id = ?",
+        'UPDATE books SET web = 1 WHERE source = ? AND id = ?',
       );
       try {
         for (final id in ids) {
-          mark.execute([id]);
+          mark.execute([_source, id]);
         }
       } finally {
         mark.close();
@@ -151,43 +141,27 @@ class CatalogIndexer implements SourceIndexer {
       db.execute('ROLLBACK');
       rethrow;
     }
-    _kvSet(_kvWebDone, nowIso());
+    kvSet(db, _kvWebDone, nowIso());
   });
 
   @override
   Future<void> ensureFresh() async {
-    if (_running) return;
+    if (_run.running) return;
     final now = DateTime.now().toUtc();
-    final full = DateTime.tryParse(_kvGet(_kvFullDone) ?? '');
+    final full = DateTime.tryParse(kvGet(db, _kvFullDone) ?? '');
     final last = _lastDone();
     if (full == null ||
-        _kvGet(_kvNextPage) != null ||
+        kvGet(db, _kvNextPage) != null ||
         now.difference(full) > fullEvery) {
       await buildFull();
     } else if (last == null || now.difference(last) > staleAfter) {
       await updateIncremental();
     }
     // After the listing, so books it just added can be marked.
-    final web = DateTime.tryParse(_kvGet(_kvWebDone) ?? '');
+    final web = DateTime.tryParse(kvGet(db, _kvWebDone) ?? '');
     if (fetchWebPage != null &&
         (web == null || now.difference(web) > staleAfter)) {
       await markWeb();
-    }
-  }
-
-  Future<void> _guarded(IndexState state, Future<void> Function() body) async {
-    if (_running) return;
-    _running = true;
-    _state = state;
-    _error = null;
-    try {
-      await body();
-      _state = IndexState.idle;
-    } catch (e) {
-      _state = IndexState.error;
-      _error = errorText(e);
-    } finally {
-      _running = false;
     }
   }
 
@@ -228,13 +202,13 @@ class CatalogIndexer implements SourceIndexer {
     try {
       final select = db.prepare(
         'SELECT title, status, words, tags FROM books '
-        "WHERE source = '$_source' AND id = ?",
+        'WHERE source = ? AND id = ?',
       );
       final upsert = db.prepare('''
         INSERT INTO books (source, id, title, title_norm, author, author_norm,
           tags, tags_norm, status, words, rating, intro, cover_url,
           update_rank, work_key, indexed_at)
-        VALUES ('$_source', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(source, id) DO UPDATE SET
           title = excluded.title, title_norm = excluded.title_norm,
           author = excluded.author, author_norm = excluded.author_norm,
@@ -247,7 +221,7 @@ class CatalogIndexer implements SourceIndexer {
       try {
         for (var i = 0; i < n; i++) {
           final e = entries[i];
-          final old = select.select([e.id]);
+          final old = select.select([_source, e.id]);
           if (old.isEmpty ||
               old.first['title'] != e.title ||
               old.first['status'] != e.status ||
@@ -256,6 +230,7 @@ class CatalogIndexer implements SourceIndexer {
             changed = true;
           }
           upsert.execute([
+            _source,
             e.id,
             e.title,
             norm[i],
@@ -285,22 +260,5 @@ class CatalogIndexer implements SourceIndexer {
     return changed;
   }
 
-  String? _kvGet(String key) {
-    final rows = db.select('SELECT value FROM kv WHERE key = ?', [key]);
-    return rows.isEmpty ? null : rows.first['value'] as String;
-  }
-
-  void _kvSet(String key, String value) => db.execute(
-    'INSERT INTO kv (key, value) VALUES (?, ?) '
-    'ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-    [key, value],
-  );
-
-  DateTime? _lastDone() {
-    final times = [
-      for (final k in [_kvFullDone, _kvIncDone])
-        if (_kvGet(k) case final v?) DateTime.tryParse(v),
-    ].whereType<DateTime>().toList()..sort();
-    return times.isEmpty ? null : times.last;
-  }
+  DateTime? _lastDone() => latestKvTime(db, const [_kvFullDone, _kvIncDone]);
 }

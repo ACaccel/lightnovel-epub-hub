@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:lightnovel_epub_hub/db.dart';
@@ -6,6 +7,12 @@ import 'package:lightnovel_epub_hub/follow/follow_checker.dart';
 import 'package:lightnovel_epub_hub/jobs/job_runner.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
+
+import '../support/dart_program.dart';
+
+/// Job stand-in for the auto-downloads the checks start: it reports nothing
+/// and ends, so the job settles without an engine.
+const _jobProgram = 'void main() {}';
 
 NovelInfo _novel(
   int id, {
@@ -26,6 +33,9 @@ NovelInfo _novel(
 );
 
 void main() {
+  late List<String> jobProgram;
+  setUpAll(() async => jobProgram = await dartProgram(_jobProgram));
+
   late Database db;
   late Directory dataDir;
   late JobRunner runner;
@@ -36,7 +46,7 @@ void main() {
     runner = JobRunner(
       db,
       dataDir: dataDir.path,
-      command: const JobCommand('false'),
+      command: JobCommand(jobProgram.first, jobProgram.skip(1).toList()),
       engineDir: (_) => dataDir.path,
     );
     for (final (source, id) in [
@@ -63,23 +73,30 @@ void main() {
 
   test('checks sources side by side and reports progress', () async {
     final calls = <String>[];
-    late FollowChecker checker;
-    checker = FollowChecker(
+    // The first bilinovel book is held until the wenku8 one was fetched.
+    final release = Completer<void>();
+    final wenku8Fetched = Completer<void>();
+    final checker = FollowChecker(
       db,
       fetchNovel: (source, id) async {
         calls.add('$source/$id');
+        if (id == 1) await release.future;
+        if (id == 3) wenku8Fetched.complete();
         return _novel(id);
       },
       runner: runner,
-      spacing: const Duration(milliseconds: 200),
+      spacing: Duration.zero,
     );
 
     final pass = checker.checkAll();
-    await Future<void>.delayed(const Duration(milliseconds: 100));
-    // The wenku8 book does not wait behind the second bilinovel one.
+    await wenku8Fetched.future;
+    await pumpEventQueue();
+    // The wenku8 book does not wait behind the bilinovel ones.
     expect(calls, ['bilinovel/1', 'wenku8/3']);
-    expect(checker.progress, (done: 2, total: 3));
+    expect(checker.progress, (done: 1, total: 3));
     expect(checker.isRunning, isTrue);
+
+    release.complete();
 
     await pass;
     expect(calls, ['bilinovel/1', 'wenku8/3', 'bilinovel/2']);

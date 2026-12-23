@@ -132,7 +132,7 @@ void main() {
     }
   });
 
-  test('inferEdition reads a fan credit by the book being a web novel', () {
+  test('storedEditions reads a fan credit by the book being a web novel', () {
     const fan = VolumeQuality(
       editions: [],
       sources: [],
@@ -140,8 +140,9 @@ void main() {
       missingImages: 0,
       fanCredit: true,
     );
-    expect(inferEdition(fan, webNovel: false), Edition.fan);
-    expect(inferEdition(fan, webNovel: true), Edition.web);
+    final published = storedEditions(fan, webNovel: false);
+    expect(published.editions, [Edition.fan]);
+    expect(published.inferred, isTrue);
     const named = VolumeQuality(
       editions: [Edition.taiwan],
       sources: [],
@@ -149,7 +150,6 @@ void main() {
       missingImages: 0,
       fanCredit: true,
     );
-    expect(inferEdition(named, webNovel: false), isNull);
     final kept = storedEditions(named, webNovel: false);
     expect(kept.editions, [Edition.taiwan]);
     expect(kept.inferred, isFalse);

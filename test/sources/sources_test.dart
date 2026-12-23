@@ -17,6 +17,22 @@ void main() {
     expect(sources[wenku8]!.bookUrl(7), 'https://www.wenku8.net/book/7.htm');
   });
 
+  test('a source serves its own domains and their subdomains only', () {
+    final site = sources[wenku8]!;
+    expect(site.serves('wenku8.net'), isTrue);
+    expect(site.serves('img.wenku8.com'), isTrue);
+    expect(site.serves('WWW.Wenku8.NET'), isTrue);
+    expect(site.serves('wenku8.net.evil.example'), isFalse);
+    expect(site.serves('notwenku8.net'), isFalse);
+    expect(site.serves('www.bilinovel.com'), isFalse);
+    expect(site.serves(''), isFalse);
+    // The referer and the book page are on the site they belong to.
+    for (final s in sources.values) {
+      expect(s.serves(Uri.parse(s.referer).host), isTrue);
+      expect(s.serves(Uri.parse(s.bookUrl(1)).host), isTrue);
+    }
+  });
+
   test('a source\'s book URL is read back by parseBookRef', () {
     for (final s in sources.values) {
       expect(parseBookRef(s.bookUrl(123)), (source: s.id, id: 123));

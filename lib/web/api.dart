@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:archive/archive_io.dart';
 import 'package:http/http.dart' as http;
@@ -15,14 +16,18 @@ import '../catalog/normalize.dart';
 import '../catalog/search.dart';
 import '../catalog/source_indexer.dart';
 import '../catalog/works.dart';
+import '../db.dart';
 import '../engines/engine.dart';
 import '../engines/protocol.dart';
 import '../epub/cover.dart';
+import '../epub/image_type.dart';
 import '../epub/quality.dart';
 import '../follow/follow_checker.dart';
 import '../health/source_health.dart';
 import '../jobs/job_runner.dart';
 import '../library/convert.dart';
+import '../library/folder_names.dart';
+import '../library/library_book.dart';
 import '../library/location.dart';
 import '../library/zip_names.dart';
 import '../probe/probe_service.dart';
@@ -30,8 +35,8 @@ import '../probe/probe_store.dart';
 import '../sources/preference.dart';
 import '../sources/sources.dart';
 import '../text/display_text.dart';
-import '../transfer/transfer.dart';
 import '../text/script.dart';
+import '../transfer/transfer.dart';
 import '../update/app_update.dart';
 import '../update/upstream_check.dart';
 import 'settle.dart';
@@ -41,6 +46,14 @@ const _boolSettings = {'defaultMerge': false};
 /// How long a book page waits for the work's other sources. One still being
 /// looked up after this is sent as pending, and the page asks again.
 const otherSourceWait = Duration(seconds: 3);
+
+/// The largest JSON request body the API reads. Its own requests are a few
+/// kilobytes at most (a list of ids); without a limit one request could
+/// fill the server's memory.
+const maxJsonBodyBytes = 1024 * 1024;
+
+/// Redirects a cover fetch follows, each checked like the first address.
+const _maxCoverRedirects = 3;
 
 /// JSON API consumed by web/app.js.
 class Api {
@@ -104,9 +117,9 @@ class Api {
   /// unknown path rather than a parse error.
   static const _id = '<id|\\d{1,18}>';
 
-  /// [router] with request bodies that are not JSON answered as 400, and
-  /// requests that another website sends refused when they change state or
-  /// reach the API. API GETs are included because exports and ZIPs build
+  /// [router] with request bodies that are not JSON answered as 400, ones
+  /// over [maxJsonBodyBytes] as 413, and requests that another website sends
+  /// refused when they change state or reach the API. API GETs are included because exports and ZIPs build
   /// large files; `/files` and `/opds` stay open to reader apps.
   Handler get handler {
     final r = router;
@@ -120,6 +133,8 @@ class Api {
         return await r.call(req);
       } on _InvalidBody {
         return _error(400, '請求內容不是有效的 JSON');
+      } on _BodyTooLarge {
+        return _error(413, '請求內容太大');
       }
     };
   }
@@ -351,12 +366,8 @@ class Api {
 
   Future<Response> _putSettings(Request req) async {
     final body = await _body(req);
-    void store(String key, String value) => db.execute(
-      'INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)',
-      ['settings.$key', value],
-    );
     for (final key in _boolSettings.keys) {
-      if (body[key] case final bool value) store(key, '$value');
+      if (body[key] case final bool value) kvSet(db, 'settings.$key', '$value');
     }
     return _json(settings());
   }
@@ -376,11 +387,11 @@ class Api {
     // page pairs them (manual links included), even when the other source's
     // title did not match the query. The work's best row supplies the shown
     // metadata, preferring the source with richer listings.
-    final groups = <List<Map<String, Object?>>>[];
+    final groups = <List<CatalogBook>>[];
     final seen = <String>{};
     for (final b in rows) {
       if (groups.length == 50) break;
-      final source = b['source'] as String, id = b['id'] as int;
+      final source = b.source, id = b.id;
       if (!seen.add('$source:$id')) continue;
       final group = [b];
       final others = [
@@ -390,14 +401,14 @@ class Api {
       group.addAll(booksByRef(db, others));
       groups.add(group);
     }
-    Map<String, Object?> lead(List<Map<String, Object?>> g) =>
-        g.firstWhere((b) => b['source'] == bilinovel, orElse: () => g.first);
+    CatalogBook lead(List<CatalogBook> g) =>
+        g.firstWhere((b) => b.source == bilinovel, orElse: () => g.first);
     final tw = await display.lookup([
       for (final g in groups) ...[
-        lead(g)['title'] as String?,
-        lead(g)['author'] as String?,
-        lead(g)['status'] as String?,
-        ...(lead(g)['tags'] as List).cast<String>(),
+        lead(g).title,
+        lead(g).author,
+        lead(g).status,
+        ...lead(g).tags,
       ],
     ]);
     final items = [
@@ -405,19 +416,19 @@ class Api {
         () {
           final b = lead(g);
           return {
-            ...b,
-            'title': _tw(tw, b['title']),
-            'author': _tw(tw, b['author']),
-            'status': _tw(tw, b['status']),
-            'tags': [for (final t in (b['tags'] as List).cast<String>()) tw(t)],
-            'cover': '/api/covers/${b['source']}/${b['id']}',
+            ...b.toJson(),
+            'title': tw(b.title),
+            'author': tw(b.author),
+            'status': tw(b.status),
+            'tags': [for (final t in b.tags) tw(t)],
+            'cover': '/api/covers/${b.source}/${b.id}',
             'sources': [
               for (final x in g)
                 {
-                  'source': x['source'],
-                  'id': x['id'],
-                  'label': sources[x['source']]?.label ?? x['source'],
-                  'blocked': x['blocked'],
+                  'source': x.source,
+                  'id': x.id,
+                  'label': sources[x.source]?.label ?? x.source,
+                  'blocked': x.blocked,
                 },
             ],
           };
@@ -796,29 +807,24 @@ class Api {
       }
       if (url == null || url.isEmpty) return Response.notFound(null);
       try {
-        final res = await _http
-            .get(
-              Uri.parse(url),
-              headers: {
-                'Referer': sources[source]?.referer ?? '',
-                'User-Agent':
-                    'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 '
-                    '(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36',
-              },
-            )
-            .timeout(const Duration(seconds: 20));
+        final res = await _fetchCover(
+          source,
+          Uri.parse(url),
+        ).timeout(const Duration(seconds: 20));
         // A site may answer 200 with an error or anti-bot page; caching it
         // would show a broken cover for good.
-        final type = res.headers['content-type'] ?? '';
-        if (res.statusCode != 200 ||
+        final type = res?.headers['content-type'] ?? '';
+        if (res == null ||
+            res.statusCode != 200 ||
             res.bodyBytes.isEmpty ||
-            _sniffImage(res.bodyBytes) == null &&
+            sniffImage(res.bodyBytes) == null &&
                 !type.toLowerCase().startsWith('image/')) {
           return Response.notFound(null);
         }
         file.parent.createSync(recursive: true);
         file.writeAsBytesSync(res.bodyBytes);
-      } catch (_) {
+      } catch (e) {
+        stderr.writeln('cover of $source/$bookId not fetched: $e');
         return Response.notFound(null);
       }
     }
@@ -830,6 +836,38 @@ class Api {
         'Cache-Control': 'public, max-age=604800',
       },
     );
+  }
+
+  /// Fetches the cover at [url], or returns null when the address is not
+  /// on [source]'s own site. The address comes from site data (a catalog
+  /// page, an engine's answer), so without this check a tampered page could
+  /// make the server request any address it can reach, such as one on the
+  /// local network. Redirects are followed by hand for the same reason:
+  /// each target is checked before it is requested.
+  Future<http.Response?> _fetchCover(String source, Uri url) async {
+    final site = sources[source];
+    for (var hop = 0; hop <= _maxCoverRedirects; hop++) {
+      if (site == null ||
+          !(url.isScheme('http') || url.isScheme('https')) ||
+          !site.serves(url.host)) {
+        stderr.writeln('cover of $source refused: $url is not on its site');
+        return null;
+      }
+      final request = http.Request('GET', url)
+        ..followRedirects = false
+        ..headers.addAll({
+          'Referer': site.referer,
+          'User-Agent': mobileUserAgent,
+        });
+      final res = await http.Response.fromStream(await _http.send(request));
+      final location = res.headers['location'];
+      if (!const {301, 302, 303, 307, 308}.contains(res.statusCode) ||
+          location == null) {
+        return res;
+      }
+      url = url.resolve(location);
+    }
+    return null;
   }
 
   String? _bookCoverUrl(String source, int id) {
@@ -1013,16 +1051,15 @@ class Api {
 
   // ---- library ----
 
-  Future<Response> _library(Request _) async =>
-      _json({'books': await libraryBooks()});
+  Future<Response> _library(Request _) async => _json({
+    'books': [for (final b in await libraryBooks()) b.toJson()],
+  });
 
   /// The library as one entry per book folder, newest files first. Names
   /// read from the sites are shown in Traditional script unless
   /// [traditional] is false, which keeps them as the sites wrote them
   /// (Simplified) for the 简体 library.
-  Future<List<Map<String, Object?>>> libraryBooks({
-    bool traditional = true,
-  }) async {
+  Future<List<LibraryBook>> libraryBooks({bool traditional = true}) async {
     final rows = db.select(
       'SELECT MIN(id) id, source, book_id, book_title, file_path, variant, '
       'merged, file_size, MAX(created_at) created_at, MAX(editions) editions, '
@@ -1050,43 +1087,44 @@ class Api {
         : (String s) => s;
     // One entry per book folder of a script root: volumes of one work
     // downloaded from different sources share it.
-    final books = <String, Map<String, Object?>>{};
+    final books = <String, LibraryBook>{};
     for (final r in rows) {
-      final parts = p.posix.split(r['file_path'] as String);
+      final path = r['file_path'] as String;
+      final source = r['source'] as String;
+      final parts = p.posix.split(path);
       final key = p.posix.joinAll(parts.take(parts.length - 1));
-      final ref = '${r['source']}:${r['book_id']}';
+      final ref = '$source:${r['book_id']}';
       final book = books.putIfAbsent(
         key,
-        () => {
-          'key': key,
-          'script': r['variant'],
-          'source': r['source'],
-          'bookId': r['book_id'],
-          'bookTitle': parts.length > 2 ? parts[1] : parts.first,
-          'refs': <String>[],
-          'author': _tw(tw, authors[ref]),
-          'cover': '/api/covers/${r['source']}/${r['book_id']}',
-          'files': [],
-        },
+        () => LibraryBook(
+          key: key,
+          script: r['variant'] as String,
+          source: source,
+          bookId: r['book_id'] as int,
+          bookTitle: bookFolderOf(path),
+          refs: [],
+          author: _tw(tw, authors[ref]),
+          files: [],
+        ),
       );
-      final refs = book['refs'] as List<String>;
-      if (!refs.contains(ref)) refs.add(ref);
-      (book['files'] as List).add({
-        'id': r['id'],
-        'source': r['source'],
-        'sourceLabel': sources[r['source']]?.label ?? r['source'],
-        'volumes': [
-          for (final v in (r['volumes'] as String).split('\u0001')) tw(v),
-        ],
-        'variant': r['variant'],
-        'merged': r['merged'] == 1,
-        'size': r['file_size'],
-        'createdAt': r['created_at'],
-        'quality': _qualityJson(r),
-        'name': p.posix.basenameWithoutExtension(r['file_path'] as String),
-        'path': r['file_path'],
-        'url': '/files/${r['id']}',
-      });
+      if (!book.refs.contains(ref)) book.refs.add(ref);
+      book.files.add(
+        LibraryFile(
+          id: r['id'] as int,
+          source: source,
+          sourceLabel: sources[source]?.label ?? source,
+          volumes: [
+            for (final v in (r['volumes'] as String).split('\u0001')) tw(v),
+          ],
+          variant: r['variant'] as String,
+          merged: r['merged'] == 1,
+          size: r['file_size'] as int,
+          createdAt: r['created_at'] as String,
+          quality: _qualityJson(r),
+          name: p.posix.basenameWithoutExtension(path),
+          path: path,
+        ),
+      );
     }
     return books.values.toList();
   }
@@ -1254,11 +1292,7 @@ class Api {
       await encoder.close();
     }
     final zip = File(zipPath);
-    // Paths start with the script root; the book folder comes next.
-    final books = paths.map((rel) {
-      final parts = p.posix.split(rel);
-      return parts.length > 2 ? parts[1] : parts.first;
-    }).toSet();
+    final books = paths.map(bookFolderOf).toSet();
     final name = books.length == 1 ? '${books.single}.zip' : '輕小說.zip';
     return _sendTemporaryZip(zip, name);
   }
@@ -1293,8 +1327,16 @@ class Api {
     );
   }
 
-  Future<Response> _stageImport(Request req) =>
-      _transfer(() => transfer.stage(req.read()));
+  Future<Response> _stageImport(Request req) {
+    // Refused before any of it is read when the client states the size; an
+    // upload that does not is counted as it arrives.
+    final limit = transfer.maxUploadBytes;
+    final stated = req.contentLength;
+    if (limit != null && stated != null && stated > limit) {
+      return Future.value(_error(413, uploadTooLargeMessage(limit)));
+    }
+    return _transfer(() => transfer.stage(req.read()));
+  }
 
   /// Runs an import step; its refusals are the user's to read.
   Future<Response> _transfer(
@@ -1303,7 +1345,14 @@ class Api {
     try {
       return _json(await step());
     } on TransferException catch (e) {
-      return _error(e.conflict ? 409 : 400, e.message);
+      return _error(
+        e.tooLarge
+            ? 413
+            : e.conflict
+            ? 409
+            : 400,
+        e.message,
+      );
     }
   }
 
@@ -1438,25 +1487,12 @@ class Api {
     return _json({'ok': true});
   }
 
-  /// New and changed volumes of a follow. Rows checked before these were
-  /// stored as lists only have the summary sentence, which is parsed.
-  static ({List<String> added, List<String> changed}) _followVolumes(Row r) {
-    final added = (jsonDecode(r['new_volumes'] as String) as List)
-        .cast<String>();
-    final changed = (jsonDecode(r['changed_volumes'] as String) as List)
-        .cast<String>();
-    if (added.isNotEmpty || changed.isNotEmpty || r['has_update'] != 1) {
-      return (added: added, changed: changed);
-    }
-    List<String> part(String label) {
-      final m = RegExp(
-        '$label[^：]*：([^；]*)',
-      ).firstMatch(r['update_summary'] as String);
-      return m == null ? const [] : m.group(1)!.split('、');
-    }
-
-    return (added: part('未下載'), changed: part('內容有更新'));
-  }
+  /// New and changed volumes of a follow.
+  static ({List<String> added, List<String> changed}) _followVolumes(Row r) => (
+    added: (jsonDecode(r['new_volumes'] as String) as List).cast<String>(),
+    changed: (jsonDecode(r['changed_volumes'] as String) as List)
+        .cast<String>(),
+  );
 
   Response _ackFollow(Request _, String source, String id) {
     db.execute(
@@ -1513,32 +1549,36 @@ class _InvalidBody implements Exception {
   const _InvalidBody();
 }
 
+/// A request body over [maxJsonBodyBytes]; [Api.handler] answers it with a
+/// 413.
+class _BodyTooLarge implements Exception {
+  const _BodyTooLarge();
+}
+
 Future<Map<String, Object?>> _body(Request req) async {
-  final text = await req.readAsString();
-  if (text.isEmpty) return {};
+  if ((req.contentLength ?? 0) > maxJsonBodyBytes) throw const _BodyTooLarge();
+  // Counted as it arrives: a chunked body states no length.
+  final bytes = BytesBuilder(copy: false);
+  await for (final chunk in req.read()) {
+    if (bytes.length + chunk.length > maxJsonBodyBytes) {
+      throw const _BodyTooLarge();
+    }
+    bytes.add(chunk);
+  }
+  if (bytes.isEmpty) return {};
   final Object? decoded;
   try {
-    decoded = jsonDecode(text);
+    decoded = jsonDecode(utf8.decode(bytes.takeBytes()));
   } on FormatException {
     throw const _InvalidBody();
   }
   return decoded is Map<String, Object?> ? decoded : {};
 }
 
+/// An error's message for the user, cut to a length that fits a notice.
 String _short(Object e) {
-  final s = '$e';
+  final s = errorText(e);
   return s.length > 200 ? '${s.substring(0, 200)}…' : s;
 }
 
-String _imageType(List<int> b) => _sniffImage(b) ?? 'image/jpeg';
-
-/// The image type [b] starts like, or null when it is not a known image.
-String? _sniffImage(List<int> b) {
-  if (b.length > 3 && b[0] == 0x89 && b[1] == 0x50) return 'image/png';
-  if (b.length > 3 && b[0] == 0x47 && b[1] == 0x49) return 'image/gif';
-  if (b.length > 11 && b[8] == 0x57 && b[9] == 0x45) return 'image/webp';
-  if (b.length > 2 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF) {
-    return 'image/jpeg';
-  }
-  return null;
-}
+String _imageType(List<int> b) => sniffImage(b) ?? 'image/jpeg';

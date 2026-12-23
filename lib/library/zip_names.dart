@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:path/path.dart' as p;
 
+import '../epub/file_name.dart';
+
 /// Windows Explorer rejects a whole ZIP once any entry name exceeds 260
 /// bytes; the margin covers tools that count differently.
 const int maxZipEntryBytes = 240;
@@ -43,18 +45,8 @@ int _bytes(String s) => utf8.encode(s).length;
 /// Cuts [s] at a code point boundary so it fits in [max] bytes; returns ''
 /// when not even one character fits.
 String _shorten(String s, int max) {
-  if (max <= 0) return '';
   if (_bytes(s) <= max) return s;
-  final out = StringBuffer();
-  var used = 0;
-  for (final rune in s.runes) {
-    final ch = String.fromCharCode(rune);
-    final size = _bytes(ch);
-    if (used + size > max) break;
-    out.write(ch);
-    used += size;
-  }
-  return out.toString().replaceAll(RegExp(r'[. ]+$'), '');
+  return truncateUtf8(s, max).replaceAll(RegExp(r'[. ]+$'), '');
 }
 
 String _shortenKeepingExtension(String name, int max) {

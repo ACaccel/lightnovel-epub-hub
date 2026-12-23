@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
+import '../epub/file_name.dart';
 import '../epub/quality.dart';
 
 /// What makes two library files the same download: a new file with the same
@@ -51,18 +52,34 @@ String placeLibraryFile(
   final same = _sameIdentityPaths(db, identity);
   if (same.isNotEmpty) return same.contains(desired) ? desired : same.first;
 
-  bool free(String path) =>
-      db.select('SELECT 1 FROM downloads WHERE file_path = ? LIMIT 1', [
-        path,
-      ]).isEmpty &&
-      !File(p.join(libraryDir, path)).existsSync();
+  return freeLibraryPath(
+    db,
+    libraryDir,
+    desired,
+    (n) => n == 1 ? '［$label］' : '［$label］($n)',
+  );
+}
 
-  if (free(desired)) return desired;
-  final folder = p.posix.dirname(desired);
-  final name = p.posix.basename(desired);
+/// [path] when no record and no file in [libraryDir] uses it, otherwise the
+/// first free path whose name has [suffix] (given 1, 2, ...) inserted before
+/// the extension ([fileNameWithSuffix]).
+String freeLibraryPath(
+  Database db,
+  String libraryDir,
+  String path,
+  String Function(int n) suffix,
+) {
+  bool free(String candidate) =>
+      db.select('SELECT 1 FROM downloads WHERE file_path = ? LIMIT 1', [
+        candidate,
+      ]).isEmpty &&
+      !File(p.join(libraryDir, candidate)).existsSync();
+
+  if (free(path)) return path;
+  final folder = p.posix.dirname(path);
+  final name = p.posix.basename(path);
   for (var n = 1; ; n++) {
-    final suffix = n == 1 ? '［$label］' : '［$label］($n)';
-    final candidate = p.posix.join(folder, fileNameWithSuffix(name, suffix));
+    final candidate = p.posix.join(folder, fileNameWithSuffix(name, suffix(n)));
     if (free(candidate)) return candidate;
   }
 }
@@ -110,12 +127,10 @@ String fileNameWithSuffix(
   int maxBytes = maxFileNameBytes,
 }) {
   final ext = p.extension(name);
-  var base = p.basenameWithoutExtension(name);
+  final base = p.basenameWithoutExtension(name);
   final room = maxBytes - utf8.encode('$suffix$ext').length;
-  var runes = base.runes.toList();
-  while (runes.isNotEmpty && utf8.encode(base).length > room) {
-    runes = runes.sublist(0, runes.length - 1);
-    base = String.fromCharCodes(runes).trimRight();
-  }
-  return '$base$suffix$ext';
+  final fitted = utf8.encode(base).length > room
+      ? truncateUtf8(base, room).trimRight()
+      : base;
+  return '$fitted$suffix$ext';
 }

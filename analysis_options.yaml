@@ -1,1 +1,6 @@
 include: package:lints/recommended.yaml
+
+linter:
+  rules:
+    # A dropped future loses its error; say so with unawaited() when meant.
+    - unawaited_futures

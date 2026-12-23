@@ -4,10 +4,11 @@ import 'package:sqlite3/sqlite3.dart';
 
 import '../catalog/works.dart';
 import '../db.dart';
-import '../jobs/job_runner.dart';
 import '../engines/protocol.dart';
+import '../jobs/job_runner.dart';
 import '../sources/preference.dart';
 import '../sources/sources.dart';
+import '../text/script.dart';
 
 /// Download state of one volume, derived from the downloads table.
 class VolumeState {
@@ -35,15 +36,18 @@ Map<String, VolumeState> volumeStates(
     for (final v in volumes)
       v.name: () {
         final mine = rows.where((r) => r['volume_name'] == v.name).toList();
-        bool has(String variant) => mine.any((r) => r['variant'] == variant);
+        bool has(Script script) =>
+            mine.any((r) => r['variant'] == script.variant);
         return VolumeState(
-          has('original'),
-          has('tw'),
+          has(Script.simplified),
+          has(Script.traditional),
           mine.isNotEmpty && mine.every((r) => r['volume_key'] != v.key),
         );
       }(),
   };
 }
+
+const _checkedAtKey = 'follow.checked_at';
 
 /// Daily check of followed books for new or changed volumes.
 class FollowChecker {
@@ -81,13 +85,8 @@ class FollowChecker {
 
   /// Checks when the last full pass is older than [maxAge].
   Future<void> checkIfDue({Duration maxAge = const Duration(hours: 24)}) async {
-    final last = db.select(
-      "SELECT value FROM kv WHERE key = 'follow.checked_at'",
-    );
-    if (last.isNotEmpty) {
-      final at = DateTime.tryParse(last.first['value'] as String);
-      if (at != null && DateTime.now().toUtc().difference(at) < maxAge) return;
-    }
+    final at = DateTime.tryParse(kvGet(db, _checkedAtKey) ?? '');
+    if (at != null && DateTime.now().toUtc().difference(at) < maxAge) return;
     await checkAll();
   }
 
@@ -120,10 +119,7 @@ class FollowChecker {
           }(),
       ]);
       await _reportAll(fetched);
-      db.execute(
-        "INSERT OR REPLACE INTO kv (key, value) VALUES ('follow.checked_at', ?)",
-        [nowIso()],
-      );
+      kvSet(db, _checkedAtKey, nowIso());
     } finally {
       _running = false;
     }
@@ -142,7 +138,7 @@ class FollowChecker {
       db.execute(
         'UPDATE follows SET update_summary = ?, check_error = ?, '
         'last_checked_at = ? WHERE source = ? AND book_id = ?',
-        ['檢查失敗：$e', '$e', nowIso(), source, bookId],
+        ['檢查失敗：${errorText(e)}', errorText(e), nowIso(), source, bookId],
       );
       return null;
     }

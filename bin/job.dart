@@ -10,12 +10,15 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:lightnovel_epub_hub/bundle.dart';
+import 'package:lightnovel_epub_hub/config.dart';
 import 'package:lightnovel_epub_hub/engines/engine.dart';
 import 'package:lightnovel_epub_hub/engines/protocol.dart';
 import 'package:lightnovel_epub_hub/epub/postprocess.dart';
 import 'package:lightnovel_epub_hub/epub/quality.dart';
 import 'package:lightnovel_epub_hub/jobs/job_protocol.dart';
 import 'package:lightnovel_epub_hub/library/folder_names.dart';
+import 'package:lightnovel_epub_hub/text/opencc.dart';
 import 'package:lightnovel_epub_hub/text/script.dart';
 import 'package:path/path.dart' as p;
 
@@ -32,6 +35,8 @@ Future<void> main(List<String> args) async {
     stderr.writeln('usage: job <spec.json> ($e)');
     exit(64);
   }
+  // The server's environment, which it checked at its start.
+  openccBin = openccBinOf(Platform.environment, bundleRoot: windowsBundleRoot);
   // Cancelling kills this process; take the engine down with it. Windows
   // has no SIGTERM: the server ends the whole process tree there instead.
   if (!Platform.isWindows) {
@@ -47,7 +52,13 @@ Future<void> main(List<String> args) async {
     exit(0);
   } catch (e, st) {
     stderr.writeln('$e\n$st');
-    _emit({'type': 'error', 'message': errorText(e)});
+    _emit({
+      'type': 'error',
+      'message': errorText(e),
+      // Passed on from the engine, so the server can tell a rate limit from
+      // a site that stopped working.
+      if (e is EngineException) 'code': ?e.code,
+    });
     await stdout.flush();
     exit(1);
   }
@@ -56,16 +67,17 @@ Future<void> main(List<String> args) async {
 void _emit(Map<String, Object?> event) =>
     stdout.writeln('$eventPrefix${jsonEncode(event)}');
 
-/// The message of an engine's plain `{"error": …}` line (docs/engines.md),
+/// The failure in an engine's plain `{"error": …}` line (docs/engines.md),
 /// for an engine that fails without an `error` event.
-String? _errorLine(String line) {
+EngineException? _errorLine(String line) {
   final text = line.trim();
   if (!text.startsWith('{')) return null;
   try {
-    return switch (jsonDecode(text)) {
-      {'error': final String message} => message,
-      _ => null,
-    };
+    final json = jsonDecode(text);
+    // An `error` event is told apart by its prefix, never by its shape.
+    return json is Map<String, Object?> && json['error'] is String
+        ? EngineException.fromJson(json)
+        : null;
   } on FormatException {
     return null;
   }
@@ -113,8 +125,8 @@ Future<void> _run(JobSpec spec) async {
   );
   _engine = process;
 
-  String? engineError;
-  String? plainError;
+  EngineException? engineError;
+  EngineException? plainError;
   // The first failure on this side (an unreadable event, a file that cannot
   // be post-processed); it stops the engine, since the job fails anyway.
   (Object, StackTrace)? failure;
@@ -161,7 +173,7 @@ Future<void> _run(JobSpec spec) async {
           ).catchError(fail),
         );
       case 'error':
-        engineError = event['message'] as String?;
+        engineError = EngineException.fromJson(event);
     }
   }
 
@@ -195,7 +207,7 @@ Future<void> _run(JobSpec spec) async {
   await Future.wait(publishing);
   if (failure case (final e, final st)?) Error.throwWithStackTrace(e, st);
   if (code != 0) {
-    throw StateError(engineError ?? plainError ?? '下載引擎異常結束（exit $code）');
+    throw engineError ?? plainError ?? EngineException('下載引擎異常結束（exit $code）');
   }
   if (outputs == 0) throw StateError('下載引擎沒有產生任何 EPUB 檔案');
   // A merged file names every volume in it, so this holds for both layouts.

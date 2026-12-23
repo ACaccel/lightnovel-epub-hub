@@ -13,11 +13,11 @@ import 'package:lightnovel_epub_hub/engines/protocol.dart';
 import 'package:lightnovel_epub_hub/follow/follow_checker.dart';
 import 'package:lightnovel_epub_hub/health/source_health.dart';
 import 'package:lightnovel_epub_hub/jobs/job_runner.dart';
+import 'package:lightnovel_epub_hub/library/location.dart';
 import 'package:lightnovel_epub_hub/probe/probe_service.dart';
 import 'package:lightnovel_epub_hub/probe/probe_store.dart';
 import 'package:lightnovel_epub_hub/text/display_text.dart';
 import 'package:lightnovel_epub_hub/transfer/transfer.dart';
-import 'package:lightnovel_epub_hub/library/location.dart';
 import 'package:lightnovel_epub_hub/update/app_update.dart';
 import 'package:lightnovel_epub_hub/update/upstream_check.dart';
 import 'package:lightnovel_epub_hub/web/api.dart';
@@ -88,7 +88,7 @@ Map<String, Object?> _info(
   'tags': ['奇幻', ''],
   'publisher': '出版社',
   'description': '简介',
-  'coverUrl': 'https://img.example/$id.jpg',
+  'coverUrl': 'https://www.bilinovel.com/files/article/image/$id.jpg',
   'blocked': blocked,
   'volumes': [
     for (final (i, v) in volumes.indexed)
@@ -136,6 +136,8 @@ void main() {
   late SourceHealth health;
   late Api api;
   late List<Uri> coverRequests;
+  // Addresses the cover host answers with a redirect, and where to.
+  late Map<String, String> coverRedirects;
   var coverStatus = 200;
   List<int> coverBody = const [];
   Map<String, String> coverHeaders = const {};
@@ -275,8 +277,9 @@ void main() {
   setUp(() {
     db = openMemoryDatabase();
     tmp = Directory.systemTemp.createTempSync('api_test');
-    engineDir = Directory(p.join(tmp.path, 'engine'))..createSync();
-    final manifest = EngineManifest.fromJson({
+    engineDir = Directory(p.join(tmp.path, 'engines', 'fake'))
+      ..createSync(recursive: true);
+    final manifest = {
       'id': 'fake',
       'name': 'Fake engine',
       'sources': ['bilinovel', 'wenku8'],
@@ -284,16 +287,19 @@ void main() {
       'runtime': 'dart',
       'command': engineCommand,
       'capabilities': ['info', 'download', 'inspect'],
-    });
-    final registry = EngineRegistry.of([
-      EngineClient(manifest, engineDir.path),
-    ]);
+    };
+    File(
+      p.join(engineDir.path, 'engine.json'),
+    ).writeAsStringSync(jsonEncode(manifest));
+    final registry = EngineRegistry.load(p.join(tmp.path, 'engines'));
     // No engine directory for jobs: a started job fails at once instead of
     // spawning a process.
     runner = JobRunner(
       db,
       dataDir: tmp.path,
-      command: const JobCommand('false'),
+      // Never started: without an engine directory a job fails before
+      // it spawns a process.
+      command: const JobCommand('no-job-process'),
       engineDir: (_) => null,
     );
     probes = ProbeService(
@@ -307,6 +313,7 @@ void main() {
       batchGap: Duration.zero,
     );
     coverRequests = [];
+    coverRedirects = {};
     coverStatus = 200;
     coverBody = const [0x89, 0x50, 0x4E, 0x47, 1, 2, 3];
     coverHeaders = const {};
@@ -327,7 +334,18 @@ void main() {
           spacing: Duration.zero,
           busySpacing: Duration.zero,
         ),
-        upstream: UpstreamCheck(db, current: 'v0.2.52', enabled: false),
+        upstream: UpstreamCheck(
+          db,
+          targets: const [
+            UpstreamTarget(
+              engine: 'fake',
+              name: 'Fake engine',
+              repo: 'https://github.com/example/fake',
+              current: 'v0.2.52',
+            ),
+          ],
+          enabled: false,
+        ),
         probes: probes,
         health: health = SourceHealth(
           db,
@@ -344,6 +362,9 @@ void main() {
       ),
       () => MockClient((req) async {
         coverRequests.add(req.url);
+        if (coverRedirects['${req.url}'] case final location?) {
+          return http.Response('', 302, headers: {'location': location});
+        }
         return http.Response.bytes(
           coverBody,
           coverStatus,
@@ -382,6 +403,41 @@ void main() {
         status: 400,
       );
       expect(body, {'error': isA<String>()});
+    });
+
+    test('a body that is not UTF-8 is a 400', () async {
+      await json(
+        'PUT',
+        '/api/settings',
+        body: Uint8List.fromList([0x7B, 0xFF, 0xFE, 0x7D]),
+        status: 400,
+      );
+    });
+
+    test('a JSON body over the limit is a 413', () async {
+      final big = '{"defaultMerge":true,"pad":"${'a' * maxJsonBodyBytes}"}';
+      final stated = await json('PUT', '/api/settings', body: big, status: 413);
+      expect(stated, {'error': isA<String>()});
+      // Sent in chunks, without a stated length.
+      final chunk = Uint8List(64 * 1024);
+      final streamed = await api.handler(
+        Request(
+          'PUT',
+          Uri.parse('http://localhost/api/settings'),
+          body: Stream.fromIterable([for (var i = 0; i < 17; i++) chunk]),
+        ),
+      );
+      expect(streamed.statusCode, 413);
+      // Neither changed anything, and a body at the limit is still read.
+      expect((await json('GET', '/api/status'))['settings'], {
+        'defaultMerge': false,
+      });
+      final atLimit =
+          '{"defaultMerge":true,"pad":"${'a' * (maxJsonBodyBytes - 30)}"}';
+      expect(utf8.encode(atLimit).length, lessThanOrEqualTo(maxJsonBodyBytes));
+      expect(await json('PUT', '/api/settings', body: atLimit), {
+        'defaultMerge': true,
+      });
     });
 
     test('a JSON body that is not an object is treated as empty', () async {
@@ -739,6 +795,8 @@ void main() {
   });
 
   group('covers', () {
+    const wenkuCover = 'http://img.wenku8.com/image/0/201/201s.jpg';
+
     test('a cached cover is served with its sniffed type', () async {
       final f = File(p.join(tmp.path, 'cache', 'covers', 'bilinovel-5.img'))
         ..parent.createSync(recursive: true);
@@ -751,17 +809,104 @@ void main() {
     });
 
     test('a missing cover is fetched once from the catalog URL', () async {
-      addBook('wenku8', 201, '书', coverUrl: 'https://img.example/201.jpg');
+      addBook('wenku8', 201, '书', coverUrl: wenkuCover);
       final res = await call('GET', '/api/covers/wenku8/201');
       expect(res.statusCode, 200);
       expect(res.headers['content-type'], 'image/png');
-      expect(coverRequests.single.toString(), 'https://img.example/201.jpg');
+      expect(coverRequests.single.toString(), wenkuCover);
       expect((await call('GET', '/api/covers/wenku8/201')).statusCode, 200);
       expect(coverRequests, hasLength(1));
     });
 
+    test('a cover is only fetched from its own source\'s site', () async {
+      // The address comes from site data; a tampered page must not make the
+      // server request other hosts, least of all ones on its own network.
+      for (final (id, url) in [
+        (301, 'http://192.168.1.1/admin'),
+        (302, 'http://127.0.0.1:8445/api/export'),
+        (303, 'https://img.example/303.jpg'),
+        (304, 'https://wenku8.com.evil.example/304.jpg'),
+        (305, 'file:///etc/passwd'),
+        (306, 'ftp://img.wenku8.com/306.jpg'),
+        // Another source's site is not this source's.
+        (307, 'https://www.bilinovel.com/files/article/image/307.jpg'),
+        (308, '/relative/308.jpg'),
+      ]) {
+        addBook('wenku8', id, '书', coverUrl: url);
+        expect(
+          (await call('GET', '/api/covers/wenku8/$id')).statusCode,
+          404,
+          reason: url,
+        );
+      }
+      expect(coverRequests, isEmpty);
+
+      // Every name the site goes by, and their subdomains, are its own.
+      for (final (id, url) in [
+        (401, 'http://img.wenku8.com/image/0/401/401s.jpg'),
+        (402, 'https://www.wenku8.net/402.jpg'),
+        (403, 'https://IMG.WENKU8.CC/403.jpg'),
+      ]) {
+        addBook('wenku8', id, '书', coverUrl: url);
+        expect(
+          (await call('GET', '/api/covers/wenku8/$id')).statusCode,
+          200,
+          reason: url,
+        );
+      }
+      addBook(
+        'bilinovel',
+        501,
+        '书',
+        coverUrl:
+            'https://www.bilinovel.com/files/article/image/0/501/501s.jpg',
+      );
+      expect((await call('GET', '/api/covers/bilinovel/501')).statusCode, 200);
+      expect(coverRequests, hasLength(4));
+    });
+
+    test('a redirect is followed only within the site', () async {
+      const moved = 'https://img.wenku8.net/image/0/201/201s.jpg';
+      addBook('wenku8', 201, '书', coverUrl: wenkuCover);
+      coverRedirects[wenkuCover] = moved;
+      expect((await call('GET', '/api/covers/wenku8/201')).statusCode, 200);
+      expect(coverRequests.map((u) => '$u'), [wenkuCover, moved]);
+
+      // Off the site: the target is never requested.
+      const other = 'http://img.wenku8.com/image/0/202/202s.jpg';
+      addBook('wenku8', 202, '书', coverUrl: other);
+      coverRedirects[other] = 'http://169.254.169.254/latest/meta-data/';
+      coverRequests.clear();
+      expect((await call('GET', '/api/covers/wenku8/202')).statusCode, 404);
+      expect(coverRequests.map((u) => '$u'), [other]);
+
+      // A relative target stays on the site; a loop ends.
+      const loop = 'http://img.wenku8.com/image/0/203/203s.jpg';
+      addBook('wenku8', 203, '书', coverUrl: loop);
+      coverRedirects[loop] = '/image/0/203/203s.jpg';
+      coverRequests.clear();
+      expect((await call('GET', '/api/covers/wenku8/203')).statusCode, 404);
+      expect(coverRequests, hasLength(4));
+    });
+
+    test(
+      'the engine\'s cover address is used when the catalog has none',
+      () async {
+        writeInfo(101, _info(101, '书', ['第1卷']));
+        await json('GET', '/api/books/bilinovel/101');
+        expect(
+          (await call('GET', '/api/covers/bilinovel/101')).statusCode,
+          200,
+        );
+        expect(
+          coverRequests.single.toString(),
+          'https://www.bilinovel.com/files/article/image/101.jpg',
+        );
+      },
+    );
+
     test('a page that is not an image is never cached', () async {
-      addBook('wenku8', 201, '书', coverUrl: 'https://img.example/201.jpg');
+      addBook('wenku8', 201, '书', coverUrl: wenkuCover);
       final cached = File(
         p.join(tmp.path, 'cache', 'covers', 'wenku8-201.img'),
       );
@@ -779,7 +924,7 @@ void main() {
 
     test('unknown books and failed downloads are 404', () async {
       expect((await call('GET', '/api/covers/wenku8/1')).statusCode, 404);
-      addBook('wenku8', 201, '书', coverUrl: 'https://img.example/201.jpg');
+      addBook('wenku8', 201, '书', coverUrl: wenkuCover);
       coverStatus = 403;
       expect((await call('GET', '/api/covers/wenku8/201')).statusCode, 404);
       expect(
@@ -1015,14 +1160,18 @@ void main() {
       list = await json('GET', '/api/jobs');
       expect(list['queuePaused'], isFalse);
       // The resumed job now runs and fails at once (no engine here).
-      for (var i = 0; i < 100; i++) {
-        final row = db.select('SELECT status FROM jobs WHERE id = ?', [id]);
-        if (row.first['status'] == 'failed') {
-          break;
-        }
+      Object? jobStatus() => db.select('SELECT status FROM jobs WHERE id = ?', [
+        id,
+      ]).single['status'];
+      for (
+        var i = 0;
+        i < 200 && (jobStatus() != 'failed' || runner.busy);
+        i++
+      ) {
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(jobStatus(), 'failed');
+      expect(runner.busy, isFalse);
     });
 
     test('cancel-all counts the jobs it stopped', () async {
@@ -1132,6 +1281,61 @@ void main() {
       );
       await json('POST', '/api/import/apply', status: 409);
       await json('POST', '/api/import/undo', status: 409);
+    });
+
+    test('an upload over the configured size is a 413', () async {
+      final archive = await export();
+      Api limited(int bytes) => Api(
+        db: db,
+        dataDir: tmp.path,
+        indexers: api.indexers,
+        engines: api.engines,
+        runner: runner,
+        follows: api.follows,
+        upstream: api.upstream,
+        probes: api.probes,
+        transfer: Transfer(
+          db,
+          dataDir: tmp.path,
+          busy: () => runner.busy,
+          afterImport: () async {},
+          maxUploadBytes: bytes,
+        ),
+        health: api.health,
+        display: api.display,
+      );
+      final upload = File(p.join(tmp.path, 'transfer', 'upload.zip'));
+
+      // Refused by its stated length, before anything is read.
+      api = limited(archive.length - 1);
+      final stated = await json(
+        'POST',
+        '/api/import',
+        body: archive,
+        status: 413,
+      );
+      expect(stated['error'], contains('IMPORT_MAX_BYTES'));
+      expect(upload.existsSync(), isFalse);
+
+      // Without a stated length it is counted, and nothing is kept.
+      final half = archive.length ~/ 2;
+      final streamed = await api.handler(
+        Request(
+          'POST',
+          Uri.parse('http://localhost/api/import'),
+          body: Stream.fromIterable([
+            archive.sublist(0, half),
+            archive.sublist(half),
+          ]),
+        ),
+      );
+      expect(streamed.statusCode, 413);
+      expect(upload.existsSync(), isFalse);
+      expect((await json('GET', '/api/import'))['staged'], isNull);
+
+      // An archive of exactly the limit is accepted.
+      api = limited(archive.length);
+      await json('POST', '/api/import', body: archive);
     });
   });
 
@@ -1354,8 +1558,11 @@ void main() {
         },
       );
       // The temporary archive is removed once streamed.
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(Directory(p.join(tmp.path, 'cache', 'zip')).listSync(), isEmpty);
+      final zips = Directory(p.join(tmp.path, 'cache', 'zip'));
+      for (var i = 0; i < 100 && zips.listSync().isNotEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(zips.listSync(), isEmpty);
     });
 
     test('a ZIP download that stops early still removes the file', () async {
@@ -1511,17 +1718,14 @@ void main() {
       expect(db.select('SELECT * FROM follows'), isEmpty);
     });
 
-    test('rows stored before volume lists are read from the summary', () async {
+    test('a failed check shows its error', () async {
       db.execute(
-        'INSERT INTO follows (source, book_id, book_title, has_update, '
-        "update_summary, check_error) VALUES ('wenku8', 2, '书', 1, "
-        "'未下載 2 卷：第3卷、第4卷；內容有更新 1 卷：第1卷', '连接失败')",
+        'INSERT INTO follows (source, book_id, book_title, check_error) '
+        "VALUES ('wenku8', 2, '书', '连接失败')",
       );
       final f =
           ((await json('GET', '/api/follows'))['follows'] as List).single
               as Map;
-      expect(f['newVolumes'], ['第3卷', '第4卷']);
-      expect(f['changedVolumes'], ['第1卷']);
       expect(f['error'], '连接失败');
     });
 
@@ -1544,10 +1748,24 @@ void main() {
 
   test('upstream state is part of the status', () async {
     db.execute(
-      "INSERT INTO kv (key, value) VALUES ('upstream.latest', 'v0.3.0')",
+      "INSERT INTO kv (key, value) VALUES ('upstream.fake.latest', 'v0.3.0')",
     );
     final s = await json('GET', '/api/status');
-    expect((s['upstream'] as Map)['updateAvailable'], true);
+    final upstream = s['upstream'] as Map;
+    // The fields the UI's notice reads, then every engine's.
+    expect(upstream['current'], 'v0.2.52');
+    expect(upstream['latest'], 'v0.3.0');
+    expect(upstream['updateAvailable'], true);
+    expect(upstream['engines'], {
+      'fake': {
+        'name': 'Fake engine',
+        'repo': 'https://github.com/example/fake',
+        'current': 'v0.2.52',
+        'latest': 'v0.3.0',
+        'updateAvailable': true,
+        'checkedAt': null,
+      },
+    });
   });
 
   test('the service has a fixed library folder', () async {
@@ -1573,7 +1791,9 @@ void main() {
       runner = JobRunner(
         db,
         dataDir: tmp.path,
-        command: const JobCommand('false'),
+        // Never started: without an engine directory a job fails before
+        // it spawns a process.
+        command: const JobCommand('no-job-process'),
         engineDir: (_) => null,
         library: library,
       );
@@ -1706,7 +1926,9 @@ void main() {
       runner = JobRunner(
         db,
         dataDir: tmp.path,
-        command: const JobCommand('false'),
+        // Never started: without an engine directory a job fails before
+        // it spawns a process.
+        command: const JobCommand('no-job-process'),
         engineDir: (_) => null,
         library: away,
       );

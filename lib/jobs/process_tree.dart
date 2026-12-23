@@ -7,7 +7,19 @@ import 'dart:io';
 /// parent, so `taskkill /T` ends the whole tree there.
 void killTree(Process process) {
   if (Platform.isWindows) {
-    Process.runSync(_taskkill, ['/PID', '${process.pid}', '/T', '/F']);
+    final result = Process.runSync(_taskkill, [
+      '/PID',
+      '${process.pid}',
+      '/T',
+      '/F',
+    ]);
+    // 128: the process had already ended, which is what was asked for.
+    if (result.exitCode != 0 && result.exitCode != 128) {
+      stderr.writeln(
+        'taskkill of process ${process.pid} exited with ${result.exitCode}: '
+        '${'${result.stderr}'.trim()}',
+      );
+    }
   } else {
     process.kill();
   }

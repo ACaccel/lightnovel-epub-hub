@@ -178,7 +178,7 @@ void main() {
   });
 
   test('a rate limit keeps every volume queued until the rest ends', () async {
-    engine.failWith = StateError('HTTP 429');
+    engine.failWith = const EngineException('請稍後再試', code: rateLimitedCode);
     probes.request('a:1', {'a': _book(1, 3)});
     await _settle();
     await _settle();
@@ -193,5 +193,26 @@ void main() {
     }
     expect(probes.status('a:1').running, isFalse);
     expect(db.select('SELECT 1 FROM probes WHERE error IS NULL'), hasLength(3));
+  });
+
+  test('a message that only mentions 429 is an ordinary failure', () async {
+    // Decided by the engine's code, never by the text: a book id or a URL
+    // may hold these digits.
+    engine.failWith = const EngineException('HTTP 500: /novel/1429.html');
+    final batches = <(String, Object?)>[];
+    probes = ProbeService(
+      store: ProbeStore(db),
+      inspect: engine.inspect,
+      supports: (source) => source != 'nope',
+      batchGap: Duration.zero,
+      backoff: const Duration(milliseconds: 1),
+      onBatch: (source, error) => batches.add((source, error)),
+      now: () => now,
+    );
+    probes.request('a:1', {'a': _book(1, 3)});
+    await _idle(probes, 'a:1');
+    expect(db.select('SELECT error FROM probes'), hasLength(3));
+    expect(batches.single.$1, 'a');
+    expect(isRateLimit(batches.single.$2), isFalse);
   });
 }

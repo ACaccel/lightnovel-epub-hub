@@ -8,7 +8,7 @@ void main() {
   group('parseListingPage', () {
     test('page 1', () {
       final page = parseListingPage(
-        File('test/fixtures/wenku_lastupdate_p1.html').readAsStringSync(),
+        File('test/fixtures/bilinovel_lastupdate_p1.html').readAsStringSync(),
       );
       expect(page.entries, hasLength(30));
       expect(page.totalPages, 185);
@@ -27,7 +27,7 @@ void main() {
 
     test('last page', () {
       final page = parseListingPage(
-        File('test/fixtures/wenku_lastupdate_last.html').readAsStringSync(),
+        File('test/fixtures/bilinovel_lastupdate_last.html').readAsStringSync(),
       );
       expect(page.entries, hasLength(4));
       expect(page.totalPages, 185);

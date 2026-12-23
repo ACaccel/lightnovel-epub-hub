@@ -6,6 +6,8 @@ import 'package:path/path.dart' as p;
 
 import 'protocol.dart';
 
+export 'protocol.dart' show EngineException;
+
 /// Parsed `engines/<id>/engine.json` (see docs/engines.md).
 class EngineManifest {
   final String id;
@@ -68,14 +70,6 @@ class EngineManifest {
   }
 }
 
-class EngineException implements Exception {
-  final String message;
-  const EngineException(this.message);
-
-  @override
-  String toString() => message;
-}
-
 /// Runs one engine's commands as subprocesses.
 class EngineClient {
   final EngineManifest manifest;
@@ -84,10 +78,17 @@ class EngineClient {
   final String dir;
   final Duration infoTimeout;
 
+  /// How long a `probe` or `inspect` may print nothing, on stdout or stderr,
+  /// before it counts as hung and is ended. An engine waiting out a rate
+  /// limit stays silent for up to about three minutes (the wenku8 fetcher's
+  /// longest wait), so this is well beyond a working engine.
+  final Duration idleTimeout;
+
   EngineClient(
     this.manifest,
     this.dir, {
     this.infoTimeout = const Duration(minutes: 2),
+    this.idleTimeout = const Duration(minutes: 10),
     bool? windows,
   }) : windows = windows ?? Platform.isWindows;
 
@@ -167,7 +168,9 @@ class EngineClient {
 
   /// Runs [subcommand] and streams its JSON stdout lines that [isEntry]
   /// accepts; other lines are logs, except an `{"error": …}` line, which
-  /// becomes the error when the engine fails.
+  /// becomes the error when the engine fails. An engine silent for
+  /// [idleTimeout] is ended and reported as failed: nothing else would end
+  /// a hung one, and its source would never be probed again.
   Stream<Map<String, Object?>> _stream(
     String subcommand,
     List<String> args, {
@@ -176,31 +179,55 @@ class EngineClient {
   }) async* {
     final process = await _start(subcommand, args, workingDirectory);
     var exited = false;
+    var stalled = false;
+    Timer? idle;
+    void alive() {
+      idle?.cancel();
+      idle = Timer(idleTimeout, () {
+        stalled = true;
+        process.kill();
+      });
+    }
+
     try {
-      final stderrText = process.stderr.transform(_decoder).join();
-      String? error;
+      alive();
+      final stderrText = process.stderr.transform(_decoder).map((chunk) {
+        alive();
+        return chunk;
+      }).join();
+      EngineException? error;
       await for (final line
           in process.stdout
               .transform(_decoder)
               .transform(const LineSplitter())) {
+        alive();
         final json = _tryJson(line);
         if (json == null) continue;
         if (isEntry(json)) {
+          // The time the listener takes is not the engine's silence.
+          idle?.cancel();
           yield json;
-        } else if (json['error'] is String) {
-          error = json['error'] as String;
+          alive();
+        } else {
+          error = EngineException.fromJson(json) ?? error;
         }
       }
       final code = await process.exitCode;
       exited = true;
-      if (code != 0) {
+      if (stalled) {
         throw EngineException(
-          error ??
-              _lastLine(await stderrText) ??
-              '$subcommand exited with $code',
+          '${manifest.id} $subcommand printed nothing for '
+          '${idleTimeout.inSeconds} s and was ended',
         );
       }
+      if (code != 0) {
+        throw error ??
+            EngineException(
+              _lastLine(await stderrText) ?? '$subcommand exited with $code',
+            );
+      }
     } finally {
+      idle?.cancel();
       // A listener that stops early must not leave the engine running.
       if (!exited) process.kill();
     }
@@ -228,12 +255,13 @@ class EngineClient {
         .where((l) => l.isNotEmpty)
         .toList();
     final last = lines.isEmpty ? null : _tryJson(lines.last);
-    if (code != 0 || last == null || last['error'] is String) {
-      throw EngineException(
-        (last?['error'] as String?) ??
+    final error = last == null ? null : EngineException.fromJson(last);
+    if (code != 0 || last == null || error != null) {
+      throw error ??
+          EngineException(
             _lastLine(await stderrText) ??
-            '${manifest.id} $subcommand exited with $code',
-      );
+                '${manifest.id} $subcommand exited with $code',
+          );
     }
     return last;
   }
@@ -292,15 +320,6 @@ class EngineRegistry {
     }
     return EngineRegistry._(byId, bySource);
   }
-
-  /// For tests.
-  factory EngineRegistry.of(List<EngineClient> engines) => EngineRegistry._(
-    {for (final e in engines) e.manifest.id: e},
-    {
-      for (final e in engines.reversed)
-        for (final s in e.manifest.sources) s: e,
-    },
-  );
 
   Iterable<EngineClient> get engines => _byId.values;
 

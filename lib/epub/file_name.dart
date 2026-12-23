@@ -31,7 +31,7 @@ String safeFileName(String name, {String fallback = _emptyName}) {
   var result = _trim(name.replaceAll(_unsafeChars, '_'));
   if (utf8.encode(result).length > maxSafeNameBytes) {
     final ext = _extension.firstMatch(result)?.group(0) ?? '';
-    final base = _cut(
+    final base = truncateUtf8(
       result.substring(0, result.length - ext.length),
       maxSafeNameBytes - utf8.encode(ext).length,
     );
@@ -42,7 +42,10 @@ String safeFileName(String name, {String fallback = _emptyName}) {
   return _reservedName.hasMatch(stem) ? '_$result' : result;
 }
 
-String _cut(String s, int maxBytes) {
+/// The longest start of [s] that fits in [maxBytes] of UTF-8, cut on a code
+/// point boundary so a surrogate pair is never split; empty when not even
+/// one character fits. Callers trim what the cut leaves at the end.
+String truncateUtf8(String s, int maxBytes) {
   var bytes = 0;
   final out = StringBuffer();
   for (final rune in s.runes) {

@@ -431,18 +431,26 @@ class LibraryLocation {
   /// which stays (an empty chosen folder is the user's to delete).
   static void _pruneParents(List<File> files, String root) {
     final dirs = {for (final f in files) f.parent.path};
-    for (var dir in dirs) {
+    for (final dir in dirs) {
       try {
-        while (p.isWithin(root, dir)) {
-          final d = Directory(dir);
-          if (!d.existsSync() || d.listSync().isNotEmpty) break;
-          d.deleteSync();
-          dir = p.dirname(dir);
-        }
+        pruneEmptyParents(dir, root);
       } on FileSystemException catch (e) {
         stderr.writeln('cannot remove the empty folder $dir: $e');
       }
     }
+  }
+}
+
+/// Deletes [dir] and then each of its parents while it is empty, up to
+/// [root], which stays. Throws a [FileSystemException] when a folder cannot
+/// be deleted.
+void pruneEmptyParents(String dir, String root) {
+  var current = dir;
+  while (p.isWithin(root, current)) {
+    final d = Directory(current);
+    if (!d.existsSync() || d.listSync().isNotEmpty) break;
+    d.deleteSync();
+    current = p.dirname(current);
   }
 }
 

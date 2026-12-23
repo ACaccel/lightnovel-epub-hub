@@ -76,6 +76,25 @@ void main() {
     expect(ix.status.bookCount, 3);
   });
 
+  test('the status tells a rate limit from any other failure', () async {
+    final db = openMemoryDatabase();
+    Object failure = const EngineException('請稍後再試', code: rateLimitedCode);
+    final ix = ProbeIndexer(
+      db,
+      source: 'wenku8',
+      probe: (a, b) => Stream.error(failure),
+      batchSize: 5,
+      missStop: 6,
+    );
+    await ix.ensureFresh();
+    expect(ix.status.state, IndexState.error);
+    expect(ix.status.rateLimited, isTrue);
+    failure = StateError('請稍後再試');
+    await ix.ensureFresh();
+    expect(ix.status.state, IndexState.error);
+    expect(ix.status.rateLimited, isFalse);
+  });
+
   test('an id that errored once is probed again and stored', () async {
     final db = openMemoryDatabase();
     final attempts = <int, int>{};

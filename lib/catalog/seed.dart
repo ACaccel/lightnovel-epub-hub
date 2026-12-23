@@ -1,11 +1,3 @@
-import 'dart:convert';
-import 'dart:io';
-
-import 'package:sqlite3/sqlite3.dart';
-
-import '../bundle.dart';
-import 'work_key.dart';
-
 /// The catalog snapshot shipped with the program.
 ///
 /// Building a source's catalog from the sites takes hours, because they limit
@@ -16,6 +8,15 @@ import 'work_key.dart';
 /// The file is gzip-compressed JSON:
 /// `{format, exportedAt, keysVersion, columns, sources: {<source>: [[...]]}}`,
 /// each row holding the values of `columns` in order.
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:sqlite3/sqlite3.dart';
+
+import '../db.dart';
+import 'work_key.dart';
 
 /// Bumped when the file layout changes; other versions are ignored.
 const seedFormat = 1;
@@ -41,13 +42,6 @@ const _columns = [
   'web',
 ];
 
-/// Where the snapshot is looked for; a missing file only means the catalogs
-/// are built from the sites.
-final String catalogSeedPath =
-    Platform.environment['CATALOG_SEED'] ??
-    inBundle(r'seed\catalog.json.gz') ??
-    'seed/catalog.json.gz';
-
 /// Writes every listed book of [db] to [out] and returns the number per
 /// source.
 Map<String, int> exportCatalogSeed(Database db, File out, {DateTime? now}) {
@@ -61,15 +55,11 @@ Map<String, int> exportCatalogSeed(Database db, File out, {DateTime? now}) {
       for (final column in _columns) row[column],
     ]);
   }
-  final stored = db.select(
-    "SELECT value FROM kv WHERE key = 'catalog.keys_version'",
-  );
+  final stored = kvGet(db, catalogKeysVersionKey);
   final document = {
     'format': seedFormat,
     'exportedAt': (now ?? DateTime.now()).toUtc().toIso8601String(),
-    'keysVersion': stored.isEmpty
-        ? null
-        : int.tryParse(stored.first['value'] as String),
+    'keysVersion': stored == null ? null : int.tryParse(stored),
     'columns': _columns,
     'sources': sources,
   };
@@ -116,23 +106,18 @@ Map<String, int> importCatalogSeed(
         for (final row in rows) {
           insert.execute([source, ...row, seed.exportedAt]);
         }
-        db.execute('INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)', [
-          'catalog.$source.full.done_at',
-          seed.exportedAt,
-        ]);
+        kvSet(db, 'catalog.$source.full.done_at', seed.exportedAt);
         added[source] = rows.length;
       }
     } finally {
       insert.close();
     }
     // Keys made by other rules are recomputed by refreshCatalogKeys, which
-    // compares this version; an empty catalog has none recorded yet.
+    // compares this version. A version already recorded stays: it describes
+    // the keys of books that are already stored.
     final keysVersion = seed.keysVersion ?? catalogKeysVersion;
-    if (added.isNotEmpty) {
-      db.execute(
-        "INSERT OR IGNORE INTO kv (key, value) VALUES ('catalog.keys_version', ?)",
-        ['$keysVersion'],
-      );
+    if (added.isNotEmpty && kvGet(db, catalogKeysVersionKey) == null) {
+      kvSet(db, catalogKeysVersionKey, '$keysVersion');
     }
     db.execute('COMMIT');
   } catch (_) {
@@ -147,7 +132,7 @@ bool _neverIndexed(Database db, String source) =>
       source,
     ]).isEmpty &&
     db.select("SELECT 1 FROM kv WHERE key LIKE ? ESCAPE '\\' LIMIT 1", [
-      'catalog.${source.replaceAll('_', r'\_').replaceAll('%', r'\%')}.%',
+      'catalog.${escapeLike(source)}.%',
     ]).isEmpty;
 
 typedef _Seed = ({

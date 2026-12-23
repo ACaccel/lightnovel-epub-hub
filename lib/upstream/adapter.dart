@@ -256,7 +256,7 @@ class UpstreamClient {
     final res = await client
         .get(Uri.parse(url), headers: _headers)
         .timeout(const Duration(seconds: 30));
-    if (res.statusCode == 429) throw _RateLimited();
+    if (res.statusCode == 429) throw const _RateLimited();
     if (res.statusCode != 200) {
       throw StateError('HTTP ${res.statusCode}: $url');
     }
@@ -269,7 +269,7 @@ class UpstreamClient {
       final res = await client
           .head(Uri.parse(url), headers: _headers)
           .timeout(const Duration(seconds: 20));
-      if (res.statusCode == 429) throw _RateLimited();
+      if (res.statusCode == 429) throw const _RateLimited();
       return res.statusCode >= 200 && res.statusCode < 400;
     } on _RateLimited {
       rethrow;
@@ -535,9 +535,25 @@ Future<String?> recoverChapterUrl(
   return null;
 }
 
-class _RateLimited implements Exception {
-  @override
-  String toString() => '嗶哩輕小說限制請求頻率（HTTP 429），請稍後再試';
+/// The protocol error code of a failure raised by [UpstreamClient], or null
+/// when it has none.
+///
+/// Requests made in this file are typed ([_RateLimited]). Upstream's own
+/// requests fail with a Dio exception that names the HTTP status only in its
+/// text ("… has a status code of 429 …"), so that wording is read here,
+/// beside everything else that depends on upstream.
+String? upstreamErrorCode(Object error) {
+  if (error is EngineException) return error.code;
+  return _upstreamStatus429.hasMatch('$error') ? rateLimitedCode : null;
+}
+
+final _upstreamStatus429 = RegExp(r'\bstatus code of 429\b');
+
+/// The site answered HTTP 429; the engine reports it with the protocol's
+/// rate-limit code.
+class _RateLimited extends EngineException {
+  const _RateLimited()
+    : super('嗶哩輕小說限制請求頻率（HTTP 429），請稍後再試', code: rateLimitedCode);
 }
 
 /// Keeps at least [gap] between consecutive requests of one kind.

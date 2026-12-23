@@ -38,6 +38,13 @@ Future<String> libraryPath(
   await libraryFileName(upstreamName, script, convert: convert),
 );
 
+/// The book folder of a stored library path (script root, book folder,
+/// file, as [libraryPath] builds it); the first part of a shorter path.
+String bookFolderOf(String path) {
+  final parts = p.posix.split(path);
+  return parts.length > 2 ? parts[1] : parts.first;
+}
+
 /// EPUB name before script conversion, following upstream bili_novel_packer
 /// so names stay the same across engines: the volume name when it already
 /// starts with the title, otherwise "title volume"; a merged file is named

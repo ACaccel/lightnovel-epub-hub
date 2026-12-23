@@ -51,6 +51,17 @@ void main() {
     );
   });
 
+  test('stripAlias drops a trailing parenthetical only', () {
+    expect(stripAlias('TIGER×DRAGON！(龙与虎)'), 'TIGER×DRAGON！');
+    expect(stripAlias('狼与香辛料(狼与辛香料)'), '狼与香辛料');
+    // Sequels, side stories and collections are other books.
+    expect(stripAlias('Re:从零开始（短篇集）'), 'Re:从零开始（短篇集）');
+    expect(stripAlias('柳生忍法帖(第二部)'), '柳生忍法帖(第二部)');
+    expect(stripAlias('沉默魔女的秘密（外传）'), '沉默魔女的秘密（外传）');
+    expect(stripAlias('(全)'), '(全)');
+    expect(stripAlias('文学少女'), '文学少女');
+  });
+
   test('stripAlias keeps titles whose whole text is bracketed', () {
     expect(stripAlias('【推荐】'), '【推荐】');
     expect(stripAlias('书 (  )'), '书');

@@ -67,7 +67,10 @@ Future<int> migrateLibraryLayout(
         db.select('SELECT 1 FROM downloads WHERE file_path = ? LIMIT 1', [
           desired,
         ]).isEmpty;
-    final target = adopt ? desired : _free(db, libraryDir, desired);
+    // Numbered from (2): the file already there is the first.
+    final target = adopt
+        ? desired
+        : freeLibraryPath(db, libraryDir, desired, (n) => '(${n + 1})');
     final to = File(p.join(libraryDir, target));
     if (from.existsSync()) {
       to.parent.createSync(recursive: true);
@@ -89,20 +92,3 @@ Future<int> migrateLibraryLayout(
 String _withoutMark(String base) => base.endsWith(_oldSimplifiedMark)
     ? base.substring(0, base.length - _oldSimplifiedMark.length)
     : base;
-
-/// [path], or the first numbered variant of it that no record or file uses.
-String _free(Database db, String libraryDir, String path) {
-  bool taken(String candidate) =>
-      db.select('SELECT 1 FROM downloads WHERE file_path = ? LIMIT 1', [
-        candidate,
-      ]).isNotEmpty ||
-      File(p.join(libraryDir, candidate)).existsSync();
-  if (!taken(path)) return path;
-  for (var n = 2; ; n++) {
-    final candidate = p.posix.join(
-      p.posix.dirname(path),
-      fileNameWithSuffix(p.posix.basename(path), '($n)'),
-    );
-    if (!taken(candidate)) return candidate;
-  }
-}

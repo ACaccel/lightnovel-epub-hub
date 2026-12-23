@@ -1,3 +1,4 @@
+import 'package:lightnovel_epub_hub/library/library_book.dart';
 import 'package:lightnovel_epub_hub/web/opds.dart';
 import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
@@ -5,54 +6,76 @@ import 'package:xml/xml.dart';
 
 const _atom = 'http://www.w3.org/2005/Atom';
 
-Map<String, Object?> _file(
+LibraryFile _file(
   int id,
   String name,
   String createdAt, {
   String source = 'bilinovel',
   List<String> volumes = const ['第1卷'],
   int size = 2097152,
-}) => {
-  'id': id,
-  'source': source,
-  'volumes': volumes,
-  'size': size,
-  'createdAt': createdAt,
-  'name': name,
-  'url': '/files/$id',
-};
+}) => LibraryFile(
+  id: id,
+  source: source,
+  sourceLabel: source,
+  volumes: volumes,
+  variant: 'tw',
+  merged: false,
+  size: size,
+  createdAt: createdAt,
+  quality: null,
+  name: name,
+  path: '$name.epub',
+);
 
-/// Shaped like `Api.libraryBooks`; [traditional] says which names it gives.
-List<Map<String, Object?>> _library({required bool traditional}) => [
-  {
-    'key': '繁體/魔法禁書目錄',
-    'script': 'tw',
-    'bookTitle': '魔法禁書目錄',
-    'author': traditional ? '鎌池和馬' : '镰池和马',
-    'cover': '/api/covers/bilinovel/1',
-    'files': [
+LibraryBook _book(
+  String key,
+  String script,
+  String source,
+  int bookId, {
+  required String author,
+  required List<LibraryFile> files,
+}) => LibraryBook(
+  key: key,
+  script: script,
+  source: source,
+  bookId: bookId,
+  bookTitle: key.split('/').last,
+  refs: ['$source:$bookId'],
+  author: author,
+  files: files,
+);
+
+/// What `Api.libraryBooks` returns; [traditional] says which names it gives.
+List<LibraryBook> _library({required bool traditional}) => [
+  _book(
+    '繁體/魔法禁書目錄',
+    'tw',
+    'bilinovel',
+    1,
+    author: traditional ? '鎌池和馬' : '镰池和马',
+    files: [
       _file(2, '魔法禁書目錄 第2卷', '2026-12-02T00:00:00Z'),
       _file(1, '魔法禁書目錄 第1卷', '2026-12-01T00:00:00Z'),
     ],
-  },
-  {
-    'key': '繁體/無職轉生',
-    'script': 'tw',
-    'bookTitle': '無職轉生',
-    'author': '',
-    'cover': '/api/covers/wenku8/7',
-    'files': [
+  ),
+  _book(
+    '繁體/無職轉生',
+    'tw',
+    'wenku8',
+    7,
+    author: '',
+    files: [
       _file(3, '無職轉生 第1卷［台版・輕庫］', '2026-12-03T00:00:00Z', source: 'wenku8'),
     ],
-  },
-  {
-    'key': '简体/魔法禁书目录',
-    'script': 'original',
-    'bookTitle': '魔法禁书目录',
-    'author': traditional ? '鎌池和馬' : '镰池和马',
-    'cover': '/api/covers/bilinovel/1',
-    'files': [_file(4, '魔法禁书目录 第1卷', '2026-12-04T00:00:00Z')],
-  },
+  ),
+  _book(
+    '简体/魔法禁书目录',
+    'original',
+    'bilinovel',
+    1,
+    author: traditional ? '鎌池和馬' : '镰池和马',
+    files: [_file(4, '魔法禁书目录 第1卷', '2026-12-04T00:00:00Z')],
+  ),
 ];
 
 void main() {

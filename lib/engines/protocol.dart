@@ -219,6 +219,41 @@ class VolumeInspection {
 /// Marks stdout lines of an engine's `download` command that carry events.
 const engineEventPrefix = '@@ENGINE ';
 
+/// The `code` of an engine failure that says the site limited the request
+/// rate (docs/engines.md); the only code the protocol defines.
+const rateLimitedCode = 'rate_limited';
+
+/// A failure of an engine, or of a site read the way an engine reads it:
+/// the message for people and the protocol's machine-readable [code].
+class EngineException implements Exception {
+  final String message;
+
+  /// What kind of failure this is, when the engine said so; null otherwise.
+  final String? code;
+
+  const EngineException(this.message, {this.code});
+
+  /// The failure an engine reports as [json]: its last stdout line
+  /// `{"error": "<message>", "code": …}`, or its `error` event, which
+  /// carries the message as `message`. Null when [json] is neither.
+  static EngineException? fromJson(Map<String, Object?> json) {
+    final message = json['type'] == 'error' ? json['message'] : json['error'];
+    if (message is! String) return null;
+    final code = json['code'];
+    return EngineException(message, code: code is String ? code : null);
+  }
+
+  @override
+  String toString() => message;
+}
+
+/// Whether [error] says a site limited the request rate. The site answered,
+/// so this is no sign that it is down, and asking again at once only
+/// prolongs the limit. Decided here alone, from the typed code and never
+/// from the message text.
+bool isRateLimit(Object? error) =>
+    error is EngineException && error.code == rateLimitedCode;
+
 String? _nonEmpty(Object? v) => v is String && v.isNotEmpty ? v : null;
 
 /// An error's message for people, without Dart's type prefix ("Bad state:",

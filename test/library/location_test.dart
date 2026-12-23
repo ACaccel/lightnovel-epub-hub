@@ -7,6 +7,8 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
+import '../support/permissions.dart';
+
 void main() {
   late Database db;
   late Directory tmp;
@@ -176,20 +178,25 @@ void main() {
     expect(File(p.join(data, 'library.json')).existsSync(), isFalse);
   });
 
-  test('a failed move removes the folder it created', () async {
-    final l = chosen();
-    record(l.dir, '繁體/甲/a.epub');
-    // Neither movable nor readable: the first step fails.
-    final dir = p.join(l.dir, '繁體', '甲');
-    Process.runSync('chmod', ['000', p.join(dir, 'a.epub')]);
-    Process.runSync('chmod', ['555', dir]);
-    addTearDown(() => Process.runSync('chmod', ['-R', 'u+rwx', l.dir]));
-    final to = p.join(tmp.path, 'new');
-    l.moveTo(to, db: db, busy: () => false);
-    await settle(l);
-    expect(l.toJson()['error'], contains('搬移失敗'));
-    expect(Directory(to).existsSync(), isFalse);
-  }, testOn: '!windows');
+  test(
+    'a failed move removes the folder it created',
+    () async {
+      final l = chosen();
+      record(l.dir, '繁體/甲/a.epub');
+      // Neither movable nor readable: the first step fails.
+      final dir = p.join(l.dir, '繁體', '甲');
+      Process.runSync('chmod', ['000', p.join(dir, 'a.epub')]);
+      Process.runSync('chmod', ['555', dir]);
+      addTearDown(() => Process.runSync('chmod', ['-R', 'u+rwx', l.dir]));
+      final to = p.join(tmp.path, 'new');
+      l.moveTo(to, db: db, busy: () => false);
+      await settle(l);
+      expect(l.toJson()['error'], contains('搬移失敗'));
+      expect(Directory(to).existsSync(), isFalse);
+    },
+    testOn: '!windows',
+    skip: permissionTestSkip,
+  );
 
   test('refuses while busy, nested, relative or unchanged', () {
     final l = chosen();

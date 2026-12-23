@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:lightnovel_epub_hub/library/library_book.dart';
 import 'package:lightnovel_epub_hub/web/opds.dart';
 import 'package:lightnovel_epub_hub/web/reader_port.dart';
 import 'package:shelf/shelf.dart';
@@ -14,25 +15,31 @@ void main() {
 
   Handler port({String? password}) => readerPort(
     catalog: Opds(
-      library: ({bool traditional = true}) async => [
-        {
-          'key': '繁體/無職轉生',
-          'script': 'tw',
-          'bookTitle': '無職轉生',
-          'author': '',
-          'cover': '/api/covers/wenku8/7',
-          'files': [
-            {
-              'id': 3,
-              'source': 'wenku8',
-              'volumes': ['第1卷'],
-              'size': 1024,
-              'createdAt': '2026-12-03T00:00:00Z',
-              'name': '無職轉生 第1卷',
-              'url': '/files/3',
-            },
+      library: ({bool traditional = true}) async => const [
+        LibraryBook(
+          key: '繁體/無職轉生',
+          script: 'tw',
+          source: 'wenku8',
+          bookId: 7,
+          bookTitle: '無職轉生',
+          refs: ['wenku8:7'],
+          author: '',
+          files: [
+            LibraryFile(
+              id: 3,
+              source: 'wenku8',
+              sourceLabel: '輕小說文庫',
+              volumes: ['第1卷'],
+              variant: 'tw',
+              merged: false,
+              size: 1024,
+              createdAt: '2026-12-03T00:00:00Z',
+              quality: null,
+              name: '無職轉生 第1卷',
+              path: '繁體/無職轉生/無職轉生 第1卷.epub',
+            ),
           ],
-        },
+        ),
       ],
       sourceLabels: const {'wenku8': '輕小說文庫'},
       normalize: (inputs) async => inputs,
@@ -74,6 +81,22 @@ void main() {
     expect((await send(handler, '/opds/tw')).statusCode, 200);
     final file = await send(handler, '/files/3');
     expect(await file.readAsString(), 'epub');
+  });
+
+  test('answers to whatever name the network reaches it by', () async {
+    // Unlike the main port it has no Host check: readers use the server's
+    // address on the local network, which no setting lists.
+    final handler = port();
+    for (final host in ['192.168.1.5:8446', 'nas.lan:8446', 'reader.example']) {
+      final res = await handler(
+        Request(
+          'GET',
+          Uri.parse('http://192.168.1.5:8446/opds/tw'),
+          headers: {'host': host},
+        ),
+      );
+      expect(res.statusCode, 200, reason: host);
+    }
   });
 
   test('the catalog links nothing outside the port', () async {

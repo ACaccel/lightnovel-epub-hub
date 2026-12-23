@@ -209,6 +209,52 @@ void main() {
     );
   });
 
+  test('v15 fills follow volume lists from the summary and drops old keys', () {
+    final db = sqlite3.openInMemory();
+    addTearDown(db.close);
+    migrate(db, target: 14);
+    for (final (id, hasUpdate, summary, added) in [
+      (1, 1, '未下載 2 卷：第1卷、第2卷；內容有更新 1 卷：第3卷', '[]'),
+      (2, 1, '內容有更新：短篇集', '[]'),
+      (3, 1, '未下載 1 卷：第9卷', '["第9卷"]'),
+      (4, 0, '未下載 1 卷：第1卷', '[]'),
+    ]) {
+      db.execute(
+        'INSERT INTO follows (source, book_id, book_title, has_update, '
+        "update_summary, new_volumes) VALUES ('bilinovel', ?, '书', ?, ?, ?)",
+        [id, hasUpdate, summary, added],
+      );
+    }
+    for (final key in [
+      'upstream.latest',
+      'upstream.checked_at',
+      'upstream.bilinovel.latest',
+    ]) {
+      db.execute("INSERT INTO kv (key, value) VALUES (?, 'x')", [key]);
+    }
+    migrate(db);
+    expect(
+      db.select(
+        'SELECT book_id, new_volumes, changed_volumes FROM follows '
+        'ORDER BY book_id',
+      ),
+      [
+        {
+          'book_id': 1,
+          'new_volumes': '["第1卷","第2卷"]',
+          'changed_volumes': '["第3卷"]',
+        },
+        {'book_id': 2, 'new_volumes': '[]', 'changed_volumes': '["短篇集"]'},
+        // Rows that already have lists, or no update, stay as they are.
+        {'book_id': 3, 'new_volumes': '["第9卷"]', 'changed_volumes': '[]'},
+        {'book_id': 4, 'new_volumes': '[]', 'changed_volumes': '[]'},
+      ],
+    );
+    expect(db.select('SELECT key FROM kv').map((r) => r['key']), [
+      'upstream.bilinovel.latest',
+    ]);
+  });
+
   group('openAppDatabase', () {
     late Directory dir;
     setUp(() => dir = Directory.systemTemp.createTempSync('db_test'));

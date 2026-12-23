@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:lightnovel_epub_hub/catalog/indexer.dart';
 import 'package:lightnovel_epub_hub/db.dart';
+import 'package:lightnovel_epub_hub/engines/protocol.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
@@ -10,9 +11,11 @@ const _total = 3;
 /// Serves fixture pages with a shrunken page count and ids made unique per
 /// page so the crawl produces distinct books.
 Future<String> Function(int) _fake(List<int> calls, {int? failPage}) {
-  final p1 = File('test/fixtures/wenku_lastupdate_p1.html').readAsStringSync();
+  final p1 = File(
+    'test/fixtures/bilinovel_lastupdate_p1.html',
+  ).readAsStringSync();
   final last = File(
-    'test/fixtures/wenku_lastupdate_last.html',
+    'test/fixtures/bilinovel_lastupdate_last.html',
   ).readAsStringSync();
   return (page) async {
     calls.add(page);
@@ -83,6 +86,26 @@ void main() {
     await ix.buildFull();
     expect(calls, [3]);
     expect(ix.status.bookCount, 4);
+  });
+
+  test('the status tells a rate limit from any other failure', () async {
+    final db = openMemoryDatabase();
+    Object failure = const EngineException('HTTP 429', code: rateLimitedCode);
+    final ix = CatalogIndexer(
+      db,
+      fetchPage: (_) async => throw failure,
+      pageDelay: Duration.zero,
+      retryBaseDelay: Duration.zero,
+    );
+    await ix.buildFull();
+    expect(ix.status.state, IndexState.error);
+    expect(ix.status.rateLimited, isTrue);
+    // The wording alone does not count, and the mark does not outlive the
+    // run that set it.
+    failure = Exception('HTTP 429');
+    await ix.buildFull();
+    expect(ix.status.state, IndexState.error);
+    expect(ix.status.rateLimited, isFalse);
   });
 
   test('failure persists progress and sets error without throwing', () async {

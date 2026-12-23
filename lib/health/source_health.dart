@@ -4,10 +4,13 @@ import 'dart:convert';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../catalog/source_indexer.dart';
+import '../db.dart';
+import '../engines/protocol.dart';
+import '../sources/sources.dart';
 
 /// A long-lived book per source that the daily check (and the post-build
 /// smoke test) fetches; a site is unlikely to remove these.
-const healthProbeBooks = {'bilinovel': 1000, 'wenku8': 1};
+const healthProbeBooks = {bilinovel: 1000, wenku8: 1};
 
 /// Whether each source's site still works, so the UI can warn before the
 /// user wonders why downloads fail.
@@ -51,14 +54,10 @@ class SourceHealth {
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now {
     for (final source in sources) {
-      final row = db.select('SELECT value FROM kv WHERE key = ?', [
-        _key(source),
-      ]);
-      _states[source] = row.isEmpty
+      final stored = kvGet(db, _key(source));
+      _states[source] = stored == null
           ? _State()
-          : _State.fromJson(
-              jsonDecode(row.first['value'] as String) as Map<String, Object?>,
-            );
+          : _State.fromJson(jsonDecode(stored) as Map<String, Object?>);
     }
   }
 
@@ -96,15 +95,15 @@ class SourceHealth {
     _checking.add(source);
     try {
       Object? error = await _attempt(source);
-      if (error != null && !_isRateLimit(error)) {
+      if (error != null && !isRateLimit(error)) {
         await Future<void>.delayed(retryDelay);
         error = await _attempt(source);
       }
       final s = _states[source]!..checkedAt = _now();
       if (error == null) {
         _healthy(source);
-      } else if (!_isRateLimit(error)) {
-        _failing(source, '$error');
+      } else if (!isRateLimit(error)) {
+        _failing(source, errorText(error));
       } else {
         _save(source, s);
       }
@@ -123,14 +122,16 @@ class SourceHealth {
   }
 
   /// Outcome of everyday work for [source]: null [error] for success.
-  void report(String source, {String? error}) {
+  /// [rateLimited] marks a failure that was the site limiting the request
+  /// rate (see [isRateLimit]), which is no verdict either way.
+  void report(String source, {String? error, bool rateLimited = false}) {
     final s = _states[source];
     if (s == null) return;
     if (error == null) {
       _healthy(source);
       return;
     }
-    if (_isRateLimit(error)) return;
+    if (rateLimited) return;
     final now = _now();
     s.failures
       ..removeWhere((t) => now.difference(t) > window)
@@ -158,7 +159,11 @@ class SourceHealth {
     // be days old, so only a failure means something then.
     if (previous == null && status.state != IndexState.error) return;
     if (status.state == IndexState.error) {
-      report(source, error: status.error ?? '書目更新失敗');
+      report(
+        source,
+        error: status.error ?? '書目更新失敗',
+        rateLimited: status.rateLimited,
+      );
     } else if (status.state == IndexState.idle) {
       report(source);
     }
@@ -185,15 +190,10 @@ class SourceHealth {
     _save(source, s);
   }
 
-  void _save(String source, _State s) => db.execute(
-    'INSERT INTO kv (key, value) VALUES (?, ?) '
-    'ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-    [_key(source), jsonEncode(s.toJson())],
-  );
+  void _save(String source, _State s) =>
+      kvSet(db, _key(source), jsonEncode(s.toJson()));
 
   static String _key(String source) => 'health.$source';
-
-  static bool _isRateLimit(Object e) => '$e'.contains('429');
 }
 
 class _State {

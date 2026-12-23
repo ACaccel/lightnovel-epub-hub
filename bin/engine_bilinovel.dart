@@ -42,9 +42,13 @@ Future<void> main(List<String> args) async {
   } catch (e, st) {
     stderr.writeln('$e\n$st');
     final message = errorText(e);
+    // The server tells a rate limit from a broken site by this code.
+    final code = upstreamErrorCode(e);
     // A download reports through events; the job reads the error from one.
-    if (args case ['download', _]) _emit({'type': 'error', 'message': message});
-    stdout.writeln(jsonEncode({'error': message}));
+    if (args case ['download', _]) {
+      _emit({'type': 'error', 'message': message, 'code': ?code});
+    }
+    stdout.writeln(jsonEncode({'error': message, 'code': ?code}));
     await stdout.flush();
     exit(1);
   }

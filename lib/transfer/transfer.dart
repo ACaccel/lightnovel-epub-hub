@@ -26,10 +26,27 @@ class TransferException implements Exception {
   /// run it, such as a download in progress.
   final bool conflict;
 
-  const TransferException(this.message, {this.conflict = false});
+  /// True when the upload is larger than the service accepts.
+  final bool tooLarge;
+
+  const TransferException(
+    this.message, {
+    this.conflict = false,
+    this.tooLarge = false,
+  });
 
   @override
   String toString() => message;
+}
+
+/// What the user is told about an upload over [limit] bytes.
+String uploadTooLargeMessage(int limit) {
+  final size = limit >= 1 << 30
+      ? '${(limit / (1 << 30)).toStringAsFixed(1)} GB'
+      : limit >= 1 << 20
+      ? '${(limit / (1 << 20)).toStringAsFixed(1)} MB'
+      : '$limit bytes';
+  return '匯入檔超過大小上限（$size）；上限由 IMPORT_MAX_BYTES 設定';
 }
 
 /// One-click export and import of the service's data (database always,
@@ -55,6 +72,11 @@ class Transfer {
   /// exported, since a chosen folder may hold other books.
   final LibraryLocation library;
 
+  /// Largest upload [stage] keeps, in bytes; null sets no limit. An upload
+  /// is written to the data folder as it arrives, so without a limit one
+  /// request can fill the disk.
+  final int? maxUploadBytes;
+
   bool _working = false;
 
   Transfer(
@@ -63,6 +85,7 @@ class Transfer {
     required this.busy,
     required this.afterImport,
     LibraryLocation? library,
+    this.maxUploadBytes,
   }) : library = library ?? LibraryLocation(dataDir);
 
   String get libraryDir => library.dir;
@@ -166,7 +189,15 @@ class Transfer {
         // error rather than as a failure to close the file.
         final out = await File(_uploadPath).open(mode: FileMode.write);
         try {
+          var received = 0;
           await for (final chunk in body) {
+            received += chunk.length;
+            if (maxUploadBytes case final limit? when received > limit) {
+              throw TransferException(
+                uploadTooLargeMessage(limit),
+                tooLarge: true,
+              );
+            }
             await out.writeFrom(chunk);
           }
         } finally {
@@ -291,7 +322,8 @@ class Transfer {
     final Database d;
     try {
       d = sqlite3.open(path);
-    } catch (_) {
+    } catch (e) {
+      stderr.writeln('import: cannot open $path: $e');
       throw TransferException(failure);
     }
     try {
@@ -301,7 +333,8 @@ class Transfer {
       migrate(d);
     } on TransferException {
       rethrow;
-    } catch (_) {
+    } catch (e) {
+      stderr.writeln('import: cannot migrate $path: $e');
       throw TransferException(failure);
     } finally {
       d.close();
@@ -354,7 +387,8 @@ class Transfer {
       final Archive archive;
       try {
         archive = ZipDecoder().decodeStream(input);
-      } catch (_) {
+      } catch (e) {
+        stderr.writeln('import: the upload is not a readable ZIP: $e');
         throw const TransferException('這不是匯出的 ZIP 檔');
       }
       final manifestFile = archive.findFile(_manifestName);
@@ -365,7 +399,8 @@ class Transfer {
       final Object? manifest;
       try {
         manifest = jsonDecode(utf8.decode(manifestFile.readBytes()!));
-      } catch (_) {
+      } catch (e) {
+        stderr.writeln('import: the manifest is unreadable: $e');
         throw const TransferException('匯出檔的說明資料損壞');
       }
       if (manifest is! Map<String, Object?> || manifest['format'] != _format) {
@@ -427,8 +462,9 @@ class Transfer {
     final staged = sqlite3.open(path);
     try {
       final check = staged.select('PRAGMA quick_check').first.columnAt(0);
-      if (check != 'ok') throw const FormatException();
-    } catch (_) {
+      if (check != 'ok') throw FormatException('quick_check: $check');
+    } catch (e) {
+      stderr.writeln('import: the database in the upload is damaged: $e');
       staged.close();
       throw const TransferException('匯出檔裡的資料庫損壞');
     }
@@ -606,13 +642,7 @@ class Transfer {
   /// folders the library did not create.
   void _pruneEmptyParents(List<String> paths) {
     for (final rel in paths) {
-      var dir = p.dirname(p.join(libraryDir, rel));
-      while (p.isWithin(libraryDir, dir)) {
-        final d = Directory(dir);
-        if (!d.existsSync() || d.listSync().isNotEmpty) break;
-        d.deleteSync();
-        dir = p.dirname(dir);
-      }
+      pruneEmptyParents(p.dirname(p.join(libraryDir, rel)), libraryDir);
     }
   }
 

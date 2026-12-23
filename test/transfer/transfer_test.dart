@@ -84,6 +84,13 @@ class _Site {
 Stream<List<int>> _upload(File zip) => zip.openRead();
 
 void main() {
+  test('the size limit is worded in the unit that fits it', () {
+    expect(uploadTooLargeMessage(3 << 30), contains('（3.0 GB）'));
+    expect(uploadTooLargeMessage(500 << 20), contains('（500.0 MB）'));
+    expect(uploadTooLargeMessage(1000), contains('（1000 bytes）'));
+    expect(uploadTooLargeMessage(1000), contains('IMPORT_MAX_BYTES'));
+  });
+
   late Directory tmp;
   late _Site source;
   late _Site target;

@@ -85,9 +85,10 @@ class JobRunner {
   final String? Function(String source) engineDir;
   final Duration keepJobDirs;
 
-  /// Told how each job that ran to its end went (null error for success);
-  /// cancelled jobs say nothing about the site.
-  final void Function(String source, String? error)? onFinished;
+  /// Told how each job that ran to its end went (null error for success,
+  /// else the failure with the engine's code); cancelled jobs say nothing
+  /// about the site.
+  final void Function(String source, EngineException? error)? onFinished;
 
   /// Where finished files go; jobs wait while it is unavailable or moving.
   final LibraryLocation library;
@@ -102,6 +103,7 @@ class JobRunner {
 
   final Map<String, _Running> _running = {};
   Timer? _retryHeld;
+  bool _shutDown = false;
 
   JobRunner(
     this.db, {
@@ -131,15 +133,25 @@ class JobRunner {
   }
 
   /// Whether the whole queue is paused.
-  bool get queuePaused =>
-      db.select('SELECT 1 FROM kv WHERE key = ?', [_queuePausedKey]).isNotEmpty;
+  bool get queuePaused => kvGet(db, _queuePausedKey) != null;
 
   /// Pauses the whole queue: running jobs stop and go back to the head of
   /// the queue, and nothing starts until [resumeQueue].
   void pauseQueue() {
-    db.execute("INSERT OR REPLACE INTO kv (key, value) VALUES (?, '1')", [
-      _queuePausedKey,
-    ]);
+    kvSet(db, _queuePausedKey, '1');
+    for (final r in _running.values) {
+      _stop(r, _Stop.requeue);
+    }
+  }
+
+  /// Ends every running job process before the server exits, and starts
+  /// nothing more. Outside a container nothing else would end them: they
+  /// would go on downloading and collide with the same jobs when the next
+  /// start resumes them. The jobs go back to the head of the queue, as
+  /// after any restart.
+  void shutdown() {
+    _shutDown = true;
+    _retryHeld?.cancel();
     for (final r in _running.values) {
       _stop(r, _Stop.requeue);
     }
@@ -147,7 +159,7 @@ class JobRunner {
 
   /// Lets the queue run again; jobs paused one by one stay paused.
   void resumeQueue() {
-    db.execute('DELETE FROM kv WHERE key = ?', [_queuePausedKey]);
+    kvDelete(db, _queuePausedKey);
     _pump();
   }
 
@@ -380,7 +392,7 @@ class JobRunner {
     final queued = db.select(
       "SELECT * FROM jobs WHERE status = 'queued' ORDER BY queue_pos, id",
     );
-    if (queued.isEmpty || queuePaused) return;
+    if (queued.isEmpty || queuePaused || _shutDown) return;
     // A library on a drive that is not plugged in, or an import in progress:
     // keep the queue and look again shortly. A move ends with resume().
     if (!library.ready || !canStart()) {
@@ -454,6 +466,8 @@ class JobRunner {
         [nowIso(), base, base, id],
       );
       String? error;
+      // The engine's code for [error] (a rate limit), passed on by the job.
+      String? errorCode;
       // A result the server could not handle (a full disk, a library file
       // held open by a reader); unlike [error] it says nothing about the site.
       String? failure;
@@ -470,7 +484,7 @@ class JobRunner {
             specFile.path,
           ]);
         } on ProcessException catch (e) {
-          throw StateError('無法啟動下載程序：${e.message}');
+          throw StateError('無法啟動下載行程：${e.message}');
         }
         running.process = process;
         if (running.stop != null) killTree(process);
@@ -497,7 +511,9 @@ class JobRunner {
             case 'missingImages':
               missingImages += event['count'] as int? ?? 0;
             case 'error':
-              error = event['message'] as String?;
+              final reported = EngineException.fromJson(event);
+              error = reported?.message;
+              errorCode = reported?.code;
           }
         }
 
@@ -536,7 +552,7 @@ class JobRunner {
           ]);
           final exitCode = results.first as int;
           if (exitCode != 0 && error == null && running.stop == null) {
-            error = '下載程序異常結束（exit $exitCode）';
+            error = '下載行程異常結束（exit $exitCode）';
           }
         } finally {
           running.process = null;
@@ -579,7 +595,10 @@ class JobRunner {
       );
       settled = true;
       if (status != 'cancelled' && failure == null) {
-        onFinished?.call(source, error);
+        onFinished?.call(
+          source,
+          error == null ? null : EngineException(error!, code: errorCode),
+        );
       }
       if (status == 'done') _clearStage(dir);
     } catch (e, st) {

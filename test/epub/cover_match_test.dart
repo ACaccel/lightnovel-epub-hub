@@ -3,6 +3,9 @@ import 'package:test/test.dart';
 
 import 'pictures.dart';
 
+bool isLargerSameImage(List<int> cover, List<int> candidate) =>
+    CoverImage.decode(cover)?.isSmallerRenderingOf(candidate) ?? false;
+
 void main() {
   final thumb = picture(200, 300);
 

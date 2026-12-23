@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../db.dart';
+import '../engines/protocol.dart';
 import '../jobs/job_runner.dart';
 import 'upstream_check.dart';
 
@@ -148,6 +149,7 @@ class AppUpdater {
   int _total = 0;
   String? _error;
   String? _staged;
+  String? _unreadableLatest;
 
   static const _kvAuto = 'appUpdate.auto';
   static const _kvLatest = 'appUpdate.latest';
@@ -179,18 +181,24 @@ class AppUpdater {
   /// A development build (0.0.0) only checks when asked.
   bool get _released => current != '0.0.0';
 
-  bool get autoCheck => _kv(_kvAuto) != '0';
+  bool get autoCheck => kvGet(db, _kvAuto) != '0';
 
-  set autoCheck(bool on) => on
-      ? db.execute('DELETE FROM kv WHERE key = ?', [_kvAuto])
-      : _setKv(_kvAuto, '0');
+  set autoCheck(bool on) =>
+      on ? kvDelete(db, _kvAuto) : kvSet(db, _kvAuto, '0');
 
   Release? get latest {
-    final raw = _kv(_kvLatest);
+    final raw = kvGet(db, _kvLatest);
     if (raw == null) return null;
     try {
       return Release.fromJson(jsonDecode(raw) as Map<String, Object?>);
-    } on Object {
+    } on Object catch (e) {
+      // Written by another version in another shape; the next check
+      // replaces it. Status polls read this every few seconds, so one
+      // unreadable value is logged once.
+      if (_unreadableLatest != raw) {
+        _unreadableLatest = raw;
+        stderr.writeln('stored release data is unreadable: $e');
+      }
       return null;
     }
   }
@@ -203,13 +211,13 @@ class AppUpdater {
   /// Runs once at startup, before the queue starts: finishes what an update
   /// left behind.
   void onStart() {
-    final from = _kv(_kvFrom);
+    final from = kvGet(db, _kvFrom);
     if (from != null && from != current) _updatedFrom = from;
-    db.execute('DELETE FROM kv WHERE key = ?', [_kvFrom]);
+    kvDelete(db, _kvFrom);
     // The update paused the queue; this start (the new version, or the old
     // one after a rollback) lets it run again.
-    if (_kv(_kvResume) != null) {
-      db.execute('DELETE FROM kv WHERE key = ?', [_kvResume]);
+    if (kvGet(db, _kvResume) != null) {
+      kvDelete(db, _kvResume);
       runner.resumeQueue();
     }
     // The updater keeps the database backup until it has seen this version's
@@ -236,7 +244,7 @@ class AppUpdater {
       'canInstall': _available && l!.asset != null && writable,
       'writable': writable,
       'auto': autoCheck,
-      'checkedAt': _kv(_kvCheckedAt),
+      'checkedAt': kvGet(db, _kvCheckedAt),
       'received': _received,
       'total': _total,
       'error': _error,
@@ -246,7 +254,7 @@ class AppUpdater {
   /// The daily automatic check.
   Future<void> checkIfDue() async {
     if (!_released || !autoCheck || _state != UpdateState.idle) return;
-    final at = DateTime.tryParse(_kv(_kvCheckedAt) ?? '');
+    final at = DateTime.tryParse(kvGet(db, _kvCheckedAt) ?? '');
     if (at != null &&
         DateTime.now().toUtc().difference(at) < const Duration(hours: 24)) {
       return;
@@ -286,8 +294,8 @@ class AppUpdater {
       if (compareVersions(release.version, '0.0.0') < 0) {
         throw const AppUpdateException('看不懂 GitHub 的回應');
       }
-      _setKv(_kvLatest, jsonEncode(release.toJson()));
-      _setKv(_kvCheckedAt, nowIso());
+      kvSet(db, _kvLatest, jsonEncode(release.toJson()));
+      kvSet(db, _kvCheckedAt, nowIso());
     } on AppUpdateException catch (e) {
       _error = e.message;
       rethrow;
@@ -324,7 +332,9 @@ class AppUpdater {
           _state = UpdateState.ready;
         },
         onError: (Object e) {
-          _error = e is AppUpdateException ? e.message : '下載更新失敗：$e';
+          _error = e is AppUpdateException
+              ? e.message
+              : '下載更新失敗：${errorText(e)}';
           _state = UpdateState.idle;
           _deleteQuietly(_download);
           _deleteQuietly(stagedDir);
@@ -460,7 +470,7 @@ class AppUpdater {
       // Downloads stop now and go on after the restart (see onStart); a
       // queue the user paused stays paused.
       if (!runner.queuePaused) {
-        _setKv(_kvResume, '1');
+        kvSet(db, _kvResume, '1');
         runner.pauseQueue();
         paused = true;
       }
@@ -471,13 +481,13 @@ class AppUpdater {
       // from it does not report an update.
       _deleteQuietly(databaseBackup);
       db.execute('VACUUM INTO ?', [databaseBackup]);
-      _setKv(_kvFrom, current);
+      kvSet(db, _kvFrom, current);
     } on Object catch (e) {
       // Nothing was handed over: downloads go on as before.
       _state = UpdateState.ready;
       _deleteQuietly(databaseBackup);
       if (paused) {
-        db.execute('DELETE FROM kv WHERE key = ?', [_kvResume]);
+        kvDelete(db, _kvResume);
         runner.resumeQueue();
       }
       throw AppUpdateException(
@@ -527,16 +537,6 @@ class AppUpdater {
       // In use (the updater still running); the next start retries.
     }
   }
-
-  String? _kv(String key) {
-    final rows = db.select('SELECT value FROM kv WHERE key = ?', [key]);
-    return rows.isEmpty ? null : rows.first['value'] as String;
-  }
-
-  void _setKv(String key, String value) => db.execute(
-    'INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)',
-    [key, value],
-  );
 }
 
 class _DigestSink implements Sink<Digest> {

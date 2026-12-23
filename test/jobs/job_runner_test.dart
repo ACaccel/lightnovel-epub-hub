@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:lightnovel_epub_hub/db.dart';
+import 'package:lightnovel_epub_hub/engines/protocol.dart';
 import 'package:lightnovel_epub_hub/jobs/job_runner.dart';
 import 'package:lightnovel_epub_hub/library/location.dart';
 import 'package:path/path.dart' as p;
@@ -9,6 +10,10 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 import '../support/dart_program.dart';
+
+/// Command of runners whose jobs have every volume stored already, so no
+/// job process starts; a name no system has makes a stray start fail.
+const _noJobProcess = JobCommand('no-job-process');
 
 /// Job stand-in. `emit <event> <spec>` reports the event, `copy <to> <spec>`
 /// keeps the spec it was given; both then report the job done. `hang <spec>`
@@ -61,7 +66,7 @@ void main() {
     runner = JobRunner(
       db,
       dataDir: dataDir.path,
-      command: const JobCommand('false'),
+      command: _noJobProcess,
       engineDir: (_) => dataDir.path,
     );
   });
@@ -266,7 +271,7 @@ void main() {
       runner = JobRunner(
         db,
         dataDir: dataDir.path,
-        command: const JobCommand('false'),
+        command: _noJobProcess,
         engineDir: (_) => dataDir.path,
       )..start();
       for (var i = 0; i < 100 && job(id)['status'] != 'done'; i++) {
@@ -286,11 +291,13 @@ void main() {
     runner = JobRunner(
       db,
       dataDir: dataDir.path,
-      command: const JobCommand('false'),
+      command: _noJobProcess,
       engineDir: (_) => dataDir.path,
       library: LibraryLocation(dataDir.path, configurable: true),
       heldRetry: const Duration(milliseconds: 20),
     )..start();
+    // A held queue gives no signal: wait a bounded time, several retry
+    // periods, in which a wrong start would show.
     await Future<void>.delayed(const Duration(milliseconds: 100));
     expect(job(id)['status'], 'queued');
     // Plugged back in: the queue goes on by itself.
@@ -322,6 +329,8 @@ void main() {
       expect(runner.pause(id), isTrue);
       expect(runner.pause(id), isFalse);
       runner.start();
+      // Nothing signals a job that stays paused; a wrong start would show
+      // within this bounded wait.
       await Future<void>.delayed(const Duration(milliseconds: 100));
       expect(job(id)['status'], 'paused');
       expect(runner.hasPendingForBook('bilinovel', 1), isTrue);
@@ -370,12 +379,14 @@ void main() {
       runner.pauseQueue();
       expect(runner.queuePaused, isTrue);
       await until(() => job(first)['status'] == 'queued');
+      // Bounded wait for a start that must not happen.
       await Future<void>.delayed(const Duration(milliseconds: 100));
       expect(job(second)['status'], 'queued');
       expect(queueOrder(), [first, second]);
 
       // A restart keeps the queue paused.
       runner = hanging()..start();
+      // Bounded wait for a start that must not happen.
       await Future<void>.delayed(const Duration(milliseconds: 100));
       expect(job(first)['status'], 'queued');
 
@@ -386,6 +397,21 @@ void main() {
       expect(runner.cancelAll(), 2);
       await until(() => job(first)['status'] == 'cancelled');
       expect(job(second)['status'], 'cancelled');
+    });
+
+    test('shutdown ends the running job and starts nothing more', () async {
+      runner = hanging();
+      final first = addJob('queued', ['v1']);
+      final second = addJob('queued', ['v1']);
+      runner.start();
+      await until(() => job(first)['progress_total'] == 5);
+      runner.shutdown();
+      // Requeued at the head, like a job a restart interrupted.
+      await until(() => job(first)['status'] == 'queued' && !runner.busy);
+      // Bounded wait for a start that must not happen.
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(runner.busy, isFalse);
+      expect(queueOrder(), [first, second]);
     });
 
     test('resumeQueue leaves jobs paused one by one', () {
@@ -422,7 +448,7 @@ void main() {
   });
 
   test('a file the server cannot store fails only that job', () async {
-    final reports = <String?>[];
+    final reports = <EngineException?>[];
     runner = JobRunner(
       db,
       dataDir: dataDir.path,
@@ -461,19 +487,75 @@ void main() {
     expect(runner.busy, isFalse);
   });
 
+  test('reports how a job went, with the engine\'s error code', () async {
+    final reports = <EngineException?>[];
+    JobRunner emitting(Map<String, Object?> event) => JobRunner(
+      db,
+      dataDir: dataDir.path,
+      command: JobCommand(jobProgram.first, [
+        ...jobProgram.skip(1),
+        'emit',
+        jsonEncode(event),
+      ]),
+      engineDir: (_) => dataDir.path,
+      onFinished: (_, error) => reports.add(error),
+    );
+    Future<int> run(Map<String, Object?> event) async {
+      runner = emitting(event);
+      final id = runner.enqueue(
+        const NewJob(
+          source: 'bilinovel',
+          bookId: 1,
+          bookTitle: '书',
+          volumes: ['v1'],
+          merge: false,
+          traditional: true,
+        ),
+      );
+      await waitFor(() => job(id)['finished_at'] != null && !runner.busy);
+      return id;
+    }
+
+    final limited = await run({
+      'type': 'error',
+      'message': '請稍後再試',
+      'code': 'rate_limited',
+    });
+    expect(job(limited)['status'], 'failed');
+    expect(job(limited)['message'], '請稍後再試');
+    expect(reports.single!.message, '請稍後再試');
+    expect(isRateLimit(reports.single), isTrue);
+
+    // The text alone never makes a rate limit.
+    final failed = await run({'type': 'error', 'message': 'HTTP 429'});
+    expect(job(failed)['status'], 'failed');
+    expect(reports.last!.message, 'HTTP 429');
+    expect(isRateLimit(reports.last), isFalse);
+
+    await run({'type': 'label', 'label': 'v1'});
+    expect(reports.last, isNull);
+  });
+
   test('holds the queue while canStart says no', () async {
     final id = addJob('queued', ['v1']);
     addDownload(id, 'v1');
     var allowed = false;
-    runner = JobRunner(
-      db,
-      dataDir: dataDir.path,
-      command: const JobCommand('false'),
-      engineDir: (_) => dataDir.path,
-      heldRetry: const Duration(milliseconds: 20),
-    )..canStart = () => allowed;
+    var asked = 0;
+    runner =
+        JobRunner(
+            db,
+            dataDir: dataDir.path,
+            command: _noJobProcess,
+            engineDir: (_) => dataDir.path,
+            heldRetry: const Duration(milliseconds: 20),
+          )
+          ..canStart = () {
+            asked++;
+            return allowed;
+          };
     runner.start();
-    await Future<void>.delayed(const Duration(milliseconds: 100));
+    // Asked again after a refusal: the queue was held, not just slow.
+    await waitFor(() => asked >= 3);
     expect(job(id)['status'], 'queued');
     // Allowed again: the held queue looks again by itself.
     allowed = true;

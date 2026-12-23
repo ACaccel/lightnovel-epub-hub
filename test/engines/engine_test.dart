@@ -31,12 +31,35 @@ Future<void> main(List<String> args) async {
       await Future<void>.delayed(const Duration(milliseconds: 1500));
       File('${Platform.environment['ENGINE_DIR']}/survived').createSync();
       return;
+    case 'stall':
+      out('{"id":"5","title":"甲"}');
+      await stdout.flush();
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
+      File('${Platform.environment['ENGINE_DIR']}/survived').createSync();
+      return;
+    case 'chatty':
+      // Slower than the idle limit in total, never silent that long.
+      for (var i = 0; i < 6; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+        if (i.isEven) {
+          stderr.add(utf8.encode('waiting out a rate limit\n'));
+          await stderr.flush();
+        } else {
+          out('pacing...');
+          await stdout.flush();
+        }
+      }
+      out('{"id":"5","title":"甲"}');
+      return;
   }
   switch (args.isEmpty ? '' : args.first) {
     case 'info':
       if (args[1] == '1') {
         out('log line');
         out('{"id":"1","title":"书","author":"某","tags":["a",""],"blocked":true,"volumes":[{"name":"第一卷","chapterCount":3,"key":"k","hasIllustrations":true}]}');
+      } else if (args[1] == '3') {
+        out('{"error":"請稍後再試","code":"rate_limited"}');
+        exitCode = 1;
       } else {
         out('{"error":"找不到书"}');
         exitCode = 2;
@@ -53,7 +76,7 @@ Future<void> main(List<String> args) async {
       out('{"volume":"第一卷","creditLines":["台版 转自 轻之国度"],"illustrations":14,"imagesChecked":1,"imagesDead":0,"sampleChars":null,"blocked":false}');
       out('waiting 4 s');
       out('{"volume":"第二卷","error":"找不到這一卷"}');
-      out('{"error":"HTTP 429"}');
+      out('{"error":"請稍後再試","code":"rate_limited"}');
       exitCode = 1;
     default:
       exitCode = 64;
@@ -159,9 +182,33 @@ void main() {
     await expectLater(
       engine.info(2),
       throwsA(
-        isA<EngineException>().having((e) => e.message, 'message', '找不到书'),
+        isA<EngineException>()
+            .having((e) => e.message, 'message', '找不到书')
+            .having((e) => e.code, 'code', isNull),
       ),
     );
+  });
+
+  test('an engine error carries the code the engine gave', () async {
+    engineDir('a', manifest('a', ['s']));
+    final engine = EngineRegistry.load(dir.path).require('s');
+    Object? error;
+    try {
+      await engine.info(3);
+    } catch (e) {
+      error = e;
+    }
+    expect(
+      error,
+      isA<EngineException>()
+          .having((e) => e.message, 'message', '請稍後再試')
+          .having((e) => e.code, 'code', rateLimitedCode),
+    );
+    expect(isRateLimit(error), isTrue);
+    // Text that merely mentions the status is not a rate limit.
+    expect(isRateLimit(const EngineException('HTTP 429')), isFalse);
+    expect(isRateLimit(StateError('HTTP 429')), isFalse);
+    expect(isRateLimit(null), isFalse);
   });
 
   test('probe streams entries and skips log lines', () async {
@@ -182,7 +229,9 @@ void main() {
     await expectLater(
       engine.inspect(1, ['第一卷', '第二卷']).forEach(seen.add),
       throwsA(
-        isA<EngineException>().having((e) => e.message, 'message', 'HTTP 429'),
+        isA<EngineException>()
+            .having((e) => e.message, 'message', '請稍後再試')
+            .having((e) => e.code, 'code', rateLimitedCode),
       ),
     );
     expect(seen.map((v) => v.volume), ['第一卷', '第二卷']);
@@ -306,9 +355,52 @@ void main() {
         ),
       ),
     );
-    // An engine left running would wake up and leave this file.
+    // An engine left running would wake up 1.5 s after it started and leave
+    // this file. Nothing signals that a killed process stays dead, so this is
+    // a bounded wait: it ends 2.5 s after the start, a margin for a slow
+    // machine.
     await Future<void>.delayed(const Duration(seconds: 2));
     expect(File(p.join(d.path, 'survived')).existsSync(), isFalse);
+  });
+
+  test('a stream that goes silent is ended and reported', () async {
+    final d = engineDir('a', manifest('a', ['s']));
+    File(p.join(d.path, 'mode')).writeAsStringSync('stall');
+    final engine = EngineClient(
+      EngineManifest.fromJson(manifest('a', ['s'])),
+      d.path,
+      idleTimeout: const Duration(milliseconds: 500),
+    );
+    final seen = <ProbeEntry>[];
+    await expectLater(
+      engine.probe(5, 6).forEach(seen.add),
+      throwsA(
+        isA<EngineException>().having(
+          (e) => e.message,
+          'm',
+          contains('printed nothing'),
+        ),
+      ),
+    );
+    // What it reported before going silent is kept.
+    expect(seen.map((e) => e.id), [5]);
+    // An engine left running would wake up 1.5 s after it started and leave
+    // this file. Nothing signals that a killed process stays dead, so this is
+    // a bounded wait: it ends 2.5 s after the start, a margin for a slow
+    // machine.
+    await Future<void>.delayed(const Duration(seconds: 2));
+    expect(File(p.join(d.path, 'survived')).existsSync(), isFalse);
+  });
+
+  test('log lines on either stream keep a slow engine alive', () async {
+    final d = engineDir('a', manifest('a', ['s']));
+    File(p.join(d.path, 'mode')).writeAsStringSync('chatty');
+    final engine = EngineClient(
+      EngineManifest.fromJson(manifest('a', ['s'])),
+      d.path,
+      idleTimeout: const Duration(milliseconds: 500),
+    );
+    expect((await engine.probe(5, 5).toList()).single.id, 5);
   });
 
   test(
@@ -326,9 +418,11 @@ void main() {
     },
   );
 
-  test('EngineRegistry.of lets the first engine serve a shared source', () {
-    final a = EngineClient(EngineManifest.fromJson(manifest('a', ['s'])), '/a');
-    final b = EngineClient(EngineManifest.fromJson(manifest('b', ['s'])), '/b');
-    expect(EngineRegistry.of([a, b]).forSource('s'), same(a));
+  test('the first engine by id serves a shared source', () {
+    engineDir('b', manifest('b', ['s', 't']));
+    engineDir('a', manifest('a', ['s']));
+    final reg = EngineRegistry.load(dir.path);
+    expect(reg.forSource('s')!.manifest.id, 'a');
+    expect(reg.forSource('t')!.manifest.id, 'b');
   });
 }
