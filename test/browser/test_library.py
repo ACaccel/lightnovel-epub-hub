@@ -1,13 +1,14 @@
 import re
 
 import pytest
+from conftest import Box, Ui
 from playwright.sync_api import expect
 
 BOOK = "魔法禁書目錄"  # two 繁體 files, one 简体 file
 BIG = "為美好的世界獻上祝福！"  # five files: the panel folds them
 
 
-def same_layout(before, after, *, allow_x_shift):
+def same_layout(before: list[Box], after: list[Box], *, allow_x_shift: bool) -> None:
     assert [b["key"] for b in before] == [a["key"] for a in after]
     for b, a in zip(before, after):
         assert a["w"] == pytest.approx(b["w"], abs=0.5), b["key"]
@@ -16,7 +17,7 @@ def same_layout(before, after, *, allow_x_shift):
             assert a["x"] == pytest.approx(b["x"], abs=0.5), b["key"]
 
 
-def test_desktop_open_keeps_covers_and_back_restores(desktop):
+def test_desktop_open_keeps_covers_and_back_restores(desktop: Ui) -> None:
     ui, page = desktop, desktop.page
     ui.open()
     assert len(ui.settled_boxes()) >= 8
@@ -36,10 +37,9 @@ def test_desktop_open_keeps_covers_and_back_restores(desktop):
     same_layout(before, ui.settled_boxes(), allow_x_shift=False)
     assert ui.grid_width() == pytest.approx(grid_w, abs=0.5)
     expect(page.locator(".lib.tile.current")).to_have_count(0)
-    ui.assert_clean()
 
 
-def test_panel_files_card_and_fold(desktop):
+def test_panel_files_card_and_fold(desktop: Ui) -> None:
     ui, page = desktop, desktop.page
     ui.open()
     ui.open_book(BIG)
@@ -51,19 +51,17 @@ def test_panel_files_card_and_fold(desktop):
     more.click()
     expect(rows).to_have_count(5)
     expect(more).to_have_count(0)
-    ui.assert_clean()
 
 
-def test_panel_without_fold(desktop):
+def test_panel_without_fold(desktop: Ui) -> None:
     ui, page = desktop, desktop.page
     ui.open()
     ui.open_book(BOOK)
     expect(page.locator("#panel .panel-files .file")).to_have_count(3)
     expect(page.locator("#panel .panel-files .more-files")).to_have_count(0)
-    ui.assert_clean()
 
 
-def test_tile_checkbox_selects_without_navigating(desktop):
+def test_tile_checkbox_selects_without_navigating(desktop: Ui) -> None:
     ui, page = desktop, desktop.page
     ui.open()
     hash_before = page.evaluate("location.hash")
@@ -71,10 +69,9 @@ def test_tile_checkbox_selects_without_navigating(desktop):
     expect(page.locator(".sel-bar .sel-count")).to_contain_text("已選 2 個檔案")
     assert page.evaluate("location.hash") == hash_before
     expect(page.locator("#panel")).to_be_hidden()
-    ui.assert_clean()
 
 
-def test_list_view_expand_and_select(desktop):
+def test_list_view_expand_and_select(desktop: Ui) -> None:
     ui, page = desktop, desktop.page
     ui.open(view="list")
     expect(page.locator(".lib.tile")).to_have_count(0)
@@ -87,10 +84,9 @@ def test_list_view_expand_and_select(desktop):
     expect(page.locator(".sel-bar .sel-count")).to_contain_text("已選 1 個檔案")
     files.nth(1).locator("input[type=checkbox]").check()
     expect(page.locator(".sel-bar .sel-count")).to_contain_text("已選 2 個檔案")
-    ui.assert_clean()
 
 
-def test_phone_panel_is_full_screen_and_closes(phone):
+def test_phone_panel_is_full_screen_and_closes(phone: Ui) -> None:
     ui, page = phone, phone.page
     ui.open()
     ui.open_book(BOOK)
@@ -102,10 +98,9 @@ def test_phone_panel_is_full_screen_and_closes(phone):
     page.wait_for_selector("#panel", state="hidden")
     assert page.evaluate("location.hash") == "#/library"
     expect(page.locator(".lib.tile").first).to_be_visible()
-    ui.assert_clean()
 
 
-def test_phone_cover_layout_stable(phone):
+def test_phone_cover_layout_stable(phone: Ui) -> None:
     ui, page = phone, phone.page
     ui.open()
     before = ui.settled_boxes()
@@ -113,10 +108,9 @@ def test_phone_cover_layout_stable(phone):
     page.go_back()
     page.wait_for_selector("#panel", state="hidden")
     same_layout(before, ui.settled_boxes(), allow_x_shift=False)
-    ui.assert_clean()
 
 
-def test_delete_asks_in_the_page(desktop):
+def test_delete_asks_in_the_page(desktop: Ui) -> None:
     ui, page = desktop, desktop.page
     ui.open()
     ui.open_book(BOOK)
@@ -130,10 +124,9 @@ def test_delete_asks_in_the_page(desktop):
     expect(page.locator("#btn-confirm-ok")).to_have_text("刪除")
     ui.confirm("刪除")
     expect(rows).not_to_have_count(before)
-    ui.assert_clean()
 
 
-def test_edition_chip_marks_mixed_editions(desktop):
+def test_edition_chip_marks_mixed_editions(desktop: Ui) -> None:
     ui = desktop
     ui.open()
     mixed = ui.tile(BOOK).locator(".tile-ed")
@@ -144,10 +137,9 @@ def test_edition_chip_marks_mixed_editions(desktop):
     single = ui.tile("關於我轉生變成史萊姆這檔事").locator(".tile-ed")
     expect(single).to_have_text("台版")
     expect(single).to_have_attribute("title", "所有檔案的譯本")
-    ui.assert_clean()
 
 
-def test_inferred_edition_is_marked_on_the_file(desktop):
+def test_inferred_edition_is_marked_on_the_file(desktop: Ui) -> None:
     ui, page = desktop, desktop.page
     ui.open()
     ui.open_book(BOOK)
@@ -155,10 +147,9 @@ def test_inferred_edition_is_marked_on_the_file(desktop):
     expect(chip).to_have_count(1)
     expect(chip).to_have_text("網譯")
     expect(chip).to_have_attribute("title", re.compile(r"^推定："))
-    ui.assert_clean()
 
 
-def test_inferred_edition_is_marked_on_a_probed_volume(desktop):
+def test_inferred_edition_is_marked_on_a_probed_volume(desktop: Ui) -> None:
     ui, page = desktop, desktop.page
     ui.open()
     page.evaluate("location.hash = '#/book/bilinovel/1000'")
@@ -168,4 +159,3 @@ def test_inferred_edition_is_marked_on_a_probed_volume(desktop):
     chip = page.locator('.vols .chip.inferred[title^="推定："]').first
     expect(chip).to_be_visible(timeout=15000)
     expect(chip).to_have_text("網譯")
-    ui.assert_clean()

@@ -1,3 +1,4 @@
+from conftest import Ui
 from playwright.sync_api import expect
 
 # Stands in for WebView2's window.chrome.webview: records what the page posts
@@ -24,16 +25,15 @@ FAKE_HOST = """
 """
 
 
-def test_window_section_is_hidden_in_a_browser(desktop):
+def test_window_section_is_hidden_in_a_browser(desktop: Ui) -> None:
     ui, page = desktop, desktop.page
     ui.open()
     page.locator("#btn-settings").click()
     expect(page.locator("#dlg-settings")).to_be_visible()
     expect(page.locator("#app-window")).to_be_hidden()
-    ui.assert_clean()
 
 
-def test_app_window_toggles_close_behavior(desktop):
+def test_app_window_toggles_close_behavior(desktop: Ui) -> None:
     ui, page = desktop, desktop.page
     page.add_init_script(FAKE_HOST)
     ui.open()
@@ -50,10 +50,9 @@ def test_app_window_toggles_close_behavior(desktop):
     section.get_by_text("關閉視窗時縮到通知區域").click()
     expect(box).to_be_checked()
     assert page.evaluate("window.__sent")[-1] == "shell:closeExits:0"
-    ui.assert_clean()
 
 
-def test_app_window_toggles_start_at_login(desktop):
+def test_app_window_toggles_start_at_login(desktop: Ui) -> None:
     ui, page = desktop, desktop.page
     page.add_init_script(FAKE_HOST)
     ui.open()
@@ -69,4 +68,3 @@ def test_app_window_toggles_start_at_login(desktop):
     page.get_by_text("登入 Windows 時自動啟動").click()
     expect(box).not_to_be_checked()
     assert page.evaluate("window.__sent")[-1] == "shell:startAtLogin:0"
-    ui.assert_clean()

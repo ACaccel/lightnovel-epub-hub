@@ -414,6 +414,7 @@ body:has(.queue li.dragging) { user-select: none; -webkit-user-select: none; }
 .link-box p { margin: 0; }
 .cell .cc { font-size: 12px; color: var(--muted); }
 .chip.star { background: var(--accent); color: var(--accent-text); border-color: transparent; cursor: help; }
+button.chip.star { font: inherit; font-size: 12px; line-height: 20px; }
 .chip.wait { color: var(--muted); border-style: dashed; }
 .chip.inferred { border: 1px dashed currentColor; background: transparent; }
 .lib-others { margin-top: 18px; }
@@ -457,7 +458,7 @@ body:has(.queue li.dragging) { user-select: none; -webkit-user-select: none; }
 .cols-ctl input[type=range] { width: 96px; accent-color: var(--accent); }
 .cols-val { min-width: 1.2em; text-align: right; font-variant-numeric: tabular-nums; }
 
-/* Library cover cards (L2): title, author, one line of facts. */
+/* Library cover cards: title, author, one line of facts. */
 .tile-author { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
 .tile-meta .chip { margin-left: 0; }

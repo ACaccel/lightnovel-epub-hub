@@ -1,6 +1,7 @@
 """The Windows build's differences: no OPDS, a movable library folder, and,
 inside the app window, files opened in place instead of downloaded."""
-from playwright.sync_api import expect
+from conftest import Ui
+from playwright.sync_api import Locator, expect
 
 # WebView2's window.chrome.webview as the Windows app answers it: window
 # settings on shell:get, a chosen folder on shell:pickFolder.
@@ -23,12 +24,12 @@ FAKE_HOST = r"""
 """
 
 
-def first_file_row(ui):
+def first_file_row(ui: Ui) -> Locator:
     ui.open_book("我的青春")
     return ui.page.locator("#panel .file").first
 
 
-def test_service_shows_opds_and_downloads(desktop):
+def test_service_shows_opds_and_downloads(desktop: Ui) -> None:
     ui, page = desktop, desktop.page
     ui.open()
     page.locator("#btn-settings").click()
@@ -37,10 +38,9 @@ def test_service_shows_opds_and_downloads(desktop):
     page.keyboard.press("Escape")
     row = first_file_row(ui)
     expect(row.locator("a.f-dl")).to_have_text("下載")
-    ui.assert_clean()
 
 
-def test_bundle_in_a_browser_moves_by_typed_path(desktop):
+def test_bundle_in_a_browser_moves_by_typed_path(desktop: Ui) -> None:
     ui, page = desktop, desktop.page
     ui.open(query="&bundle")
     page.locator("#btn-settings").click()
@@ -62,10 +62,9 @@ def test_bundle_in_a_browser_moves_by_typed_path(desktop):
     # No app window: files still download.
     row = first_file_row(ui)
     expect(row.locator("a.f-dl")).to_have_text("下載")
-    ui.assert_clean()
 
 
-def test_bundle_rejects_a_relative_path(desktop):
+def test_bundle_rejects_a_relative_path(desktop: Ui) -> None:
     ui, page = desktop, desktop.page
     ui.open(query="&bundle")
     page.locator("#btn-settings").click()
@@ -73,11 +72,9 @@ def test_bundle_rejects_a_relative_path(desktop):
     page.locator("#library-input").press("Enter")
     ui.confirm("搬移書庫")
     expect(page.locator("#toasts")).to_contain_text("完整的資料夾路徑")
-    ui.errors = [e for e in ui.errors if "400" not in e]
-    ui.assert_clean()
 
 
-def test_app_window_opens_files_in_place(desktop):
+def test_app_window_opens_files_in_place(desktop: Ui) -> None:
     ui, page = desktop, desktop.page
     page.add_init_script(FAKE_HOST)
     ui.open(query="&bundle")
@@ -92,10 +89,9 @@ def test_app_window_opens_files_in_place(desktop):
     assert opened[0].startswith("shell:open:C:\\輕小說 EPUB 匯流站\\data\\library\\繁體\\")
     assert opened[0].endswith(".epub") and "/" not in opened[0]
     assert revealed[0][len("shell:reveal:"):] == opened[0][len("shell:open:"):]
-    ui.assert_clean()
 
 
-def test_app_window_picks_a_folder(desktop):
+def test_app_window_picks_a_folder(desktop: Ui) -> None:
     ui, page = desktop, desktop.page
     page.add_init_script(FAKE_HOST)
     ui.open(query="&bundle")
@@ -106,10 +102,9 @@ def test_app_window_picks_a_folder(desktop):
     ui.confirm("搬移書庫")
     expect(page.locator("#library-dir")).to_have_text("D:\\輕小說", timeout=10000)
     assert "shell:pickFolder" in page.evaluate("window.__sent")
-    ui.assert_clean()
 
 
-def test_unavailable_library_warns_and_keeps_files_closed(desktop):
+def test_unavailable_library_warns_and_keeps_files_closed(desktop: Ui) -> None:
     ui, page = desktop, desktop.page
     page.add_init_script(FAKE_HOST)
     ui.open(query="&bundle&away")
@@ -119,4 +114,3 @@ def test_unavailable_library_warns_and_keeps_files_closed(desktop):
     row.get_by_role("button", name="開啟").click()
     expect(page.locator("#toasts")).to_contain_text("書庫位置無法使用")
     assert not [m for m in page.evaluate("window.__sent") if m.startswith("shell:open:")]
-    ui.assert_clean()

@@ -1,18 +1,22 @@
-from conftest import BASE
-from playwright.sync_api import expect
+from conftest import BASE, Ui
+from playwright.sync_api import Page, expect
 
 
-def test_no_warning_while_sources_work(desktop):
+def wait_for_status(page: Page) -> None:
+    """Waits until the first status answer is drawn; the health banner is
+    drawn from the same answer."""
+    expect(page.locator("#index-line")).to_contain_text("首次建立書目")
+
+
+def test_no_warning_while_sources_work(desktop: Ui) -> None:
     ui, page = desktop, desktop.page
     ui.open()
-    page.wait_for_function("() => document.querySelector('#badge-jobs') !== null")
-    page.wait_for_timeout(800)
+    wait_for_status(page)
     expect(page.locator("#health-banner")).to_be_hidden()
-    ui.assert_clean()
 
 
-def test_a_failing_source_shows_a_warning_until_dismissed(desktop):
-    ui, page = desktop, desktop.page
+def test_a_failing_source_shows_a_warning_until_dismissed(desktop: Ui) -> None:
+    page = desktop.page
     page.goto(f"{BASE}/index.html?mock&down=wenku8#/library")
     banner = page.locator("#health-banner")
     expect(banner).to_be_visible()
@@ -23,6 +27,5 @@ def test_a_failing_source_shows_a_warning_until_dismissed(desktop):
     banner.get_by_role("button", name="關閉提示").click()
     expect(banner).to_be_hidden()
     page.reload()
-    page.wait_for_timeout(800)
+    wait_for_status(page)
     expect(banner).to_be_hidden()
-    ui.assert_clean()

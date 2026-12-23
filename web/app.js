@@ -763,7 +763,7 @@ function renderPanel() {
       dl[v] ? h('span', { class: 'chip ok' }, '已下載') : (dl.tw || dl.original) ? h('span', { class: 'chip ok' }, dl.tw ? '已下載繁體' : '已下載簡體') : null,
       c.updated ? h('span', { class: 'chip warn' }, '有更新') : null,
       c.blocked ? h('span', { class: 'chip danger' }, '已下架') : null,
-      rec ? h('span', { class: 'chip star', title: row.recommended.reason || '', onclick: (e) => {
+      rec ? h('button', { type: 'button', class: 'chip star', title: row.recommended.reason || '', onclick: (e) => {
         if (row.recommended.reason) { e.stopPropagation(); toast(row.recommended.reason); }
       } }, '建議') : null,
     ];
@@ -1353,7 +1353,7 @@ function endedJob(j) {
       : h('button', { type: 'button', class: 'btn small primary', title: `在檔案總管中顯示（${files.length} 個檔案）`, onclick: () => shellFile('reveal', files[0]) },
         icon('folder'), ` ${files.length}`);
   } else if (j.status === 'done' && files.length) {
-    const href = files.length === 1 ? files[0].url : `/api/library/zip?ids=${files.map((f) => f.id).join(',')}`;
+    const href = files.length === 1 ? safeHttpUrl(files[0].url) : `/api/library/zip?ids=${files.map((f) => f.id).join(',')}`;
     main = h('a', { class: 'btn small primary', href, download: '', title: files.length === 1 ? '下載檔案' : `打包下載 ${files.length} 個檔案` },
       icon('download'), files.length > 1 ? ` ${files.length}` : '');
   } else if (failed) {
@@ -1534,7 +1534,7 @@ function renderLibrary() {
     selBar.hidden = ids.length === 0;
     if (!ids.length) return clear(selBar);
     const size = files.reduce((n, f) => n + (f.size || 0), 0);
-    const href = ids.length === 1 ? files[0].url : `/api/library/zip?ids=${ids.join(',')}`;
+    const href = ids.length === 1 ? safeHttpUrl(files[0].url) : `/api/library/zip?ids=${ids.join(',')}`;
     clear(selBar,
       h('span', { class: 'sel-count' }, `已選 ${ids.length} 個檔案 · ${fmtSize(size)}`),
       h('span', { class: 'spacer' }),
@@ -1705,7 +1705,7 @@ function libFileRow(f, { pick = null, scriptChip = false } = {}) {
     opensInPlace() ? [
       h('button', { type: 'button', class: 'btn small primary f-dl', onclick: () => shellFile('open', f) }, '開啟'),
       h('button', { type: 'button', class: 'btn small', title: '在檔案總管中顯示', onclick: () => shellFile('reveal', f) }, '資料夾'),
-    ] : h('a', { class: 'btn small primary f-dl', href: f.url, download: '' }, '下載'),
+    ] : h('a', { class: 'btn small primary f-dl', href: safeHttpUrl(f.url), download: '' }, '下載'),
     h('button', { type: 'button', class: 'btn small danger', onclick: () => deleteFiles([f.id], `刪除「${f.volumes.join('、')}」的${f.variant === 'tw' ? '' : '簡體'}檔案？`) }, '刪除'));
 }
 
@@ -1856,7 +1856,7 @@ function followRow(w) {
     h('div', { class: 'fw-row' + (open ? ' open' : '') },
       h('div', { class: 'fw-work' },
         vols.length ? h('button', { type: 'button', class: 'fw-exp', 'aria-expanded': String(open), 'aria-label': open ? '收起卷名' : '展開卷名', onclick: toggle }, open ? '▾' : '▸') : h('span', { class: 'fw-exp' }),
-        h('img', { class: 'fw-cover', src: w.first.cover, alt: '', loading: 'lazy' }),
+        coverImg(w.first, 'fw-cover'),
         h('a', { class: 'fw-title', href: bookHref(w.first.source, w.first.bookId) }, w.title)),
       h('div', { class: 'fw-src' }, w.rows.map((f) => h('span', { class: 'sdot', 'data-src': f.source, title: f.sourceLabel }))),
       h('div', { class: 'fw-new' },
@@ -1879,8 +1879,10 @@ function renderFollows() {
   const view = $('#view-follows');
   const run = state.followCheck;
   const check = h('button', { type: 'button', class: 'btn small', disabled: !!run, onclick: async (e) => {
-    e.currentTarget.disabled = true;
-    try { await api('/api/follows/check', { method: 'POST' }); loadFollows(true); } catch { e.currentTarget.disabled = false; }
+    // currentTarget is gone once the handler awaits.
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try { await api('/api/follows/check', { method: 'POST' }); loadFollows(true); } catch { btn.disabled = false; }
   } }, icon('retry'), run ? ' 檢查中' : ' 立即檢查');
   const note = run
     ? h('div', { class: 'probe-prog follow-prog' }, h('span', {}, `檢查中 ${run.done} / ${run.total} 本`),
@@ -2384,7 +2386,7 @@ function setLang(lang) {
 
 async function init() {
   if (new URLSearchParams(location.search).has('mock')) {
-    // The deployed image leaves web/dev out; carry on against the real API.
+    // The image and the Windows zip leave web/dev out; carry on against the real API.
     try { await import('./dev/mock.js'); } catch (err) { console.warn('mock data is not available, using the real API', err); }
   }
   await applyLang();

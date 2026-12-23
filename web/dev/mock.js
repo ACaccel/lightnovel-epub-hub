@@ -109,7 +109,8 @@
       j.currentLabel = `第 ${j.progressDone + 1} 章`;
       if (j.progressDone >= j.progressTotal) {
         j.status = 'done'; j.finishedAt = iso(now()); j.currentLabel = '';
-        files.push({ id: nextFile++, source: j.source, bookId: j.bookId, bookTitle: j.bookTitle, volumes: j.volumes, variant: j.traditional ? 'tw' : 'original', merged: j.merge, size: 2500000, createdAt: iso(now()), url: `/files/${nextFile}` });
+        const id = nextFile++;
+        files.push({ id, source: j.source, bookId: j.bookId, bookTitle: j.bookTitle, volumes: j.volumes, variant: j.traditional ? 'tw' : 'original', merged: j.merge, size: 2500000, createdAt: iso(now()), url: `/files/${id}` });
       }
     }
   }
@@ -346,7 +347,10 @@
     }
     if (p === '/api/library/convert' && method === 'POST') {
       const picked = files.filter((x) => body.ids.includes(x.id) && x.variant !== body.variant);
-      for (const x of picked) files.push({ ...x, id: nextFile++, variant: body.variant, createdAt: iso(now()) });
+      for (const x of picked) {
+        const id = nextFile++;
+        files.push({ ...x, id, url: `/files/${id}`, variant: body.variant, createdAt: iso(now()) });
+      }
       return json({ created: picked.length });
     }
     if (p === '/api/library/delete' && method === 'POST') {

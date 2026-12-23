@@ -1,5 +1,5 @@
 """Link safety, hidden-tab polling, persistent error toasts and mock coverage."""
-from conftest import BASE
+from conftest import BASE, Ui
 from playwright.sync_api import expect
 
 # Counts requests to /api/jobs and lets a test flip document.hidden.
@@ -24,7 +24,7 @@ window.__wrap = wrap;
 """
 
 
-def test_unsafe_urls_do_not_become_links(desktop):
+def test_unsafe_urls_do_not_become_links(desktop: Ui) -> None:
     ui, page = desktop, desktop.page
     ui.open("library")
     # Swap source URLs in the book payload for a javascript: one and a web one.
@@ -46,39 +46,41 @@ def test_unsafe_urls_do_not_become_links(desktop):
     page.wait_for_selector("#panel:not([hidden]) .src-item")
     hrefs = page.eval_on_selector_all("#panel a.ext", "els => els.map(a => a.href)")
     assert hrefs == ["https://example.com/book"]
-    ui.assert_clean()
 
 
-def test_missing_mock_script_falls_back(desktop):
-    page = desktop.page
+def test_missing_mock_script_falls_back(desktop: Ui) -> None:
+    ui, page = desktop, desktop.page
     page.route("**/dev/mock.js", lambda route: route.fulfill(status=404, body="not found"))
     # Without the mock the real API does not exist either; the page must still render.
     page.route("**/api/**", lambda route: route.fulfill(status=503, body="{}", content_type="application/json"))
-    warned = []
-    page.on("console", lambda m: warned.append(m.text) if m.type == "warning" else None)
-    page.goto(f"{BASE}/index.html?mock#/search")
+    # The browser reports both refused loads on the console.
+    ui.allow_errors("Failed to load resource")
+    with page.expect_console_message(
+        lambda m: m.type == "warning" and "mock data is not available" in m.text
+    ):
+        page.goto(f"{BASE}/index.html?mock#/search")
     expect(page.locator("#search-form")).to_be_visible()
-    page.wait_for_timeout(500)
-    assert any("mock data is not available" in w for w in warned)
 
 
-def test_polling_pauses_while_hidden(desktop):
+def test_polling_pauses_while_hidden(desktop: Ui) -> None:
     ui, page = desktop, desktop.page
     page.add_init_script(HOOK)
     ui.open("jobs")
     page.wait_for_selector("#view-jobs")
     page.evaluate("window.__wrap()")
     page.evaluate("window.__setHidden(true)")
-    page.wait_for_timeout(300)
+    # A poll started before the tab was hidden may still be running; count
+    # from when it has finished.
+    ui.wait_idle()
     page.evaluate("window.__jobCalls = 0")
+    # Asserts that no call happens, so there is no event to wait for.
     page.wait_for_timeout(3500)
     assert page.evaluate("window.__jobCalls") == 0
     page.evaluate("window.__setHidden(false)")
     page.wait_for_function("window.__jobCalls >= 1")
-    ui.assert_clean()
 
 
-def test_error_toast_stays_until_dismissed(desktop):
+def test_error_toast_stays_until_dismissed(desktop: Ui) -> None:
     ui, page = desktop, desktop.page
     ui.open("follows")
     page.wait_for_selector("#view-follows")
@@ -97,6 +99,8 @@ def test_error_toast_stays_until_dismissed(desktop):
     page.get_by_role("button", name="立即檢查").click()
     toast = page.locator(".toast.error")
     expect(toast).to_contain_text("boom")
+    # Asserts that the toast is not dismissed on its own: longer than the 4 s
+    # an ordinary toast stays.
     page.wait_for_timeout(7000)
     expect(toast).to_be_visible()
     toast.get_by_role("button", name="關閉訊息").focus()
@@ -104,7 +108,7 @@ def test_error_toast_stays_until_dismissed(desktop):
     expect(toast).to_have_count(0)
 
 
-def test_mock_answers_every_route_the_ui_calls(desktop):
+def test_mock_answers_every_route_the_ui_calls(desktop: Ui) -> None:
     """A 404 from the mock means the UI calls a route the mock lacks."""
     ui, page = desktop, desktop.page
     page.add_init_script(
@@ -129,12 +133,18 @@ def test_mock_answers_every_route_the_ui_calls(desktop):
     page.evaluate("window.__watch()")
     for tab in ("search", "jobs", "follows", "library"):
         page.evaluate(f"location.hash = '#/{tab}'")
-        page.wait_for_timeout(400)
+        page.wait_for_function(
+            "t => document.querySelector('#view-' + t)?.textContent.trim().length > 0", arg=tab
+        )
+        ui.wait_idle()
     page.evaluate("location.hash = '#/book/bilinovel/1000'")
     page.wait_for_selector("#panel:not([hidden]) .src-item")
-    page.wait_for_timeout(1800)
+    # Only probe findings mark a volume's edition as inferred.
+    expect(page.locator("#panel .vols-box .chip.inferred").first).to_be_visible()
+    ui.wait_idle()
     page.evaluate("location.hash = '#/jobs'")
     page.locator("#btn-settings").click()
-    page.wait_for_timeout(800)
+    expect(page.locator("#export-size")).to_contain_text("個檔案")
+    expect(page.locator("#app-version")).to_have_text("v0.1.0")
+    ui.wait_idle()
     assert page.evaluate("window.__bad") == []
-    ui.assert_clean()
