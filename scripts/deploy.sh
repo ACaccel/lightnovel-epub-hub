@@ -2,6 +2,8 @@
 # Builds a candidate image from the working tree, smoke-tests it (every
 # engine's selftest and a live lookup per source), and only then switches the
 # running service to it. The replaced image is kept for scripts/rollback.sh.
+# When the switched service does not answer within a minute, the script
+# switches back to that image by itself.
 # Also serves as the first deployment: it creates data/ and runs the service
 # as that folder's owner (recorded in .env for Compose).
 # The switch restarts the service, so it is refused while a download is
@@ -10,6 +12,12 @@
 #   scripts/deploy.sh --offline   # smoke test without contacting the sites
 #   scripts/deploy.sh --force     # switch even while a download is running
 #   scripts/deploy.sh --check     # only tell whether a switch would interrupt a download
+# Exit status:
+#   0  the service runs the new image
+#   1  stopped before the switch; the service was not touched
+#   3  the new image did not answer; the service runs :previous again
+#   4  the new image did not answer, and :previous does not either
+#   5  the new image did not answer and there is no :previous; it stays running
 set -euo pipefail
 
 usage="usage: scripts/deploy.sh [--offline] [--force] [--check]"
@@ -25,26 +33,15 @@ for arg in "$@"; do
   esac
 done
 cd "$(dirname "$(readlink -f "$0")")/.."
-service_url="${SERVICE_URL:-http://127.0.0.1:8445}"
-jobs_url="$service_url/api/jobs"
-image=lightnovel-epub-hub
+# shellcheck source=scripts/lib/service.sh
+. scripts/lib/service.sh
 
-# Fails while the running service has a running download: the switch restarts
-# it. Queued and paused jobs survive a restart, and a service that does not
-# answer has nothing to protect.
-check_idle() {
-  (( force )) && return 0
-  local body running
-  body="$(curl -fsS --max-time 5 "$jobs_url" 2>/dev/null)" || return 0
-  running="$(python3 -c 'import json,sys; print(sum(j["status"] == "running" for j in json.load(sys.stdin)["jobs"]))' <<<"$body")"
-  if [[ "$running" != 0 ]]; then
-    echo "error: a download is running; the restart would interrupt it (--force overrides)" >&2
-    return 1
-  fi
-}
-
-check_idle || exit 1
-(( check_only )) && exit 0
+if (( check_only )); then
+  (( force )) && echo "note: --force is ignored with --check" >&2
+  check_idle
+  exit
+fi
+(( force )) || check_idle || exit 1
 
 echo "==> building candidate image"
 docker build -q -t "$image:candidate" . >/dev/null
@@ -57,8 +54,7 @@ docker run --rm --read-only --tmpfs /tmp "$image:candidate" /app/bin/smoke "${sm
 # way when the service was started before the folder existed. Root itself
 # deploys for uid 1000, the image's default user.
 mkdir -p data
-owner_of() { stat -c '%u:%g' "$1" 2>/dev/null || stat -f '%u:%g' "$1"; }
-owner="$(owner_of data)"
+owner="$(stat -c '%u:%g' data)"
 if [[ "${owner%%:*}" == 0 ]]; then
   owner="$(id -u):$(id -g)"
   [[ "${owner%%:*}" == 0 ]] && owner=1000:1000
@@ -77,21 +73,34 @@ if [[ "$(grep -E '^APP_[UG]ID=' .env 2>/dev/null | sort | tr '\n' ' ')" != "APP_
 fi
 
 # The build and the smoke test take minutes; a download may have started.
-check_idle || exit 1
+(( force )) || check_idle || exit 1
 echo "==> switching service"
-if docker image inspect "$image:current" >/dev/null 2>&1; then
+# :previous must stay an image that answered. The running image is kept
+# unless it is the candidate itself (nothing changed) or the image a failed
+# switch left behind (tagged :failed below).
+candidate="$(image_id candidate)"
+current="$(image_id current)"
+if [[ -n "$current" && "$current" != "$candidate" && "$current" != "$(image_id failed)" ]]; then
   docker tag "$image:current" "$image:previous"
 fi
 docker tag "$image:candidate" "$image:current"
-docker compose up -d --no-build
-
 echo "==> waiting for the service"
-for _ in $(seq 60); do
-  if curl -fsS --max-time 2 -o /dev/null "$service_url/api/status" 2>/dev/null; then
-    echo "==> done: $service_url (rollback: scripts/rollback.sh)"
-    exit 0
-  fi
-  sleep 1
-done
-echo "error: the service does not answer at $service_url; see: docker compose logs (rollback: scripts/rollback.sh)" >&2
-exit 1
+if docker compose up -d --no-build && wait_for_service; then
+  echo "==> done: $service_url (rollback: scripts/rollback.sh)"
+  exit 0
+fi
+
+docker tag "$image:candidate" "$image:failed"
+echo "error: the new image does not answer at $service_url; it is tagged $image:failed (see: docker compose logs)" >&2
+previous="$(image_id previous)"
+if [[ -z "$previous" || "$previous" == "$candidate" ]]; then
+  echo "error: there is no previous image to switch back to; the service stays on the new image" >&2
+  exit 5
+fi
+echo "==> switching back to $image:previous" >&2
+if start_previous; then
+  echo "error: deployment failed; the service runs $image:previous again" >&2
+  exit 3
+fi
+echo "error: $image:previous does not answer either; see: docker compose logs" >&2
+exit 4
