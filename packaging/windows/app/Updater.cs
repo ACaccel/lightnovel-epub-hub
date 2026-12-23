@@ -75,16 +75,27 @@ internal static class Updater
         using var notice = new Notice(to);
 
         var previous = Path.Combine(data, "update", "previous");
-        var names = Directory.EnumerateFileSystemEntries(staged)
-            .Select(Path.GetFileName)
-            .Where(n => !string.Equals(n, "data", StringComparison.OrdinalIgnoreCase))
-            .ToList();
+        List<string> names;
+        try
+        {
+            names = Directory.EnumerateFileSystemEntries(staged)
+                .Select(Path.GetFileName)
+                .Where(n => !string.Equals(n, "data", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Nothing has moved yet: the old version starts again as it was.
+            log.Write($"cannot read {staged}: {ex.Message}");
+            Start(root, $"{FailedArg} {Quote(to)}", log);
+            return 1;
+        }
         var swap = new Swap(root, staged, previous, log);
 
         // Holding the app's mutex keeps a double click from starting the
-        // half-replaced program.
+        // half-replaced program (see WhileHoldingApp for when it cannot).
         using var updated = new EventWaitHandle(false, EventResetMode.ManualReset, UpdatedEventName);
-        var installed = WhileHoldingApp(() =>
+        var installed = WhileHoldingApp(log, () =>
         {
             try
             {
@@ -132,7 +143,7 @@ internal static class Updater
             else log.Write(app.HasExited ? $"v{to} was stopped" : $"v{to} still running");
             app.Dispose();
         }
-        WhileHoldingApp(() =>
+        WhileHoldingApp(log, () =>
         {
             swap.Undo();
             RestoreDatabase(data, log);
@@ -147,10 +158,15 @@ internal static class Updater
     /// and closes the handle before returning: the version started next
     /// must find no other copy.
     /// </summary>
-    private static bool WhileHoldingApp(Func<bool> step)
+    /// <remarks>
+    /// A copy that still holds the mutex after <see cref="ExitTimeout"/> does
+    /// not stop the update: the step runs anyway, and the log says so.
+    /// </remarks>
+    private static bool WhileHoldingApp(UpdateLog log, Func<bool> step)
     {
         using var mutex = new Mutex(false, Program.MutexName);
         var owned = Acquire(mutex);
+        if (!owned) log.Write($"another copy still holds the app's mutex after {ExitTimeout.TotalSeconds:0} s; going on without it");
         try
         {
             return step();

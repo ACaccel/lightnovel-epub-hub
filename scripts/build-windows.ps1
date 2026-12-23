@@ -202,7 +202,7 @@ try {
   Expand-Archive $pyZip $py
   $site = Join-Path $py 'Lib\site-packages'
   Invoke-Checked python @('-m', 'pip', 'install', '--disable-pip-version-check', '--no-cache-dir', '-q',
-    '--only-binary=:all:', '--platform', 'win_amd64', '--implementation', 'cp',
+    '--require-hashes', '--only-binary=:all:', '--platform', 'win_amd64', '--implementation', 'cp',
     '--python-version', '3.13', '--target', $site, '-r', 'engines\wenku8\requirements.txt')
   # The embeddable build ignores PYTHONPATH and site-packages unless its
   # ._pth file lists them.
@@ -219,8 +219,11 @@ try {
   }
 
   Copy-Item web $Out -Recurse
+  # The mock backend for UI development; the Docker image leaves it out too.
+  $webDev = Join-Path $Out 'web\dev'
+  if (Test-Path $webDev) { Remove-Item -Recurse -Force $webDev }
   Copy-Item seed $Out -Recurse
-  Copy-Item packaging\windows\*.txt $Out
+  Copy-Item packaging\windows\README.txt, packaging\windows\README.zh-CN.txt $Out
   Copy-Item LICENSE, THIRD_PARTY_NOTICES $Out
   # Read by the server and the window to compare with the latest release;
   # 0.0.0 marks a development build, which checks only when asked.
