@@ -18,6 +18,9 @@ import re
 import tempfile
 import time
 import traceback
+from collections.abc import Callable
+from types import SimpleNamespace
+from typing import Any
 
 ENGINE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(ENGINE_DIR, "upstream"))
@@ -61,6 +64,7 @@ def use_ascii_ca_bundle() -> None:
 use_ascii_ca_bundle()
 
 import gen_epub
+import requests
 from utils import Fetcher, FetchError, LoginExpired
 
 EVENT_PREFIX = "@@ENGINE "
@@ -76,10 +80,22 @@ CREDIT_SCAN_BLOCKS = 40
 IMAGE_CHECK_GAP = 1.0
 MISSING_MARKER = "出现错误"
 CHARSET_COOKIE = "jieqiUserCharset=utf-8"
+# Protocol error code (docs/engines.md) for a site that limits the request rate.
+RATE_LIMITED = "rate_limited"
+
+# A catalog: volume names with their (chapter title, url) pairs, as upstream's
+# parse_toc returns it.
+Chapters = list[tuple[str, str]]
+Toc = list[tuple[str, Chapters]]
 
 
 class EngineError(Exception):
-    """A failure whose message is shown to the user as is."""
+    """A failure whose message is shown to the user as is; [code] is the
+    protocol error code, if any."""
+
+    def __init__(self, message: str, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 # ─── Helpers ────────────────────────────────────────────
@@ -87,7 +103,7 @@ class EngineError(Exception):
 
 # Protocol output always goes to the real stdout, even while upstream's
 # prints are redirected (see main).
-def emit_event(event: dict) -> None:
+def emit_event(event: dict[str, object]) -> None:
     print(
         EVENT_PREFIX + json.dumps(event, ensure_ascii=False),
         file=sys.__stdout__,
@@ -95,7 +111,7 @@ def emit_event(event: dict) -> None:
     )
 
 
-def print_json(obj: dict) -> None:
+def print_json(obj: dict[str, object]) -> None:
     print(json.dumps(obj, ensure_ascii=False), file=sys.__stdout__, flush=True)
 
 
@@ -109,7 +125,7 @@ def ensure_charset_cookie() -> None:
         )
 
 
-def new_fetcher(delay: tuple | None = None) -> Fetcher:
+def new_fetcher(delay: tuple[float, float] | None = None) -> Fetcher:
     ensure_charset_cookie()
     if delay is None:
         return Fetcher(SCRAPER, fallback=False)
@@ -132,12 +148,21 @@ def is_rate_limited(error: Exception) -> bool:
     return "HTTP 429" in str(error)
 
 
-def volume_key(chapters: list[tuple[str, str]]) -> str:
+def error_code(error: Exception) -> str | None:
+    """The protocol error code of a failure, if it has one."""
+    if isinstance(error, EngineError):
+        return error.code
+    if isinstance(error, FetchError) and is_rate_limited(error):
+        return RATE_LIMITED
+    return None
+
+
+def volume_key(chapters: Chapters) -> str:
     lines = [f"{title}\0{url}" for title, url in chapters]
     return hashlib.sha1("\n".join(lines).encode("utf-8")).hexdigest()
 
 
-def detail_fields(aid: int, detail: dict) -> dict:
+def detail_fields(aid: int, detail: dict[str, Any]) -> dict[str, object]:
     return {
         "id": str(aid),
         "title": detail.get("title", ""),
@@ -151,7 +176,7 @@ def detail_fields(aid: int, detail: dict) -> dict:
     }
 
 
-def info_json(aid: int, detail: dict, toc: list) -> dict:
+def info_json(aid: int, detail: dict[str, Any], toc: Toc) -> dict[str, object]:
     result = detail_fields(aid, detail)
     result["volumes"] = [
         {
@@ -167,14 +192,14 @@ def info_json(aid: int, detail: dict, toc: list) -> dict:
     return result
 
 
-def probe_json(aid: int, detail: dict) -> dict:
+def probe_json(aid: int, detail: dict[str, Any]) -> dict[str, object]:
     result = detail_fields(aid, detail)
     result["updated"] = detail.get("update", "")
     result["words"] = detail.get("length", "")
     return result
 
 
-def fetch_detail(fetcher: Fetcher, aid: int) -> dict | None:
+def fetch_detail(fetcher: Fetcher, aid: int) -> dict[str, Any] | None:
     """Detail fields, or None when the site has no such book."""
     html = fetcher.get(gen_epub.book_url(aid))
     if is_missing(html):
@@ -182,7 +207,7 @@ def fetch_detail(fetcher: Fetcher, aid: int) -> dict | None:
     return gen_epub.parse_detail(html)
 
 
-def fetch_toc(fetcher: Fetcher, aid: int) -> list:
+def fetch_toc(fetcher: Fetcher, aid: int) -> Toc:
     url = gen_epub.toc_url(aid)
     return gen_epub.parse_toc(
         fetcher.get(url, lambda h: "vcss" in h, encoding="gbk"), url
@@ -242,7 +267,7 @@ def chapter_blocks(fetcher: Fetcher, url: str) -> list[tuple[str, str]]:
     return gen_epub.parse_chapter(html)
 
 
-def text_sample(blocks: list[tuple[str, str]]) -> dict:
+def text_sample(blocks: list[tuple[str, str]]) -> dict[str, object]:
     texts = [v for kind, v in blocks if kind == "p"]
     return {
         "creditLines": [
@@ -253,7 +278,7 @@ def text_sample(blocks: list[tuple[str, str]]) -> dict:
     }
 
 
-def inline_pictures(result: dict, blocks: list[tuple[str, str]]) -> list[str]:
+def inline_pictures(result: dict[str, object], blocks: list[tuple[str, str]]) -> list[str]:
     """Records pictures inside the sampled text chapter of a volume without
     an illustration chapter. Only that chapter is read, so the count is a
     lower bound."""
@@ -265,12 +290,16 @@ def inline_pictures(result: dict, blocks: list[tuple[str, str]]) -> list[str]:
 
 
 def image_alive(url: str) -> bool:
+    # Upstream's image session, a requests.Session (checked by selftest).
     try:
         r = gen_epub._img_session.head(url, timeout=20, allow_redirects=True)
-    except Exception:  # noqa: BLE001 - any failure means the image is gone
+    except requests.RequestException:
+        # No answer, or not one worth reading: the image is gone.
         return False
     if r.status_code == 429:
-        raise EngineError("圖片伺服器限制請求頻率（HTTP 429），請稍後再試")
+        raise EngineError(
+            "圖片伺服器限制請求頻率（HTTP 429），請稍後再試", RATE_LIMITED
+        )
     length = r.headers.get("content-length")
     # A tiny body is a placeholder, not a picture.
     too_small = length is not None and length.isdigit() and int(length) <= 100
@@ -278,8 +307,12 @@ def image_alive(url: str) -> bool:
 
 
 def inspect_volume(
-    fetcher: Fetcher, name: str, chapters: list, check_images: int, last_image: list
-) -> dict:
+    fetcher: Fetcher,
+    name: str,
+    chapters: Chapters,
+    check_images: int,
+    last_image: list[float],
+) -> dict[str, Any]:
     illustration = next(
         (url for title, url in chapters if title == ILLUSTRATION_CHAPTER), None
     )
@@ -287,7 +320,7 @@ def inspect_volume(
         (url for title, url in chapters if title != ILLUSTRATION_CHAPTER), None
     )
     # The illustration chapter is a single page on this site.
-    result = {
+    result: dict[str, Any] = {
         "volume": name,
         "creditLines": [],
         "illustrations": None,
@@ -341,11 +374,12 @@ def cmd_inspect(spec_path: str) -> None:
     aid, names, check_images = read_inspect_spec(spec_path)
     fetcher = new_fetcher(PROBE_DELAY)
     try:
-        chapters_of: dict[str, list] = {}
+        chapters_of: dict[str, Chapters] = {}
         for name, chapters in fetch_toc(fetcher, aid):
             chapters_of.setdefault(name, chapters)
         last_image = [0.0]
         for name in names:
+            entry: dict[str, Any]
             if name not in chapters_of:
                 entry = {"volume": name, "error": "找不到這一卷"}
             else:
@@ -383,7 +417,7 @@ def read_spec(path: str) -> tuple[int, list[str], bool, str]:
     return parse_id(spec.get("bookId")), names, bool(spec.get("merge")), out_dir
 
 
-def resolve_volumes(toc: list, names: list[str]) -> dict[int, str]:
+def resolve_volumes(toc: Toc, names: list[str]) -> dict[int, str]:
     """Maps requested names to 1-based catalog indices, in catalog order."""
     index_of: dict[str, int] = {}
     for i, (name, _) in enumerate(toc, 1):
@@ -419,7 +453,7 @@ def cmd_download(spec_path: str) -> None:
         orig_fetch_image = gen_epub.fetch_image
         orig_create_epub = gen_epub.create_epub
 
-        def parse_toc(html, base):
+        def parse_toc(html: str, base: str) -> Toc:
             # build_novel fetches the catalog again; indices must still match.
             fresh = orig_parse_toc(html, base)
             if any(
@@ -429,7 +463,7 @@ def cmd_download(spec_path: str) -> None:
                 raise EngineError("目錄在下載期間有變動，請重試")
             return fresh
 
-        def fetch_chapter(fetcher_, aid_, url):
+        def fetch_chapter(fetcher_: Fetcher, aid_: int, url: str) -> str:
             label = volume_of_url.get(url)
             if label is not None and label != state["label"]:
                 state["label"] = label
@@ -439,7 +473,7 @@ def cmd_download(spec_path: str) -> None:
             emit_event({"type": "progress", "done": state["done"]})
             return content
 
-        def fetch_image(aid_, url):
+        def fetch_image(aid_: int, url: str) -> bytes | None:
             data = orig_fetch_image(aid_, url)
             # The site cover is only a fallback, not an illustration.
             if data is None and url != cover:
@@ -448,7 +482,7 @@ def cmd_download(spec_path: str) -> None:
 
         create_signature = inspect.signature(orig_create_epub)
 
-        def create_epub(*args, **kwargs):
+        def create_epub(*args: object, **kwargs: object) -> object:
             bound = create_signature.bind(*args, **kwargs)
             bound.apply_defaults()
             result = orig_create_epub(*args, **kwargs)
@@ -510,12 +544,22 @@ class FixtureFetcher:
     """Serves fixture pages in place of the site; `fail` maps a url to the
     exception its request raises."""
 
-    def __init__(self, toc: list, book: str = "book_1.html", fail: dict | None = None):
+    def __init__(
+        self,
+        toc: Toc,
+        book: str = "book_1.html",
+        fail: dict[str, Exception] | None = None,
+    ) -> None:
         self.toc = toc
         self.book = book
         self.fail = fail or {}
 
-    def get(self, url, check=None, encoding=None):
+    def get(
+        self,
+        url: str,
+        check: Callable[[str], bool] | None = None,
+        encoding: str | None = None,
+    ) -> str:
         if url in self.fail:
             raise self.fail[url]
         if url == gen_epub.book_url(1):
@@ -539,12 +583,36 @@ class FixtureFetcher:
         pass
 
 
-def run_command(argv: list[str], fetcher: FixtureFetcher) -> tuple[int, list[dict]]:
+class FakeImageSession:
+    """Stands in for upstream's image session: answers every HEAD request
+    with [status] and [length], or raises [error]."""
+
+    def __init__(
+        self, status: int = 200, length: str = "5000", error: Exception | None = None
+    ) -> None:
+        self.status = status
+        self.length = length
+        self.error = error
+
+    def head(self, url: str, timeout: float, allow_redirects: bool) -> SimpleNamespace:
+        if self.error is not None:
+            raise self.error
+        return SimpleNamespace(
+            status_code=self.status, headers={"content-length": self.length}
+        )
+
+
+def run_command(
+    argv: list[str],
+    fetcher: FixtureFetcher,
+    events: list[dict[str, object]] | None = None,
+) -> tuple[int, list[dict[str, object]]]:
     """Runs main() with the fetcher swapped in and returns the exit code and
-    the JSON lines it printed."""
-    out: list[dict] = []
-    saved = (print_json, new_fetcher, sys.stdout, sys.stderr)
+    the JSON lines it printed; download events go to [events]."""
+    out: list[dict[str, object]] = []
+    saved = (print_json, emit_event, new_fetcher, sys.stdout, sys.stderr, os.getcwd())
     globals()["print_json"] = out.append
+    globals()["emit_event"] = (events if events is not None else []).append
     globals()["new_fetcher"] = lambda delay=None: fetcher
     try:
         # main() sends upstream chatter and tracebacks to stderr.
@@ -552,19 +620,25 @@ def run_command(argv: list[str], fetcher: FixtureFetcher) -> tuple[int, list[dic
             sys.stderr = sink
             code = main(argv)
     finally:
-        globals()["print_json"], globals()["new_fetcher"] = saved[0], saved[1]
-        sys.stdout, sys.stderr = saved[2], saved[3]
+        globals()["print_json"], globals()["emit_event"] = saved[0], saved[1]
+        globals()["new_fetcher"] = saved[2]
+        sys.stdout, sys.stderr = saved[3], saved[4]
+        # download works inside its outDir.
+        os.chdir(saved[5])
     return code, out
 
 
-def expect_error(argv: list[str], fetcher: FixtureFetcher, message: str) -> None:
-    code, out = run_command(argv, fetcher)
-    assert code != 0 and out == [{"error": message}], (argv, code, out)
+def expect_error(
+    argv: list[str], fetcher: FixtureFetcher, message: str, code: str | None = None
+) -> None:
+    status, out = run_command(argv, fetcher)
+    failure = {"error": message} if code is None else {"error": message, "code": code}
+    assert status != 0 and out == [failure], (argv, status, out)
 
 
-def write_spec(spec: object) -> str:
+def write_spec(folder: str, spec: object) -> str:
     with tempfile.NamedTemporaryFile(
-        "w", suffix=".json", delete=False, encoding="utf-8"
+        "w", suffix=".json", dir=folder, delete=False, encoding="utf-8"
     ) as handle:
         if isinstance(spec, str):
             handle.write(spec)
@@ -573,9 +647,33 @@ def write_spec(spec: object) -> str:
     return handle.name
 
 
-def selftest_commands(toc: list) -> None:
-    """info, probe and inspect end to end on fixture pages: their JSON
-    output and the error messages the server shows."""
+def selftest_image_check() -> None:
+    """image_alive on canned answers of the image host."""
+    saved = gen_epub._img_session
+    try:
+        gen_epub._img_session = FakeImageSession()
+        assert image_alive("u")
+        for dead in (
+            FakeImageSession(length="80"),
+            FakeImageSession(status=404),
+            FakeImageSession(error=requests.ConnectionError("refused")),
+        ):
+            gen_epub._img_session = dead
+            assert not image_alive("u"), vars(dead)
+        gen_epub._img_session = FakeImageSession(status=429)
+        try:
+            image_alive("u")
+            raise AssertionError("HTTP 429 taken for an answer")
+        except EngineError as e:
+            assert e.code == RATE_LIMITED, e.code
+    finally:
+        gen_epub._img_session = saved
+
+
+def selftest_commands(toc: Toc, folder: str) -> None:
+    """info, probe, inspect and download end to end on fixture pages: their
+    JSON output and the error messages the server shows. Spec files go to
+    [folder]."""
     # Ids and error classification.
     assert parse_id(" 12 ") == 12
     for bad in ("0", "-3", "abc", "", "1.5"):
@@ -586,6 +684,11 @@ def selftest_commands(toc: list) -> None:
             pass
     assert is_rate_limited(FetchError("giving up: HTTP 429"))
     assert not is_rate_limited(FetchError("HTTP 500"))
+    assert error_code(FetchError("curl_cffi 抓取失败: HTTP 429")) == RATE_LIMITED
+    assert error_code(FetchError("HTTP 500")) is None
+    assert error_code(EngineError("x", RATE_LIMITED)) == RATE_LIMITED
+    assert error_code(EngineError("x")) is None
+    assert error_code(ValueError("HTTP 429")) is None
     chapters = [("a", "u1"), ("b", "u2")]
     assert volume_key(chapters) == volume_key(list(chapters))
     assert volume_key(chapters) != volume_key(chapters[::-1])
@@ -633,7 +736,7 @@ def selftest_commands(toc: list) -> None:
     code, out = run_command(["probe", "1", "1"], broken)
     assert code == 0 and out == [{"id": "1", "error": "bad page"}], out
     limited = FixtureFetcher(toc, fail={gen_epub.book_url(1): FetchError("HTTP 429")})
-    expect_error(["probe", "1", "1"], limited, "抓取失敗：HTTP 429")
+    expect_error(["probe", "1", "1"], limited, "抓取失敗：HTTP 429", RATE_LIMITED)
 
     # inspect
     illustrated, short = toc[0][0], toc[2][0]
@@ -647,7 +750,8 @@ def selftest_commands(toc: list) -> None:
     globals()["image_alive"], globals()["IMAGE_CHECK_GAP"] = fake_alive, 0.0
     try:
         spec = write_spec(
-            {"bookId": "1", "volumes": [illustrated, "不存在", short], "checkImages": 2}
+            folder,
+            {"bookId": "1", "volumes": [illustrated, "不存在", short], "checkImages": 2},
         )
         code, out = run_command(["inspect", spec], site)
         assert code == 0 and [e["volume"] for e in out] == [illustrated, "不存在", short]
@@ -661,12 +765,12 @@ def selftest_commands(toc: list) -> None:
         assert inline["illustrations"] == 14 and inline["illustrationsPartial"], inline
         assert len(checked) == 4, checked
 
-        spec = write_spec({"bookId": 1, "volumes": [illustrated], "checkImages": 0})
+        spec = write_spec(folder, {"bookId": 1, "volumes": [illustrated], "checkImages": 0})
         code, out = run_command(["inspect", spec], site)
         assert code == 0 and out[0]["imagesChecked"] == 0 and len(checked) == 4, out
 
         # One failing volume is reported in its place; a rate limit ends the call.
-        spec = write_spec({"bookId": 1, "volumes": [illustrated, short]})
+        spec = write_spec(folder, {"bookId": 1, "volumes": [illustrated, short]})
         text_url = toc[0][1][1][1]
         failing = FixtureFetcher(toc, fail={text_url: ValueError("page broke")})
         code, out = run_command(["inspect", spec], failing)
@@ -674,9 +778,25 @@ def selftest_commands(toc: list) -> None:
         assert out[1]["volume"] == short and "error" not in out[1], out
         limited = FixtureFetcher(toc, fail={text_url: FetchError("HTTP 429")})
         code, out = run_command(["inspect", spec], limited)
-        assert code == 1 and out == [{"error": "抓取失敗：HTTP 429"}], out
+        assert code == 1 and out == [
+            {"error": "抓取失敗：HTTP 429", "code": RATE_LIMITED}
+        ], out
     finally:
         globals()["image_alive"], globals()["IMAGE_CHECK_GAP"] = saved
+
+    # The image host limiting the rate ends the call too.
+    saved_session, saved_gap = gen_epub._img_session, IMAGE_CHECK_GAP
+    gen_epub._img_session = FakeImageSession(status=429)
+    globals()["IMAGE_CHECK_GAP"] = 0.0
+    try:
+        spec = write_spec(folder, {"bookId": 1, "volumes": [illustrated]})
+        code, out = run_command(["inspect", spec], site)
+        assert code == 1 and out == [
+            {"error": "圖片伺服器限制請求頻率（HTTP 429），請稍後再試", "code": RATE_LIMITED}
+        ], out
+    finally:
+        gen_epub._img_session = saved_session
+        globals()["IMAGE_CHECK_GAP"] = saved_gap
 
     for bad_spec in (
         "not json",
@@ -687,25 +807,38 @@ def selftest_commands(toc: list) -> None:
         {"bookId": 1, "volumes": ["a"], "checkImages": "1"},
         {"volumes": ["a"]},
     ):
-        code, out = run_command(["inspect", write_spec(bad_spec)], site)
+        code, out = run_command(["inspect", write_spec(folder, bad_spec)], site)
         assert code == 1 and list(out[0]) == ["error"], (bad_spec, out)
     code, out = run_command(["inspect", "/nonexistent/spec.json"], site)
     assert code == 1 and out[0]["error"].startswith("無法讀取探查設定"), out
 
-    # Download settings and the command line itself. The temp directory is
-    # an absolute path on every system ("/tmp" is not one on Windows).
-    absolute = tempfile.gettempdir()
+    # Download settings and the command line itself. The temp folder is an
+    # absolute path on every system ("/tmp" is not one on Windows).
+    absolute = folder
     for bad_spec in (
         {"bookId": 1, "volumes": ["a"], "outDir": "relative"},
         {"bookId": 1, "volumes": [], "outDir": absolute},
     ):
         try:
-            read_spec(write_spec(bad_spec))
+            read_spec(write_spec(folder, bad_spec))
             raise AssertionError(f"spec {bad_spec} accepted")
         except EngineError:
             pass
     good = {"bookId": "7", "volumes": ["a"], "merge": 1, "outDir": absolute}
-    assert read_spec(write_spec(good)) == (7, ["a"], True, absolute)
+    assert read_spec(write_spec(folder, good)) == (7, ["a"], True, absolute)
+
+    # A failed download reports the error as an event and as the last line,
+    # both with the error code.
+    out_dir = os.path.join(folder, "out")
+    spec = write_spec(folder, {"bookId": 1, "volumes": [illustrated], "outDir": out_dir})
+    limited = FixtureFetcher(
+        toc, fail={gen_epub.toc_url(1): FetchError("curl_cffi 抓取失败: HTTP 429")}
+    )
+    events: list[dict[str, object]] = []
+    code, out = run_command(["download", spec], limited, events)
+    message = "抓取失敗：curl_cffi 抓取失败: HTTP 429"
+    assert code == 1 and out == [{"error": message, "code": RATE_LIMITED}], out
+    assert events == [{"type": "error", "message": message, "code": RATE_LIMITED}], events
     for argv in ([], ["info"], ["info", "1", "2"], ["nope"]):
         expect_error(argv, site, "參數錯誤")
     expect_error(["selftest", "x"], site, "參數錯誤")
@@ -723,6 +856,11 @@ def cmd_selftest() -> None:
         "CopyrightBlocked",
     ):
         assert hasattr(gen_epub, name), f"gen_epub lost {name}"
+    # image_alive sends its HEAD requests through upstream's image session.
+    assert isinstance(getattr(gen_epub, "_img_session", None), requests.Session), (
+        "gen_epub lost _img_session"
+    )
+    selftest_image_check()
     create_params = inspect.signature(gen_epub.create_epub).parameters
     assert "volumes" in create_params and "output_path" in create_params, (
         "create_epub changed"
@@ -772,7 +910,8 @@ def cmd_selftest() -> None:
         raise AssertionError("unknown volume accepted")
     except EngineError:
         pass
-    selftest_commands(toc)
+    with tempfile.TemporaryDirectory() as folder:
+        selftest_commands(toc, folder)
     print("selftest ok")
 
 
@@ -807,22 +946,24 @@ def main(argv: list[str]) -> int:
         command(*argv[1:])
         return 0
     except EngineError as e:
-        message = str(e)
-    except gen_epub.CopyrightBlocked:
-        message = "這本書已因版權問題被輕小說文庫下架，無法取得正文"
-    except LoginExpired:
-        message = "輕小說文庫要求登入，請設定 WENKU8_COOKIE"
+        error, message = e, str(e)
+    except gen_epub.CopyrightBlocked as e:
+        error, message = e, "這本書已因版權問題被輕小說文庫下架，無法取得正文"
+    except LoginExpired as e:
+        error, message = e, "輕小說文庫要求登入，請設定 WENKU8_COOKIE"
     except FetchError as e:
-        message = f"抓取失敗：{e}"
+        error, message = e, f"抓取失敗：{e}"
     except AssertionError as e:
         traceback.print_exc()
-        message = f"自我檢查失敗：{e}"
+        error, message = e, f"自我檢查失敗：{e}"
     except Exception as e:  # noqa: BLE001 - report anything else per the protocol
         traceback.print_exc()
-        message = f"內部錯誤：{e}"
+        error, message = e, f"內部錯誤：{e}"
+    code = error_code(error)
+    extra = {} if code is None else {"code": code}
     if argv[0] == "download":
-        emit_event({"type": "error", "message": message})
-    print_json({"error": message})
+        emit_event({"type": "error", "message": message, **extra})
+    print_json({"error": message, **extra})
     return 1
 
 
