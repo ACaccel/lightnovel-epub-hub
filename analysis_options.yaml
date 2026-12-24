@@ -4,3 +4,5 @@ linter:
   rules:
     # A dropped future loses its error; say so with unawaited() when meant.
     - unawaited_futures
+    # Import order is checked instead of left to each author.
+    - directives_ordering
