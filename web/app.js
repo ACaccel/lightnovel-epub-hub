@@ -328,13 +328,17 @@ function renderStatus() {
   renderLibraryLocation(s);
   renderAppUpdate(s);
 
-  const up = s.upstream;
+  // One line per engine that is behind its upstream; a dismissed notice comes
+  // back when any engine gets a newer version.
+  const behind = Object.entries(s.upstream?.engines || {}).filter(([, e]) => e.updateAvailable && e.latest);
+  const behindKey = behind.map(([id, e]) => `${id}@${e.latest}`).join(',');
   const banner = $('#banner');
-  if (up?.updateAvailable && up.latest && lsGet('dismissedUpdate') !== up.latest) {
+  if (behind.length && lsGet('dismissedUpdate') !== behindKey) {
     banner.hidden = false;
     clear(banner,
-      h('span', {}, `bili_novel_packer 有新版本 ${up.latest}（目前 ${up.current}）。在伺服器執行 scripts/update.sh bilinovel ${up.latest} 更新。`),
-      h('button', { type: 'button', 'aria-label': '關閉提示', onclick: () => { lsSet('dismissedUpdate', up.latest); banner.hidden = true; } }, '×'));
+      h('span', {}, behind.map(([id, e]) =>
+        `${e.name || id} 有新版本 ${e.latest}（目前 ${e.current}）。在伺服器執行 scripts/update.sh ${id} ${e.latest} 更新。`).join('')),
+      h('button', { type: 'button', 'aria-label': '關閉提示', onclick: () => { lsSet('dismissedUpdate', behindKey); banner.hidden = true; updateTopHeight(); } }, '×'));
   } else {
     banner.hidden = true;
   }
@@ -2335,6 +2339,9 @@ function initTransfer() {
 // page shows is converted in the browser (OpenCC twp -> cn, with mainland wording), including server
 // data, while values sent back to the API stay untouched.
 const LANG_ATTRS = ['title', 'placeholder', 'aria-label'];
+// OpenCC maps these two to 缺省 and 接口, which mainland readers do not use
+// for a default value or a user interface.
+const UI_TERMS = [['預設', '默认'], ['介面', '界面']];
 const SKIP_TEXT = new Set(['SCRIPT', 'STYLE', 'TEXTAREA']);
 
 async function applyLang() {
@@ -2342,8 +2349,8 @@ async function applyLang() {
   if (state.lang !== 'cn') return;
   let convert;
   try {
-    const { Converter } = await import('./vendor/opencc-t2cn.js');
-    convert = Converter({ from: 'twp', to: 'cn' });
+    const { ConverterFactory, Locale } = await import('./vendor/opencc-t2cn.js');
+    convert = ConverterFactory([UI_TERMS], Locale.from.twp, Locale.to.cn);
   } catch { return; }
   const text = (node) => {
     if (SKIP_TEXT.has(node.parentNode?.nodeName)) return;

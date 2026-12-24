@@ -158,6 +158,16 @@
   }
   const summary = (a) => ({ current: a.current, latest: a.latest, available: a.available, state: a.state, updatedFrom: a.updatedFrom });
   const filePath = (f) => `${f.variant === 'tw' ? '繁體' : '简体'}/${f.bookTitle}/${f.bookTitle} ${f.volumes.join('、')}.epub`;
+  // ?behind=<engine ids> puts those engines behind their upstream.
+  const behind = (params.get('behind') || '').split(',');
+  const mockUpstream = () => {
+    const engines = {
+      bilinovel: { name: 'bili_novel_packer', repo: 'https://github.com/Montaro2017/bili_novel_packer', current: '1.4.2', latest: '1.4.3', updateAvailable: behind.includes('bilinovel'), checkedAt: iso(now()) },
+      wenku8: { name: 'mojimoon/wenku8', repo: 'https://github.com/mojimoon/wenku8', current: 'a1b2c3d', latest: 'e4f5a6b', updateAvailable: behind.includes('wenku8'), checkedAt: iso(now()) },
+    };
+    const { name, repo, ...first } = engines.bilinovel;
+    return { ...first, engines };
+  };
   const mockHealth = () => Object.fromEntries(Object.keys(LABELS).map((src) => [src, src === down
     ? { ok: false, since: iso(Math.floor(t0 / 86400000) * 86400000), reason: 'HTTP 503 Service Unavailable', checkedAt: iso(t0) }
     : { ok: true, since: null, checkedAt: iso(t0) }]));
@@ -179,7 +189,7 @@
       }
       tickJobs();
       return json({
-        indexes: { bilinovel: index, wenku8: wenkuIndex }, sources: LABELS, health: mockHealth(), upstream: { current: 'a1b2c3d', latest: 'e4f5a6b', updateAvailable: true, checkedAt: iso(now()) }, settings,
+        indexes: { bilinovel: index, wenku8: wenkuIndex }, sources: LABELS, health: mockHealth(), upstream: mockUpstream(), settings,
         counts: { activeJobs: jobs.filter((j) => ['queued', 'running', 'paused'].includes(j.status)).length, followUpdates: [...follows.values()].filter((f) => f.hasUpdate).length },
         bundle, ...(bundle ? { library: libraryState() } : {}),
         ...(params.has('readerport') || params.has('readerurl') ? { readerPort: 8446 } : {}),
