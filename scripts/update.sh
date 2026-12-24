@@ -75,12 +75,18 @@ if [[ "$runtime" == dart ]]; then
   scripts/dart.sh --no-network test
   scripts/third-party-notices.sh
 else
-  python3 - "$manifest" "$ref" <<'PY'
+  # Only the pinned value is replaced, so the file keeps its layout.
+  python3 - "$manifest" "$current" "$ref" <<'PY'
 import json, sys
-path, ref = sys.argv[1], sys.argv[2]
-m = json.load(open(path))
-m["upstream"]["ref"] = ref
-open(path, "w").write(json.dumps(m, indent=2, ensure_ascii=False) + "\n")
+path, current, ref = sys.argv[1:]
+text = open(path, encoding="utf-8").read()
+old = f'"ref": "{current}"'
+if text.count(old) != 1:
+    sys.exit(f"{path}: expected exactly one {old}")
+text = text.replace(old, f'"ref": "{ref}"')
+if json.loads(text)["upstream"]["ref"] != ref:
+    sys.exit(f"{path}: upstream.ref was not the value replaced")
+open(path, "w", encoding="utf-8").write(text)
 PY
 fi
 
