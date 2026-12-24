@@ -80,7 +80,7 @@ Windows 版：
 - 容器以非 root 使用者（`data/` 的擁有者，預設 UID 1000）唯讀執行，只有 `/data` 和 `/tmp` 可寫。
 - Web UI 的 Content-Security-Policy（`lib/web/static_files.dart`）只允許同源的 script、樣式和請求，以及 `data:` 圖片，用來擋住注入的 script：所以不能有 inline script、事件處理屬性或 `style` 屬性，app.js 透過 CSSOM 設定樣式。
 - 同一份程式碼在 Linux 和 Windows 上執行。平台差異只放在引擎 manifest（`command_windows`）、`lib/bundle.dart` 和 `lib/jobs/process_tree.dart`（Windows 沒有 SIGTERM，取消工作時用 `taskkill` 結束整個行程樹）。
-- 伺服器是單一 isolate，共用一條 SQLite 連線，所以一個長時間阻塞的呼叫會讓所有請求停住。這類工作放進子行程或 `Isolate.run`（書庫的繁簡轉換、品質分析、讀取檔案內嵌的封面）。
+- 伺服器是單一 isolate，共用一條 SQLite 連線，所以一個長時間阻塞的呼叫會讓所有請求停住。這類工作放進子行程或 `Isolate.run`（書庫的繁簡轉換、品質分析、讀取檔案內嵌的封面、匯出）。匯出在另一個 isolate 用自己的連線複製資料庫。
 - 書籍側邊面板不縮放、不重排頁面：內容向左移動讓出位置（`web/app.css` 的 `body.has-panel`），書庫封面改為開啟面板而不是在網格內展開，因為展開會拆開整列並縮小封面。
 
 ## 關鍵決策

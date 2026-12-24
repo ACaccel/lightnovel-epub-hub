@@ -144,7 +144,7 @@ void main() {
     });
     // Nothing changes before the user confirms.
     expect(target.follows(), ['丙']);
-    expect(target.transfer.state()['staged'], summary);
+    expect((await target.transfer.state())['staged'], summary);
 
     final result = await target.transfer.apply();
     expect(result['filesAdded'], 1);
@@ -157,7 +157,7 @@ void main() {
     expect(target.job('new'), 6);
     expect(Directory(p.join(target.dir, 'jobs')).listSync(), isEmpty);
     expect(target.imports, 1);
-    final state = target.transfer.state();
+    final state = (await target.transfer.state());
     expect(state['staged'], isNull);
     expect(state['undo'], containsPair('addedFiles', 1));
   });
@@ -180,7 +180,7 @@ void main() {
     expect(target.has('繁體/甲/甲 第1卷.epub'), isFalse);
     expect(Directory(p.join(target.library, '繁體', '甲')).existsSync(), isFalse);
     expect(target.has('繁體/丙/丙 第1卷.epub'), isTrue);
-    expect(target.transfer.state()['undo'], isNull);
+    expect((await target.transfer.state())['undo'], isNull);
     expect(target.imports, 2);
     await expectLater(
       target.transfer.undo(),
@@ -201,7 +201,10 @@ void main() {
         .where((n) => n.endsWith('.epub'))
         .toList();
     expect(names, ['library/繁體/甲/甲 第1卷.epub']);
-    expect(source.transfer.state()['library'], {'count': 1, 'bytes': 4});
+    expect((await source.transfer.state())['library'], {
+      'count': 1,
+      'bytes': 4,
+    });
   });
 
   test('an export without files leaves the library alone', () async {
@@ -251,7 +254,7 @@ void main() {
             .having((e) => e.conflict, 'conflict', false),
       ),
     );
-    expect(target.transfer.state()['staged'], isNull);
+    expect((await target.transfer.state())['staged'], isNull);
     expect(Directory(p.join(target.dir, 'transfer')).listSync(), isEmpty);
   });
 
@@ -324,7 +327,7 @@ void main() {
           target.transfer.stage(_upload(zip)),
           throwsA(isA<TransferException>()),
         );
-        expect(target.transfer.state()['staged'], isNull);
+        expect((await target.transfer.state())['staged'], isNull);
         expect(File(p.join(tmp.path, 'escape.epub')).existsSync(), isFalse);
       });
     }
@@ -352,7 +355,7 @@ void main() {
                 .having((e) => e.conflict, 'conflict', false),
           ),
         );
-        expect(target.transfer.state()['staged'], isNull);
+        expect((await target.transfer.state())['staged'], isNull);
       });
     }
 
@@ -377,7 +380,7 @@ void main() {
       );
       expect(target.follows(), ['丙']);
       expect(target.has('繁體/甲/甲 第1卷.epub'), isFalse);
-      expect(target.transfer.state()['undo'], isNull);
+      expect((await target.transfer.state())['undo'], isNull);
     });
   });
 
@@ -428,7 +431,7 @@ void main() {
       ),
     );
     expect(target.follows(), ['甲']);
-    expect(target.transfer.state()['undo'], isNotNull);
+    expect((await target.transfer.state())['undo'], isNotNull);
   });
 
   test('a failing step after the import still reports it applied', () async {
@@ -461,7 +464,7 @@ void main() {
       ),
     );
     expect(target.follows(), ['丙']);
-    expect(target.transfer.state()['staged'], isNotNull);
+    expect((await target.transfer.state())['staged'], isNotNull);
 
     target.busy = false;
     await target.transfer.apply();
@@ -479,7 +482,7 @@ void main() {
       throwsA(isA<SocketException>()),
     );
     expect(Directory(p.join(target.dir, 'transfer')).listSync(), isEmpty);
-    expect(target.transfer.state()['staged'], isNull);
+    expect((await target.transfer.state())['staged'], isNull);
   });
 
   test('cancel drops the uploaded archive', () async {
@@ -487,15 +490,18 @@ void main() {
       _upload(await source.transfer.export(files: false)),
     );
     target.transfer.cancel();
-    expect(target.transfer.state()['staged'], isNull);
+    expect((await target.transfer.state())['staged'], isNull);
     await expectLater(
       target.transfer.apply(),
       throwsA(isA<TransferException>()),
     );
   });
 
-  test('state reports the current library', () {
+  test('state reports the current library', () async {
     target.file('繁體/丙/丙 第1卷.epub', '12345');
-    expect(target.transfer.state()['library'], {'count': 1, 'bytes': 5});
+    expect((await target.transfer.state())['library'], {
+      'count': 1,
+      'bytes': 5,
+    });
   });
 }

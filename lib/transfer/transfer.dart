@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:path/path.dart' as p;
@@ -99,11 +100,11 @@ class Transfer {
 
   /// What the settings dialog shows: the current library, an archive
   /// waiting for confirmation and whether an import can be undone.
-  Map<String, Object?> state() {
+  Future<Map<String, Object?>> state() async {
     final summary = File(_summaryPath);
     final backup = File(_backupPath);
     return {
-      'library': _libraryStats(),
+      'library': await _libraryStats(),
       'staged': summary.existsSync()
           ? jsonDecode(summary.readAsStringSync())
           : null,
@@ -126,36 +127,79 @@ class Transfer {
       if (f.statSync().modified.isBefore(stale)) f.deleteSync();
     }
     final stamp = DateTime.now().microsecondsSinceEpoch;
-    final snapshot = File(p.join(dir.path, '$stamp.db'));
-    final zipPath = p.join(dir.path, '$stamp.zip');
-    db.execute('VACUUM INTO ?', [snapshot.path]);
+    final snapshot = p.join(dir.path, '$stamp.db');
+    final zip = p.join(dir.path, '$stamp.zip');
+    final source = _databaseFile(db);
+    final from = libraryDir;
+    if (source == null) {
+      // A database without a file has no second connection to copy from.
+      db.execute('VACUUM INTO ?', [snapshot]);
+    }
+    // Copying the database and packing a large library take long enough to
+    // hold up every other request, so both run beside the server, on a
+    // connection of their own.
+    await Isolate.run(
+      () => _writeExport(
+        source: source,
+        snapshot: snapshot,
+        zip: zip,
+        libraryDir: from,
+        files: files,
+        createdAt: nowIso(),
+      ),
+    );
+    return File(zip);
+  }
+
+  /// Snapshots the database at [source] into [snapshot] (already written
+  /// when [source] is null) and packs it into [zip], with the library files
+  /// it records when [files] is set. The snapshot is always removed; the
+  /// archive too when writing it fails.
+  static Future<void> _writeExport({
+    required String? source,
+    required String snapshot,
+    required String zip,
+    required String libraryDir,
+    required bool files,
+    required String createdAt,
+  }) async {
     try {
-      final library = files ? _libraryFiles() : const <String>[];
-      final manifest = {
-        'format': _format,
-        'version': _version,
-        'schema': _userVersion(db),
-        'createdAt': nowIso(),
-        'counts': _counts(db),
-        'files': files
-            ? {
-                'count': library.length,
-                'bytes': library.fold<int>(
-                  0,
-                  (sum, rel) =>
-                      sum + File(p.join(libraryDir, rel)).lengthSync(),
-                ),
-              }
-            : null,
-      };
+      if (source != null) {
+        final live = sqlite3.open(source);
+        try {
+          live.execute('VACUUM INTO ?', [snapshot]);
+        } finally {
+          live.close();
+        }
+      }
+      // Counted from the snapshot, so the manifest describes exactly the
+      // rows the archive holds.
+      final Map<String, Object?> manifest;
+      final List<String> library;
+      final copy = sqlite3.open(snapshot, mode: OpenMode.readOnly);
+      try {
+        library = files
+            ? _existingFiles(libraryDir, _recordedFiles(copy))
+            : const [];
+        manifest = {
+          'format': _format,
+          'version': _version,
+          'schema': _userVersion(copy),
+          'createdAt': createdAt,
+          'counts': _counts(copy),
+          'files': files ? _fileStats(libraryDir, library) : null,
+        };
+      } finally {
+        copy.close();
+      }
       // EPUBs are already compressed; storing keeps large exports fast.
       final encoder = ZipFileEncoder()
-        ..create(zipPath, level: ZipFileEncoder.store);
+        ..create(zip, level: ZipFileEncoder.store);
       try {
         encoder.addArchiveFile(
           ArchiveFile.string(_manifestName, jsonEncode(manifest)),
         );
-        await encoder.addFile(snapshot, _dbName);
+        await encoder.addFile(File(snapshot), _dbName);
         for (final rel in library) {
           await encoder.addFile(
             File(p.join(libraryDir, rel)),
@@ -166,13 +210,11 @@ class Transfer {
         await encoder.close();
       }
     } catch (_) {
-      final zip = File(zipPath);
-      if (zip.existsSync()) zip.deleteSync();
+      _deleteIfExists(zip);
       rethrow;
     } finally {
-      if (snapshot.existsSync()) snapshot.deleteSync();
+      _deleteIfExists(snapshot);
     }
-    return File(zipPath);
   }
 
   /// Saves an uploaded archive and checks it without changing anything;
@@ -619,23 +661,46 @@ class Transfer {
     return rel;
   }
 
-  /// Recorded library files that exist, as native relative paths. A row
-  /// that points outside the library is never exported.
-  List<String> _libraryFiles() => [
-    for (final r in db.select(
+  /// The file behind [d]'s main database, or null for one in memory.
+  static String? _databaseFile(Database d) {
+    final file =
+        d
+                .select('PRAGMA database_list')
+                .firstWhere((r) => r['name'] == 'main')['file']
+            as String?;
+    return file == null || file.isEmpty ? null : file;
+  }
+
+  /// Library files [d] records, as native relative paths. A row that
+  /// points outside the library is never exported.
+  static List<String> _recordedFiles(Database d) => [
+    for (final r in d.select(
       'SELECT DISTINCT file_path FROM downloads ORDER BY file_path',
     ))
-      if (safeLibraryPath(r['file_path'] as String) case final rel?)
-        if (File(p.join(libraryDir, rel)).existsSync()) rel,
+      ?safeLibraryPath(r['file_path'] as String),
   ];
 
-  Map<String, int> _libraryStats() {
-    var count = 0, bytes = 0;
-    for (final rel in _libraryFiles()) {
-      count++;
-      bytes += File(p.join(libraryDir, rel)).lengthSync();
-    }
-    return {'count': count, 'bytes': bytes};
+  /// The ones of [paths] that exist under [libraryDir].
+  static List<String> _existingFiles(String libraryDir, List<String> paths) => [
+    for (final rel in paths)
+      if (File(p.join(libraryDir, rel)).existsSync()) rel,
+  ];
+
+  static Map<String, int> _fileStats(String libraryDir, List<String> paths) => {
+    'count': paths.length,
+    'bytes': paths.fold(
+      0,
+      (sum, rel) => sum + File(p.join(libraryDir, rel)).lengthSync(),
+    ),
+  };
+
+  /// Count and size of the recorded files that exist. Asking the file
+  /// system about every book is slow for a large library or a network
+  /// folder, so it runs beside the server.
+  Future<Map<String, int>> _libraryStats() {
+    final recorded = _recordedFiles(db);
+    final from = libraryDir;
+    return Isolate.run(() => _fileStats(from, _existingFiles(from, recorded)));
   }
 
   /// Removes the folders of [paths] left empty, never the library root or

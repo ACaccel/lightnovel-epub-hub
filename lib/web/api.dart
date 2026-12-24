@@ -194,7 +194,7 @@ class Api {
       ..get('/files/$_id', _file)
       ..get('/files/$_id/cover', _fileCover)
       ..get('/api/export', _export)
-      ..get('/api/import', (Request _) => _json(transfer.state()))
+      ..get('/api/import', (Request _) async => _json(await transfer.state()))
       ..post('/api/import', _stageImport)
       ..delete(
         '/api/import',
