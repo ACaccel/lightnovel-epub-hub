@@ -4,8 +4,12 @@ import 'dart:io';
 
 /// The OpenCC command line tool that [openccConvert] runs. Each program sets
 /// it once at startup from its configuration (`OPENCC_BIN`, read in
-/// lib/config.dart); until then it is the tool on the search path.
-String openccBin = 'opencc';
+/// lib/config.dart). Until then, as in the tests, it is the tool
+/// `OPENCC_BIN` names, else the one on the search path.
+String openccBin = switch (Platform.environment['OPENCC_BIN']) {
+  final bin? when bin.isNotEmpty => bin,
+  _ => 'opencc',
+};
 
 /// Why the OpenCC tool at [bin] cannot be used, or null when it runs. Asked
 /// once at startup: a missing tool would otherwise only show when the first

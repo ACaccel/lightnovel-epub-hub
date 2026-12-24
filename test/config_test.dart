@@ -241,11 +241,16 @@ void main() {
       errorsOf({'OPENCC_BIN': 'tools/opencc'}).single,
       'OPENCC_BIN tools/opencc must be a command name or an absolute path',
     );
-    // The real check, against a tool that is not there.
+    // The real check: the tool the tests run with (the test image has
+    // OpenCC installed; the Windows checks name the bundled copy), then one
+    // that is not there.
+    final installed = Platform.environment['OPENCC_BIN'];
     expect(
-      Config.read(base, warn: warnings.add).openccBin,
-      'opencc',
-      reason: 'the test image has OpenCC installed',
+      Config.read({
+        ...base,
+        'OPENCC_BIN': ?installed,
+      }, warn: warnings.add).openccBin,
+      installed ?? 'opencc',
     );
     expect(
       () => Config.read({...base, 'OPENCC_BIN': p.join(tmp.path, 'no-opencc')}),
