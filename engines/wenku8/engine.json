@@ -4,7 +4,7 @@
   "sources": ["wenku8"],
   "upstream": {
     "repo": "https://github.com/mojimoon/wenku8",
-    "ref": "f772a017eb9dfe248d7393311b58c33f5cef4075",
+    "ref": "e646717d8204e0b1f59035472571ad983552e91b",
     "license": "MIT"
   },
   "runtime": "python",
