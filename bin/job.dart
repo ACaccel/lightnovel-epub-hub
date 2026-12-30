@@ -24,6 +24,9 @@ import 'package:path/path.dart' as p;
 
 Process? _engine;
 
+/// Whether the job failed on this side rather than in the engine.
+var _local = false;
+
 Future<void> main(List<String> args) async {
   final JobSpec spec;
   try {
@@ -47,7 +50,6 @@ Future<void> main(List<String> args) async {
   }
   try {
     await _run(spec);
-    _emit({'type': 'done'});
     await stdout.flush();
     exit(0);
   } catch (e, st) {
@@ -58,6 +60,9 @@ Future<void> main(List<String> args) async {
       // Passed on from the engine, so the server can tell a rate limit from
       // a site that stopped working.
       if (e is EngineException) 'code': ?e.code,
+      // A failure on this side (post-processing, the disk, OpenCC) says
+      // nothing about the site.
+      if (_local || e is FileSystemException) 'local': true,
     });
     await stdout.flush();
     exit(1);
@@ -100,6 +105,9 @@ Future<void> _run(JobSpec spec) async {
           as Map<String, Object?>,
     ),
     spec.engineDir,
+    // The lookup below runs an engine process too; a cancel during it must
+    // not leave that one behind.
+    onStart: (process) => _engine = process,
   );
   final info = await engine.info(spec.bookId);
   final volumes = {for (final v in info.volumes) v.name: v};
@@ -133,6 +141,7 @@ Future<void> _run(JobSpec spec) async {
   void fail(Object e, StackTrace st) {
     if (failure != null) return;
     failure = (e, st);
+    _local = true;
     stderr.writeln('$e\n$st');
     process.kill();
   }

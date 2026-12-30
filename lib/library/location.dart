@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
+import 'download_record.dart';
+
 /// A move the user cannot start; [conflict] marks the ones that may succeed
 /// later (something else is running), the rest need another folder.
 class LibraryMoveException implements Exception {
@@ -14,6 +16,21 @@ class LibraryMoveException implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// The file operations of a move and of its recovery. Tests only: replaced
+/// to inject failures; production code uses the default.
+class LibraryFileOps {
+  const LibraryFileOps();
+
+  Future<void> rename(File from, String to) => from.rename(to);
+  Future<void> copy(File from, String to) => from.copy(to);
+  Future<void> delete(File file) => file.delete();
+  void renameSync(File from, String to) => from.renameSync(to);
+  void deleteSync(File file) => file.deleteSync();
+
+  /// Puts a newly written `library.json` in place.
+  void commit(File written, String path) => written.renameSync(path);
 }
 
 /// Where the library files live.
@@ -38,24 +55,30 @@ class LibraryLocation {
   /// Called when a move ends, moved or not, so held work can resume.
   void Function()? onMoveEnded;
 
+  final LibraryFileOps _ops;
   String _dir;
   _Move? _move;
   String? _error;
 
   /// [db], when given, lets a move that a previous run left half done be
-  /// put back (see [_recover]).
+  /// put back (see [_recover]). [fileOps] is for tests only.
   LibraryLocation(
     this.dataDir, {
     this.configurable = false,
     this.programDir,
     Database? db,
-  }) : _dir = p.join(dataDir, 'library') {
+    LibraryFileOps fileOps = const LibraryFileOps(),
+  }) : _ops = fileOps,
+       _dir = p.join(dataDir, 'library') {
     if (!configurable) return;
     final config = _read();
     _dir = config.dir ?? defaultDir;
     final moving = config.moving;
     if (moving != null && db != null) {
       _recover(db, moving, chosen: config.dir != null);
+    }
+    if (config.leaving case final leaving? when db != null) {
+      _finishLeaving(db, leaving);
     }
   }
 
@@ -73,6 +96,24 @@ class LibraryLocation {
   /// Whether files may be added or removed now.
   bool get ready => available && !moving;
 
+  int _conversions = 0;
+
+  /// True while finished files are being converted to the other script.
+  /// A conversion adds files and rows over seconds, so a move and an import
+  /// wait for it: a move would leave the new file in the old folder, and an
+  /// import would receive rows read from the replaced database.
+  bool get converting => _conversions > 0;
+
+  /// Runs [convert] with [converting] set.
+  Future<T> whileConverting<T>(Future<T> Function() convert) async {
+    _conversions++;
+    try {
+      return await convert();
+    } finally {
+      _conversions--;
+    }
+  }
+
   Map<String, Object?> toJson() => {
     'dir': _dir,
     'defaultDir': defaultDir,
@@ -81,33 +122,42 @@ class LibraryLocation {
     'error': _error,
   };
 
-  /// The chosen folder, and the target of a move that has not finished.
-  ({String? dir, String? moving}) _read() {
+  /// The chosen folder, the target of a move that has not finished, and the
+  /// folder a finished move still has copies to delete from.
+  ({String? dir, String? moving, String? leaving}) _read() {
     String? path(Object? v) =>
         v is String && p.isAbsolute(v) ? p.normalize(v) : null;
     try {
       final json = jsonDecode(File(_configPath).readAsStringSync());
-      if (json is! Map) return (dir: null, moving: null);
-      return (dir: path(json['dir']), moving: path(json['moving']));
+      if (json is! Map) return (dir: null, moving: null, leaving: null);
+      return (
+        dir: path(json['dir']),
+        moving: path(json['moving']),
+        leaving: path(json['leaving']),
+      );
     } on FileSystemException {
-      return (dir: null, moving: null);
+      return (dir: null, moving: null, leaving: null);
     } on FormatException {
       stderr.writeln('ignoring $_configPath: not valid JSON');
-      return (dir: null, moving: null);
+      return (dir: null, moving: null, leaving: null);
     }
   }
 
   /// Writes the chosen folder ([dir] null: none, so the default) and the
-  /// target of a move under way; with neither, the file goes.
-  void _write(String? dir, {String? moving}) {
-    if (dir == null && moving == null) {
+  /// target of a move under way, or the folder a finished move still
+  /// deletes its copied originals from ([leaving]); with none of them, the
+  /// file goes.
+  void _write(String? dir, {String? moving, String? leaving}) {
+    if (dir == null && moving == null && leaving == null) {
       final f = File(_configPath);
       if (f.existsSync()) f.deleteSync();
       return;
     }
     final tmp = File('$_configPath.tmp')
-      ..writeAsStringSync(jsonEncode({'dir': ?dir, 'moving': ?moving}));
-    tmp.renameSync(_configPath);
+      ..writeAsStringSync(
+        jsonEncode({'dir': ?dir, 'moving': ?moving, 'leaving': ?leaving}),
+      );
+    _ops.commit(tmp, _configPath);
   }
 
   /// Puts back the files a move renamed before the program was stopped
@@ -119,13 +169,19 @@ class LibraryLocation {
   void _recover(Database db, String target, {required bool chosen}) {
     var failed = 0;
     final moved = <File>[];
-    for (final rel in _recordedFiles(db)) {
+    for (final rel in recordedLibraryFiles(db)) {
       final here = File(p.join(_dir, rel));
       final there = File(p.join(target, rel));
       try {
+        // What a copy to another drive had written when it was cut short.
+        final part = _partOf(there);
+        if (part.existsSync()) {
+          _ops.deleteSync(part);
+          moved.add(there);
+        }
         if (here.existsSync() || !there.existsSync()) continue;
         here.parent.createSync(recursive: true);
-        there.renameSync(here.path);
+        _ops.renameSync(there, here.path);
         moved.add(there);
       } on FileSystemException catch (e) {
         failed++;
@@ -150,13 +206,6 @@ class LibraryLocation {
     stderr.writeln('library move to $target was interrupted; files put back');
   }
 
-  static List<String> _recordedFiles(Database db) => [
-    for (final r in db.select(
-      'SELECT DISTINCT file_path FROM downloads ORDER BY file_path',
-    ))
-      p.joinAll(p.posix.split(r['file_path'] as String)),
-  ];
-
   /// Checks [target] and starts moving every recorded file there; the move
   /// runs on, reported by [toJson]. Throws [LibraryMoveException] when the
   /// move cannot start. [busy] is true while a download or an import could
@@ -178,6 +227,9 @@ class LibraryLocation {
         conflict: true,
       );
     }
+    if (converting) {
+      throw const LibraryMoveException('書庫正在轉換字形，請等它完成後再搬移', conflict: true);
+    }
     final to = _validTarget(target.trim());
     if (!available) {
       throw const LibraryMoveException('目前的書庫位置無法使用，請先接上它所在的磁碟');
@@ -186,7 +238,7 @@ class LibraryLocation {
     _probeWritable(to);
     final List<_Step> plan;
     try {
-      plan = _plan(_recordedFiles(db), to);
+      plan = _plan(recordedLibraryFiles(db), to);
     } on LibraryMoveException {
       if (created) _removeIfEmpty(to);
       rethrow;
@@ -290,6 +342,9 @@ class LibraryLocation {
     return steps;
   }
 
+  /// Where a copy of [dest] is written until it is complete.
+  static File _partOf(File dest) => File('${dest.path}.part');
+
   static bool _sameBytes(File a, File b) {
     if (a.lengthSync() != b.lengthSync()) return false;
     final ra = a.openSync(), rb = b.openSync();
@@ -328,17 +383,26 @@ class LibraryLocation {
         if (!step.reuse && !step.renamed) {
           step.dest.parent.createSync(recursive: true);
           try {
-            await step.from.rename(step.dest.path);
+            await _ops.rename(step.from, step.dest.path);
             step.renamed = true;
           } on FileSystemException {
-            await step.from.copy(step.dest.path);
+            // Under another name until it is whole: a copy cut short by a
+            // crash must not pass for the file at the next attempt, where
+            // it would count as a different file of the same name.
+            final part = _partOf(step.dest);
+            await _ops.copy(step.from, part.path);
+            await _ops.rename(part, step.dest.path);
           }
           done.add(step);
         }
         move.done++;
       }
       current = null;
-      _write(move.to);
+      // Copies to another drive leave their originals to delete. The old
+      // folder is noted until that is done, so a stop in between does not
+      // leave a second copy of the library there for good.
+      final copied = steps.any((s) => !s.renamed);
+      _write(move.to, leaving: copied ? from : null);
       _dir = move.to;
     } catch (e) {
       await _rollBack(steps, done, current, move);
@@ -353,16 +417,53 @@ class LibraryLocation {
       _end();
       return;
     }
+    var left = false;
     for (final step in steps) {
       if (step.renamed) continue;
       try {
-        if (step.from.existsSync()) step.from.deleteSync();
+        if (step.from.existsSync()) _ops.deleteSync(step.from);
       } on FileSystemException catch (e) {
+        left = true;
         stderr.writeln('cannot delete the old copy ${step.from.path}: $e');
       }
     }
     _pruneParents([for (final s in steps) s.from], from);
+    // With an original left behind the mark stays: the next start tries again.
+    if (!left) _clearLeaving();
     _end();
+  }
+
+  void _clearLeaving() {
+    try {
+      if (_read().leaving != null) _write(_dir);
+    } on FileSystemException catch (e) {
+      // The next start looks again; what it finds is already deleted.
+      stderr.writeln('cannot clear the finished move from $_configPath: $e');
+    }
+  }
+
+  /// Deletes the originals a finished move to another drive had not deleted
+  /// yet when the program was stopped: a recorded file still at [old] whose
+  /// copy here has the same bytes.
+  void _finishLeaving(Database db, String old) {
+    final deleted = <File>[];
+    var left = false;
+    for (final rel in recordedLibraryFiles(db)) {
+      final here = File(p.join(_dir, rel));
+      final there = File(p.join(old, rel));
+      try {
+        if (!there.existsSync() || !here.existsSync()) continue;
+        // Compared in full: the copy here is all that remains afterwards.
+        if (!_sameBytes(here, there)) continue;
+        _ops.deleteSync(there);
+        deleted.add(there);
+      } on FileSystemException catch (e) {
+        left = true;
+        stderr.writeln('cannot delete the old copy ${there.path}: $e');
+      }
+    }
+    _pruneParents(deleted, old);
+    if (!left) _clearLeaving();
   }
 
   void _end() {
@@ -384,7 +485,9 @@ class LibraryLocation {
         !done.contains(failed) &&
         failed.from.existsSync()) {
       try {
-        if (failed.dest.existsSync()) failed.dest.deleteSync();
+        final part = _partOf(failed.dest);
+        if (part.existsSync()) _ops.deleteSync(part);
+        if (failed.dest.existsSync()) _ops.deleteSync(failed.dest);
       } on FileSystemException catch (e) {
         stderr.writeln(
           'cannot remove the partial copy ${failed.dest.path}: $e',
@@ -394,9 +497,9 @@ class LibraryLocation {
     for (final step in done.reversed) {
       try {
         if (step.renamed) {
-          await step.dest.rename(step.from.path);
+          await _ops.rename(step.dest, step.from.path);
         } else if (step.dest.existsSync()) {
-          await step.dest.delete();
+          await _ops.delete(step.dest);
         }
       } on FileSystemException catch (e) {
         stderr.writeln('cannot put back ${step.dest.path}: $e');

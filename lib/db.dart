@@ -9,7 +9,6 @@ import 'package:sqlite3/sqlite3.dart';
 Database openAppDatabase(String path) {
   final db = sqlite3.open(path);
   db.execute('PRAGMA journal_mode = WAL');
-  db.execute('PRAGMA foreign_keys = ON');
   migrate(db);
   return db;
 }

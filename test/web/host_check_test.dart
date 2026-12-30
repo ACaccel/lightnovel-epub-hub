@@ -12,7 +12,7 @@ void main() {
       '[::1]',
       '[::1]:8445',
     ]) {
-      expect(isLoopbackHost(host), isTrue, reason: host);
+      expect(isAllowedHost(host, const {}), isTrue, reason: host);
     }
     for (final host in [
       null,
@@ -28,7 +28,7 @@ void main() {
       '127.0.0.1:8445:1',
       'localhost evil.example',
     ]) {
-      expect(isLoopbackHost(host), isFalse, reason: '$host');
+      expect(isAllowedHost(host, const {}), isFalse, reason: '$host');
     }
   });
 

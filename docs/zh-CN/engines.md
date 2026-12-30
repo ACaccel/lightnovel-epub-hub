@@ -67,7 +67,10 @@ engines/<id>/
 {"id": "5", "title": "…", "author": "…", "status": "…", "tags": [], "publisher": "…",
  "description": "…", "updated": "2026-11-25", "words": "123456", "blocked": false, "coverUrl": "…"}
 {"id": "6", "missing": true}
+{"id": "7", "error": "…"}
 ```
+
+单个书号读取失败时输出 `error` 行，服务器会再探测一次；一个书号都没有输出就结束，视为整次调用失败。
 
 ### `inspect <spec.json>`（选用）
 
@@ -115,7 +118,7 @@ engines/<id>/
 | `warning` | `message`，选用 `missingImages` |
 | `error` | `message`，选用 `code`（见[错误](#错误)） |
 
-其他 stdout 与 stderr 的内容都保留为任务日志。只有每个要求的卷都生成了 `output`，才能以 0 结束。
+其他 stdout 与 stderr 的内容都保留为任务日志。只有每个要求的卷都生成了 `output`，才能以 0 结束。超过 30 分钟没有任何输出时，服务器会结束下载并记为失败，所以长时间的步骤（下载图片、等待请求频率限制）也要定时输出一行日志。
 
 暂停或重新启动的任务再次运行时，`outDir` 不变，所以引擎可以把缓存放在那里（它也是引擎的工作目录）。引擎启动前会先删除上一次留下的 EPUB；任务完成后，`outDir` 里除了顶层的 `*.log` 文件以外都会删除。
 

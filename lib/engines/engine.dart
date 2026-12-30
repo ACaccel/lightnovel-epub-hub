@@ -84,11 +84,16 @@ class EngineClient {
   /// longest wait), so this is well beyond a working engine.
   final Duration idleTimeout;
 
+  /// Told of every engine process as it starts, so the caller can end the
+  /// one that is running when it is stopped itself.
+  final void Function(Process process)? onStart;
+
   EngineClient(
     this.manifest,
     this.dir, {
     this.infoTimeout = const Duration(minutes: 2),
     this.idleTimeout = const Duration(minutes: 10),
+    this.onStart,
     bool? windows,
   }) : windows = windows ?? Platform.isWindows;
 
@@ -273,12 +278,14 @@ class EngineClient {
   ) async {
     final argv = command(subcommand, args);
     try {
-      return await Process.start(
+      final process = await Process.start(
         argv.first,
         argv.skip(1).toList(),
         workingDirectory: workingDirectory,
         environment: environment,
       );
+      onStart?.call(process);
+      return process;
     } on ProcessException catch (e) {
       throw EngineException('cannot start ${manifest.id}: ${e.message}');
     }

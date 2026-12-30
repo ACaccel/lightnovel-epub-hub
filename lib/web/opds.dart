@@ -18,7 +18,7 @@ const _opdsNs = 'http://opds-spec.org/2010/catalog';
 /// Files per feed of recent downloads.
 const _recentLimit = 50;
 
-/// Reads a library listing; see `Api.libraryBooks`.
+/// Reads a library listing; see `LibraryListing.books`.
 typedef LibraryListing = Future<List<LibraryBook>> Function({bool traditional});
 
 /// A file with the book folder it is in.

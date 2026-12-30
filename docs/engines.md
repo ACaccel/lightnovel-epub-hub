@@ -67,7 +67,10 @@ engines/<id>/
 {"id": "5", "title": "…", "author": "…", "status": "…", "tags": [], "publisher": "…",
  "description": "…", "updated": "2026-11-25", "words": "123456", "blocked": false, "coverUrl": "…"}
 {"id": "6", "missing": true}
+{"id": "7", "error": "…"}
 ```
+
+單一書號讀取失敗時輸出 `error` 行，伺服器會再探測一次；一個書號都沒有輸出就結束，視為整次呼叫失敗。
 
 ### `inspect <spec.json>`（選用）
 
@@ -115,7 +118,7 @@ engines/<id>/
 | `warning` | `message`，選用 `missingImages` |
 | `error` | `message`，選用 `code`（見[錯誤](#錯誤)） |
 
-其他 stdout 與 stderr 的內容都保留為工作紀錄。只有每個要求的卷都產生了 `output`，才能以 0 結束。
+其他 stdout 與 stderr 的內容都保留為工作紀錄。只有每個要求的卷都產生了 `output`，才能以 0 結束。超過 30 分鐘沒有任何輸出時，伺服器會結束下載並記為失敗，所以長時間的步驟（下載圖片、等待請求頻率限制）也要定時輸出一行紀錄。
 
 暫停或重新啟動的工作再次執行時，`outDir` 不變，所以引擎可以把快取放在那裡（它也是引擎的工作目錄）。引擎啟動前會先刪除上一次留下的 EPUB；工作完成後，`outDir` 裡除了最上層的 `*.log` 檔案以外都會刪除。
 

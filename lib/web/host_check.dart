@@ -19,10 +19,6 @@ String? _hostOf(String? header) {
   return _hostHeader.firstMatch(header.toLowerCase())?.group(1);
 }
 
-/// Whether [host], a request's `Host` header, names this computer's
-/// loopback address.
-bool isLoopbackHost(String? host) => _loopbackNames.contains(_hostOf(host));
-
 /// Whether [host], a request's `Host` header, is a loopback name or one of
 /// [allowed] (lower case, as [parseAllowedHosts] returns them).
 bool isAllowedHost(String? host, Set<String> allowed) {

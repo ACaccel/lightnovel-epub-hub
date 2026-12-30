@@ -29,6 +29,11 @@ const String _emptyName = 'untitled';
 /// it into a path never drops a level.
 String safeFileName(String name, {String fallback = _emptyName}) {
   var result = _trim(name.replaceAll(_unsafeChars, '_'));
+  if (result.isEmpty) return fallback;
+  // Before the cut, so the added character counts towards the limit.
+  if (_reservedName.hasMatch(result.split('.').first.trimRight())) {
+    result = '_$result';
+  }
   if (utf8.encode(result).length > maxSafeNameBytes) {
     final ext = _extension.firstMatch(result)?.group(0) ?? '';
     final base = truncateUtf8(
@@ -37,9 +42,7 @@ String safeFileName(String name, {String fallback = _emptyName}) {
     );
     result = _trim(base) + ext;
   }
-  if (result.isEmpty) return fallback;
-  final stem = result.split('.').first.trimRight();
-  return _reservedName.hasMatch(stem) ? '_$result' : result;
+  return result.isEmpty ? fallback : result;
 }
 
 /// The longest start of [s] that fits in [maxBytes] of UTF-8, cut on a code

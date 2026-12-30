@@ -5,14 +5,16 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
+import '../catalog/web_novel.dart';
 import '../db.dart';
 import '../engines/protocol.dart';
 import '../epub/quality.dart';
+import '../library/download_record.dart';
 import '../library/location.dart';
 import '../library/placement.dart';
-import '../library/quality_backfill.dart';
 import '../sources/sources.dart';
 import 'job_protocol.dart';
+import 'job_status.dart';
 import 'process_tree.dart';
 
 /// How to start the job process: the compiled `job` executable in production,
@@ -97,6 +99,11 @@ class JobRunner {
   /// or that [canStart] holds.
   final Duration heldRetry;
 
+  /// How long a download may print nothing before it counts as hung. Well
+  /// beyond the longest silence of a working engine (a rate-limit wait of a
+  /// few minutes); a job ended by it can be retried.
+  final Duration downloadIdleTimeout;
+
   /// Whether jobs may start now. The server holds the queue while an import
   /// replaces the database and job directories under it.
   bool Function() canStart = _always;
@@ -114,6 +121,7 @@ class JobRunner {
     this.onFinished,
     LibraryLocation? library,
     this.heldRetry = const Duration(seconds: 30),
+    this.downloadIdleTimeout = const Duration(minutes: 30),
   }) : library = library ?? LibraryLocation(dataDir);
 
   static bool _always() => true;
@@ -206,6 +214,9 @@ class JobRunner {
   void _stop(_Running running, _Stop stop) {
     // A cancel wins over a pause that has not taken effect yet.
     if (running.stop == _Stop.cancel) return;
+    // So does a pause the user asked for over the queue stopping: the job
+    // must not run again by itself once the queue goes on.
+    if (running.stop == _Stop.pause && stop == _Stop.requeue) return;
     running.stop = stop;
     if (running.process case final process?) killTree(process);
   }
@@ -295,7 +306,7 @@ class JobRunner {
 
   bool hasPendingForBook(String source, int bookId) => db.select(
     'SELECT 1 FROM jobs WHERE source = ? AND book_id = ? '
-    "AND status IN ('queued','running','paused')",
+    "AND status IN ${JobStatus.activeSql}",
     [source, bookId],
   ).isNotEmpty;
 
@@ -317,7 +328,7 @@ class JobRunner {
   /// Deletes a finished job record and its work directory.
   bool delete(int id) {
     final rows = db.select(
-      "DELETE FROM jobs WHERE id = ? AND status IN ('done','failed','cancelled') "
+      "DELETE FROM jobs WHERE id = ? AND status IN ${JobStatus.finishedSql} "
       'RETURNING id',
       [id],
     );
@@ -332,7 +343,7 @@ class JobRunner {
   int clearFinished(Set<String> statuses) {
     final ids = db
         .select(
-          "SELECT id, status FROM jobs WHERE status IN ('done','failed','cancelled')",
+          "SELECT id, status FROM jobs WHERE status IN ${JobStatus.finishedSql}",
         )
         .where((r) => statuses.contains(r['status']))
         .map((r) => r['id'] as int)
@@ -344,9 +355,7 @@ class JobRunner {
   /// many.
   int cancelAll() {
     final ids = db
-        .select(
-          "SELECT id FROM jobs WHERE status IN ('queued','running','paused')",
-        )
+        .select("SELECT id FROM jobs WHERE status IN ${JobStatus.activeSql}")
         .map((r) => r['id'] as int)
         .toList();
     return ids.where(cancel).length;
@@ -512,15 +521,35 @@ class JobRunner {
               missingImages += event['count'] as int? ?? 0;
             case 'error':
               final reported = EngineException.fromJson(event);
-              error = reported?.message;
-              errorCode = reported?.code;
+              if (event['local'] == true) {
+                failure = reported?.message;
+              } else {
+                error = reported?.message;
+                errorCode = reported?.code;
+              }
           }
         }
+
+        // A download that prints nothing for this long hangs: nothing else
+        // would end it, and its source's queue would wait behind it.
+        Timer? idle;
+        void alive() {
+          idle?.cancel();
+          idle = Timer(downloadIdleTimeout, () {
+            failure ??=
+                '下載超過 ${downloadIdleTimeout.inMinutes} 分鐘沒有任何輸出，已停止；可以重試';
+            jobLog.writeln('no output for $downloadIdleTimeout: ended');
+            killTree(process);
+          });
+        }
+
+        alive();
 
         final stdoutDone = process.stdout
             .transform(const Utf8Decoder(allowMalformed: true))
             .transform(const LineSplitter())
             .forEach((line) {
+              alive();
               if (!line.startsWith(eventPrefix)) {
                 jobLog.writeln(line);
                 return;
@@ -541,7 +570,10 @@ class JobRunner {
             });
         final stderrDone = process.stderr
             .transform(const Utf8Decoder(allowMalformed: true))
-            .forEach(jobLog.write);
+            .forEach((text) {
+              alive();
+              jobLog.write(text);
+            });
         try {
           // Waiting on all three at once keeps an error of either stream
           // from going unhandled while the process still runs.
@@ -555,6 +587,7 @@ class JobRunner {
             error = '下載行程異常結束（exit $exitCode）';
           }
         } finally {
+          idle?.cancel();
           running.process = null;
         }
       }
@@ -729,43 +762,31 @@ class JobRunner {
     final target = File(p.join(libraryDir, path));
     target.parent.createSync(recursive: true);
     _move(File(event['staged'] as String), target);
-    db.execute('BEGIN');
-    try {
-      // A re-download of the same file replaces the old records.
-      db.execute('DELETE FROM downloads WHERE file_path = ?', [path]);
-      for (final v in volumes) {
-        db.execute(
-          'INSERT INTO downloads (source, book_id, book_title, volume_name, volume_key, '
-          'chapter_count, variant, merged, file_path, file_size, job_id, created_at, '
-          'editions, edition_inferred, sources, images, missing_images) '
-          'VALUES (?, ?, (SELECT book_title FROM jobs WHERE id = ?), '
-          '?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-          [
-            spec.source,
-            spec.bookId,
-            jobId,
-            v['name'],
-            v['key'],
-            v['chapterCount'],
-            variant,
-            merged ? 1 : 0,
-            path,
-            target.lengthSync(),
-            jobId,
-            nowIso(),
-            editionCodes,
-            stored.inferred ? 1 : 0,
-            encodeSources(quality?.sources ?? const []),
-            quality?.images,
-            quality?.missingImages,
-          ],
-        );
-      }
-      db.execute('COMMIT');
-    } catch (_) {
-      db.execute('ROLLBACK');
-      rethrow;
-    }
+    final bookTitle =
+        db.select('SELECT book_title FROM jobs WHERE id = ?', [
+              jobId,
+            ]).first['book_title']
+            as String;
+    // A re-download of the same file replaces the old records.
+    replaceDownloadRecords(db, path, target.lengthSync(), [
+      for (final v in volumes)
+        DownloadRecord(
+          source: spec.source,
+          bookId: spec.bookId,
+          bookTitle: bookTitle,
+          volumeName: v['name'] as String,
+          volumeKey: v['key'] as String,
+          chapterCount: v['chapterCount'] as int,
+          variant: variant,
+          merged: merged,
+          jobId: jobId,
+          editions: editionCodes,
+          editionInferred: stored.inferred,
+          sources: encodeSources(quality?.sources ?? const []),
+          images: quality?.images,
+          missingImages: quality?.missingImages,
+        ),
+    ]);
     return quality?.missingImages ?? 0;
   }
 
@@ -790,7 +811,7 @@ class JobRunner {
       final id = int.tryParse(p.basename(dir.path));
       if (id == null) continue;
       final active = db.select(
-        "SELECT 1 FROM jobs WHERE id = ? AND status IN ('queued','running','paused')",
+        "SELECT 1 FROM jobs WHERE id = ? AND status IN ${JobStatus.activeSql}",
         [id],
       );
       if (active.isEmpty && dir.statSync().modified.isBefore(cutoff)) {

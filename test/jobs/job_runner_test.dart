@@ -17,7 +17,8 @@ const _noJobProcess = JobCommand('no-job-process');
 
 /// Job stand-in. `emit <event> <spec>` reports the event, `copy <to> <spec>`
 /// keeps the spec it was given; both then report the job done. `hang <spec>`
-/// never ends.
+/// never ends, nor does `silent <spec>`, which prints nothing. `chatty <spec>`
+/// prints for 4 s, on stderr for a wenku8 job and on stdout for others.
 const _jobProgram = r'''
 import 'dart:convert';
 import 'dart:io';
@@ -26,6 +27,16 @@ Future<void> main(List<String> args) async {
   if (args[0] == 'hang') {
     stdout.add(utf8.encode('@@BNS-EVENT {"type":"total","chapters":5,"bookTitle":"书"}\n'));
     await Future<void>.delayed(const Duration(hours: 1));
+  } else if (args[0] == 'silent') {
+    await Future<void>.delayed(const Duration(hours: 1));
+  } else if (args[0] == 'chatty') {
+    final spec = jsonDecode(File(args.last).readAsStringSync()) as Map;
+    final sink = spec['source'] == 'wenku8' ? stderr : stdout;
+    for (var i = 0; i < 16; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      sink.add(utf8.encode('still working\n'));
+      await sink.flush();
+    }
   } else if (args[0] == 'emit') {
     stdout.add(utf8.encode('@@BNS-EVENT ${args[1]}\n'));
   } else {
@@ -414,6 +425,34 @@ void main() {
       expect(queueOrder(), [first, second]);
     });
 
+    for (final (name, stop) in <(String, void Function(JobRunner))>[
+      ('the queue pauses', (r) => r.pauseQueue()),
+      ('the server shuts down', (r) => r.shutdown()),
+    ]) {
+      test('a pause holds when $name before the job ends', () async {
+        runner = hanging();
+        final id = addJob('queued', ['v1']);
+        runner.start();
+        await until(() => job(id)['progress_total'] == 5);
+        expect(runner.pause(id), isTrue);
+        stop(runner);
+        await until(() => !runner.busy);
+        expect(job(id)['status'], 'paused');
+      });
+
+      test('a cancel holds over a pause when $name', () async {
+        runner = hanging();
+        final id = addJob('queued', ['v1']);
+        runner.start();
+        await until(() => job(id)['progress_total'] == 5);
+        expect(runner.pause(id), isTrue);
+        expect(runner.cancel(id), isTrue);
+        stop(runner);
+        await until(() => !runner.busy);
+        expect(job(id)['status'], 'cancelled');
+      });
+    }
+
     test('resumeQueue leaves jobs paused one by one', () {
       final id = addJob('queued', ['v1']);
       runner.pauseQueue();
@@ -535,6 +574,101 @@ void main() {
     await run({'type': 'label', 'label': 'v1'});
     expect(reports.last, isNull);
   });
+
+  group('a download that prints nothing', () {
+    // Generous next to the start of a job process and its 250 ms interval.
+    const limit = Duration(seconds: 3);
+    final reports = <EngineException?>[];
+    setUp(reports.clear);
+
+    JobRunner watching(String mode) => JobRunner(
+      db,
+      dataDir: dataDir.path,
+      command: JobCommand(jobProgram.first, [...jobProgram.skip(1), mode]),
+      engineDir: (_) => dataDir.path,
+      onFinished: (_, error) => reports.add(error),
+      downloadIdleTimeout: limit,
+    );
+
+    Future<void> ended(int id) async {
+      for (var i = 0; i < 600 && job(id)['finished_at'] == null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+      expect(job(id)['finished_at'], isNotNull);
+    }
+
+    test('is ended, without blaming the site, and the queue goes on', () async {
+      runner = watching('silent');
+      final hung = addJob('queued', ['v1']);
+      // Nothing left to fetch, so it finishes without a process.
+      final next = addJob('queued', ['v1']);
+      addDownload(next, 'v1');
+      runner.start();
+      await ended(next);
+      expect(job(hung)['status'], 'failed');
+      expect(job(hung)['message'], contains('沒有任何輸出'));
+      expect(job(next)['status'], 'done');
+      // Only the finished job reports on the source.
+      expect(reports, [null]);
+    });
+
+    test('output on either stream keeps a slow download alive', () async {
+      runner = watching('chatty');
+      final onStdout = addJob('queued', ['v1']);
+      final onStderr = addJob('queued', ['v1']);
+      db.execute("UPDATE jobs SET source = 'wenku8' WHERE id = ?", [onStderr]);
+      runner.start();
+      await ended(onStdout);
+      await ended(onStderr);
+      expect(job(onStdout)['status'], 'done', reason: 'stdout');
+      expect(job(onStderr)['status'], 'done', reason: 'stderr');
+    });
+  });
+
+  test(
+    'a failure the job calls local does not count against the source',
+    () async {
+      final reports = <EngineException?>[];
+      Future<Row> run(Map<String, Object?> event) async {
+        runner = JobRunner(
+          db,
+          dataDir: dataDir.path,
+          command: JobCommand(jobProgram.first, [
+            ...jobProgram.skip(1),
+            'emit',
+            jsonEncode(event),
+          ]),
+          engineDir: (_) => dataDir.path,
+          onFinished: (_, error) => reports.add(error),
+        );
+        final id = runner.enqueue(
+          const NewJob(
+            source: 'bilinovel',
+            bookId: 1,
+            bookTitle: '书',
+            volumes: ['v1'],
+            merge: false,
+            traditional: true,
+          ),
+        );
+        await waitFor(() => job(id)['finished_at'] != null && !runner.busy);
+        return job(id);
+      }
+
+      final local = await run({
+        'type': 'error',
+        'message': '磁碟已滿',
+        'local': true,
+      });
+      expect(local['status'], 'failed');
+      expect(local['message'], '磁碟已滿');
+      expect(reports, isEmpty);
+
+      final remote = await run({'type': 'error', 'message': '找不到這本書'});
+      expect(remote['status'], 'failed');
+      expect(reports.single!.message, '找不到這本書');
+    },
+  );
 
   test('holds the queue while canStart says no', () async {
     final id = addJob('queued', ['v1']);

@@ -30,13 +30,21 @@ import '../support/dart_program.dart';
 
 /// Engine stand-in: `info <id>` prints `info-<id>.json` from its directory
 /// and fails for any other id, as a real engine does for a missing book.
+/// While a file `hold` is in its directory it writes `asked` and waits.
 const _engineProgram = r'''
 import 'dart:convert';
 import 'dart:io';
 
-void main(List<String> args) {
+Future<void> main(List<String> args) async {
   if (args.length == 2 && args[0] == 'info') {
     final dir = Platform.environment['ENGINE_DIR']!;
+    if (File('$dir/hold').existsSync()) {
+      File('$dir/asked').createSync();
+      // Bounded, so a failed test leaves no engine behind.
+      for (var i = 0; i < 1000 && File('$dir/hold').existsSync(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    }
     final f = File('$dir/info-${args[1]}.json');
     if (f.existsSync()) {
       stdout.add(f.readAsBytesSync());
@@ -1269,6 +1277,76 @@ void main() {
       expect((await staging).statusCode, 400);
     });
 
+    test('a job is refused when an import starts during its lookup', () async {
+      writeInfo(101, _info(101, '书', ['第1卷']));
+      final hold = File(p.join(engineDir.path, 'hold'))..createSync();
+      final creating = call(
+        'POST',
+        '/api/jobs',
+        body: {
+          'bookId': 101,
+          'volumes': ['第1卷'],
+        },
+      );
+      final asked = File(p.join(engineDir.path, 'asked'));
+      for (var i = 0; i < 500 && !asked.existsSync(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(asked.existsSync(), isTrue);
+      final upload = StreamController<List<int>>();
+      final staging = api.handler(
+        Request(
+          'POST',
+          Uri.parse('http://localhost/api/import'),
+          body: upload.stream,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(api.transfer.working, isTrue);
+      hold.deleteSync();
+
+      final res = await creating;
+      expect(res.statusCode, 409);
+      expect(await res.readAsString(), contains('匯入'));
+      expect(db.select('SELECT * FROM jobs'), isEmpty);
+
+      upload.add(utf8.encode('not a zip'));
+      await upload.close();
+      expect((await staging).statusCode, 400);
+    });
+
+    test('no file is converted while an import runs', () async {
+      final id = addDownload(
+        path: '简体/书/书 第1卷.epub',
+        variant: 'original',
+        bytes: _epub(),
+      );
+      final upload = StreamController<List<int>>();
+      final staging = api.handler(
+        Request(
+          'POST',
+          Uri.parse('http://localhost/api/import'),
+          body: upload.stream,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      final e = await json(
+        'POST',
+        '/api/library/convert',
+        body: {
+          'ids': [id],
+          'variant': 'tw',
+        },
+        status: 409,
+      );
+      expect(e['error'], contains('匯入'));
+      expect(db.select('SELECT * FROM downloads'), hasLength(1));
+
+      upload.add(utf8.encode('not a zip'));
+      await upload.close();
+      expect((await staging).statusCode, 400);
+    });
+
     test('refusals are answered with the reason', () async {
       expect(
         (await json(
@@ -1907,6 +1985,51 @@ void main() {
       );
     });
 
+    test('an export with files waits for a move to end', () async {
+      addDownload();
+      library.moveTo(p.join(tmp.path, 'books'), db: db, busy: () => false);
+      final refused = await call('GET', '/api/export?files=1');
+      expect(refused.statusCode, 409);
+      expect(await refused.readAsString(), contains('搬移'));
+      final data = await call('GET', '/api/export');
+      expect(data.statusCode, 200);
+      await data.read().drain<void>();
+      while (library.moving) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+    });
+
+    test('the library is not moved while files are converted', () async {
+      final id = addDownload(
+        path: '简体/书/书 第1卷.epub',
+        variant: 'original',
+        bytes: _epub(),
+      );
+      final converting = json(
+        'POST',
+        '/api/library/convert',
+        body: {
+          'ids': [id],
+          'variant': 'tw',
+        },
+      );
+      var finished = false;
+      unawaited(converting.whenComplete(() => finished = true));
+      while (!library.converting && !finished) {
+        await Future<void>.delayed(const Duration(milliseconds: 1));
+      }
+      expect(library.converting, isTrue);
+      final e = await json(
+        'POST',
+        '/api/library/location',
+        body: {'dir': p.join(tmp.path, 'books')},
+        status: 409,
+      );
+      expect(e['error'], contains('轉換'));
+      expect((await converting)['created'], 1);
+      expect(library.converting, isFalse);
+    });
+
     test('refuses a relative folder', () async {
       final r = await json(
         'POST',
@@ -1949,6 +2072,10 @@ void main() {
       final s = await json('GET', '/api/status');
       expect((s['library'] as Map)['available'], false);
       await json('DELETE', '/api/library/$id', status: 409);
+      await json('GET', '/api/export?files=1', status: 409);
+      final data = await call('GET', '/api/export');
+      expect(data.statusCode, 200);
+      await data.read().drain<void>();
       expect(
         db.select('SELECT 1 FROM downloads WHERE id = ?', [id]),
         hasLength(1),

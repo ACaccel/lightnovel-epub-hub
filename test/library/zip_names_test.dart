@@ -49,4 +49,17 @@ void main() {
       expect(bytes(n), lessThanOrEqualTo(200));
     }
   });
+
+  test('a folder cut at its separator leaves no empty segment', () {
+    // A file this long leaves 7 to 9 bytes for the folder: '繁體/' and no
+    // whole character of the book's folder.
+    for (final length in [230, 231, 232]) {
+      final path = '繁體/書名/${'a' * (length - 5)}.epub';
+      final name = zipEntryNames([path])[path]!;
+      expect(name, isNot(contains('//')), reason: '$length');
+      expect(name, startsWith('繁體/'));
+      expect(name, endsWith('.epub'));
+      expect(bytes(name), lessThanOrEqualTo(maxZipEntryBytes));
+    }
+  });
 }

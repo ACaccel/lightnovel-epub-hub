@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -330,5 +331,35 @@ void main() {
     expect(jsonDecode(config.readAsStringSync()), {'moving': to});
     await settle(l);
     expect(jsonDecode(config.readAsStringSync()), {'dir': to});
+  });
+
+  test('a move waits for running conversions to end', () async {
+    final location = chosen();
+    record(location.dir, '繁體/甲/a.epub');
+    final to = p.join(tmp.path, 'books');
+    final first = Completer<void>(), second = Completer<void>();
+    final one = location.whileConverting(() => first.future);
+    final two = location.whileConverting(() => second.future);
+    void refused() => expect(
+      () => location.moveTo(to, db: db, busy: () => false),
+      throwsA(
+        isA<LibraryMoveException>()
+            .having((e) => e.conflict, 'conflict', true)
+            .having((e) => e.message, 'message', contains('轉換')),
+      ),
+    );
+
+    refused();
+    first.complete();
+    await one;
+    refused();
+    // A failed conversion releases the library too.
+    second.completeError(StateError('broken'));
+    await expectLater(two, throwsStateError);
+    expect(location.converting, isFalse);
+
+    location.moveTo(to, db: db, busy: () => false);
+    await settle(location);
+    expect(location.dir, to);
   });
 }

@@ -28,7 +28,10 @@ Map<String, String> zipEntryNames(
         .map((f) => _bytes(p.posix.basename(f)))
         .reduce((a, b) => a > b ? a : b);
     final room = maxBytes - longest - 1;
-    final dir = folder == '.' ? '' : _shorten(folder, room);
+    // A cut right after a separator would leave an empty folder name.
+    final dir = folder == '.'
+        ? ''
+        : _shorten(folder, room).replaceAll(RegExp(r'[/. ]+$'), '');
     for (final file in files) {
       final base = p.posix.basename(file);
       final name = dir.isEmpty

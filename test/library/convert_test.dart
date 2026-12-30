@@ -151,6 +151,11 @@ void main() {
     stale.setLastModifiedSync(DateTime.now().subtract(const Duration(days: 1)));
     final fresh = File(p.join(folder.path, 'b.epub.part'))
       ..writeAsStringSync('x');
+    final numbered = File(p.join(folder.path, 'd.epub.3.part'))
+      ..writeAsStringSync('x');
+    numbered.setLastModifiedSync(
+      DateTime.now().subtract(const Duration(days: 1)),
+    );
     final book = File(p.join(folder.path, 'c.epub'))..writeAsStringSync('x');
 
     await convertLibraryFiles(
@@ -162,7 +167,118 @@ void main() {
     );
 
     expect(stale.existsSync(), isFalse);
+    expect(numbered.existsSync(), isFalse);
     expect(fresh.existsSync(), isTrue);
     expect(book.existsSync(), isTrue);
+  });
+
+  const simplified = '简体/龙与勇者/龙与勇者 第1卷.epub';
+  const traditional = '繁體/龍與勇者/龍與勇者 第1卷.epub';
+
+  void addSimplified() {
+    File(p.join(library.path, simplified))
+      ..parent.createSync(recursive: true)
+      ..writeAsBytesSync(_epub('龙与勇者', '这是一个关于龙的故事。'));
+    db.execute(
+      'INSERT INTO downloads (source, book_id, book_title, volume_name, '
+      'volume_key, chapter_count, variant, file_path, created_at, editions) '
+      "VALUES ('bilinovel', 1, '龙与勇者', '第1卷', 'k1', 3, 'original', ?, ?, "
+      "'tw')",
+      [simplified, nowIso()],
+    );
+  }
+
+  Future<int> convert() => convertLibraryFiles(
+    db,
+    library.path,
+    [simplified],
+    Script.traditional,
+    sourceLabel: (s) => s,
+  );
+
+  test('keeps a file that took the name during the conversion', () async {
+    addSimplified();
+    var finished = false;
+    final conversion = convert().whenComplete(() => finished = true);
+    // The folder appears once the name was chosen, right before the
+    // conversion itself, which takes far longer than one poll.
+    final folder = Directory(p.join(library.path, p.dirname(traditional)));
+    while (!folder.existsSync() && !finished) {
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+    }
+    expect(finished, isFalse, reason: 'too late to take the name');
+    File(p.join(library.path, traditional)).writeAsStringSync('other source');
+    db.execute(
+      'INSERT INTO downloads (source, book_id, book_title, volume_name, '
+      'volume_key, chapter_count, variant, file_path, created_at, editions) '
+      "VALUES ('wenku8', 2, '龍與勇者', '第1卷', 'w1', 3, 'tw', ?, ?, 'tw')",
+      [traditional, nowIso()],
+    );
+
+    expect(await conversion, 1);
+    const labelled = '繁體/龍與勇者/龍與勇者 第1卷［台版・bilinovel］.epub';
+    expect(
+      File(p.join(library.path, traditional)).readAsStringSync(),
+      'other source',
+    );
+    expect(File(p.join(library.path, labelled)).existsSync(), isTrue);
+    expect(
+      {
+        for (final r in db.select(
+          "SELECT source, file_path FROM downloads WHERE variant = 'tw'",
+        ))
+          r['source']: r['file_path'],
+      },
+      {'wenku8': traditional, 'bilinovel': labelled},
+    );
+  });
+
+  test('publishes nothing when the source was replaced meanwhile', () async {
+    addSimplified();
+    var finished = false;
+    final conversion = convert().whenComplete(() => finished = true);
+    final folder = Directory(p.join(library.path, p.dirname(traditional)));
+    while (!folder.existsSync() && !finished) {
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+    }
+    expect(finished, isFalse, reason: 'too late to replace the source');
+    // What a download of the same volume does: new records for the path.
+    final source =
+        db
+                .select(
+                  "SELECT file_path FROM downloads WHERE variant = 'original'",
+                )
+                .first['file_path']
+            as String;
+    db.execute('DELETE FROM downloads WHERE file_path = ?', [source]);
+    db.execute(
+      'INSERT INTO downloads (source, book_id, book_title, volume_name, '
+      'volume_key, chapter_count, variant, file_path, created_at, editions) '
+      "VALUES ('bilinovel', 1, '龙与勇者', '第1卷', 'k2', 4, 'original', ?, ?, '')",
+      [source, nowIso()],
+    );
+
+    expect(await conversion, 0);
+    expect(db.select("SELECT 1 FROM downloads WHERE variant = 'tw'"), isEmpty);
+    expect(folder.existsSync(), isFalse);
+  });
+
+  test('concurrent conversions of one file leave one copy', () async {
+    addSimplified();
+
+    // Several at once, so that their writes overlap.
+    final results = await Future.wait([for (var i = 0; i < 6; i++) convert()]);
+    expect(results, everyElement(1));
+
+    final folder = Directory(p.join(library.path, p.dirname(traditional)));
+    expect(folder.listSync().map((f) => p.basename(f.path)), [
+      p.basename(traditional),
+    ]);
+    expect(
+      db
+          .select("SELECT file_path FROM downloads WHERE variant = 'tw'")
+          .single['file_path'],
+      traditional,
+    );
   });
 }

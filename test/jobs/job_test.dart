@@ -215,7 +215,6 @@ void main() {
       {'name': 'v1', 'key': 'k1', 'chapterCount': 2},
     ]);
     expect(File(first['staged'] as String).existsSync(), isTrue);
-    expect(events.last, {'type': 'done'});
   });
 
   test('relays the engine error event with its code', () async {
@@ -249,12 +248,16 @@ void main() {
     final (code, events, _) = await runJob('broken');
     expect(code, 1);
     expect(errorOf(events), contains('不是有效的 EPUB'));
+    // Says nothing about the site, unlike an engine's own failure.
+    expect(events.lastWhere((e) => e['type'] == 'error')['local'], isTrue);
     expect(events.where((e) => e['type'] == 'file'), isEmpty);
   });
 
   test('a requested volume without output fails the job', () async {
     final (code, events, _) = await runJob('short');
     expect(code, 1);
+    // The engine's failure, so it counts against the source.
+    expect(events.last, isNot(contains('local')));
     expect(errorOf(events), '下載引擎沒有產生這些分卷：v2');
     // The volume that did arrive still reaches the library.
     expect(events.where((e) => e['type'] == 'file'), hasLength(1));

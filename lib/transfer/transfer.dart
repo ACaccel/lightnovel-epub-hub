@@ -7,7 +7,9 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../db.dart';
+import '../library/download_record.dart';
 import '../library/location.dart';
+import '../update/app_update.dart';
 
 /// Identifies an export archive; [_version] changes only when the archive
 /// layout does, not with the database schema.
@@ -179,7 +181,7 @@ class Transfer {
       final copy = sqlite3.open(snapshot, mode: OpenMode.readOnly);
       try {
         library = files
-            ? _existingFiles(libraryDir, _recordedFiles(copy))
+            ? _existingFiles(libraryDir, recordedLibraryFiles(copy))
             : const [];
         manifest = {
           'format': _format,
@@ -296,6 +298,11 @@ class Transfer {
         _removeLibraryFiles(added.added);
         rethrow;
       }
+      // The list of the previous import goes first: after a crash between
+      // these steps, an undo that finds no list leaves a few extra files,
+      // while one that finds the old list would delete files the restored
+      // database records.
+      _deleteIfExists(_addedPath);
       File(backup).renameSync(_backupPath);
       File(_addedPath).writeAsStringSync(jsonEncode(added.added));
       _clearJobDirs();
@@ -413,6 +420,9 @@ class Transfer {
     }
     if (library.moving) {
       throw const TransferException('書庫正在搬移，請等它完成後再試', conflict: true);
+    }
+    if (library.converting) {
+      throw const TransferException('書庫正在轉換字形，請等它完成後再試', conflict: true);
     }
     if (!library.available) {
       throw const TransferException('書庫位置無法使用，請先接上它所在的磁碟', conflict: true);
@@ -599,6 +609,7 @@ class Transfer {
       ];
       db.execute('BEGIN IMMEDIATE');
       try {
+        final own = _installationRows();
         for (final table in tables) {
           db.execute('DELETE FROM main."$table"');
           if (!srcTables.contains(table)) continue;
@@ -620,6 +631,7 @@ class Transfer {
             'INSERT INTO main.sqlite_sequence SELECT * FROM src.sqlite_sequence',
           );
         }
+        _restoreInstallationRows(own);
         db.execute('COMMIT');
       } catch (_) {
         db.execute('ROLLBACK');
@@ -627,6 +639,32 @@ class Transfer {
       }
     } finally {
       db.execute('DETACH DATABASE src');
+    }
+  }
+
+  static final _installationKeys = [
+    for (final _ in AppUpdater.installationKeys) '?',
+  ].join(', ');
+
+  /// This installation's values of [AppUpdater.installationKeys], read
+  /// before the rows are replaced.
+  Map<String, String> _installationRows() => {
+    for (final r in db.select(
+      'SELECT key, value FROM main.kv WHERE key IN ($_installationKeys)',
+      AppUpdater.installationKeys,
+    ))
+      r['key'] as String: r['value'] as String,
+  };
+
+  /// Puts [own] back in place of whatever the other database held under
+  /// those keys.
+  void _restoreInstallationRows(Map<String, String> own) {
+    db.execute(
+      'DELETE FROM main.kv WHERE key IN ($_installationKeys)',
+      AppUpdater.installationKeys,
+    );
+    for (final MapEntry(:key, :value) in own.entries) {
+      kvSet(db, key, value);
     }
   }
 
@@ -673,13 +711,6 @@ class Transfer {
 
   /// Library files [d] records, as native relative paths. A row that
   /// points outside the library is never exported.
-  static List<String> _recordedFiles(Database d) => [
-    for (final r in d.select(
-      'SELECT DISTINCT file_path FROM downloads ORDER BY file_path',
-    ))
-      ?safeLibraryPath(r['file_path'] as String),
-  ];
-
   /// The ones of [paths] that exist under [libraryDir].
   static List<String> _existingFiles(String libraryDir, List<String> paths) => [
     for (final rel in paths)
@@ -698,7 +729,7 @@ class Transfer {
   /// system about every book is slow for a large library or a network
   /// folder, so it runs beside the server.
   Future<Map<String, int>> _libraryStats() {
-    final recorded = _recordedFiles(db);
+    final recorded = recordedLibraryFiles(db);
     final from = libraryDir;
     return Isolate.run(() => _fileStats(from, _existingFiles(from, recorded)));
   }
@@ -738,19 +769,4 @@ class Transfer {
       'links': count('work_links') + count('volume_links'),
     };
   }
-}
-
-/// [rel], a library path as stored in the database (`/`-separated), as a
-/// native relative path; null when it is not a plain relative path to an
-/// EPUB inside the library.
-String? safeLibraryPath(String rel) {
-  final parts = p.posix.split(rel);
-  final safe =
-      rel.isNotEmpty &&
-      !p.posix.isAbsolute(rel) &&
-      !rel.contains('\\') &&
-      !rel.contains(':') &&
-      parts.every((s) => s.isNotEmpty && s != '.' && s != '..') &&
-      rel.toLowerCase().endsWith('.epub');
-  return safe ? p.joinAll(parts) : null;
 }

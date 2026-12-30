@@ -21,13 +21,13 @@ import '../engines/engine.dart';
 import '../engines/protocol.dart';
 import '../epub/cover.dart';
 import '../epub/image_type.dart';
-import '../epub/quality.dart';
 import '../follow/follow_checker.dart';
 import '../health/source_health.dart';
 import '../jobs/job_runner.dart';
+import '../jobs/job_status.dart';
 import '../library/convert.dart';
 import '../library/folder_names.dart';
-import '../library/library_book.dart';
+import '../library/library_listing.dart';
 import '../library/location.dart';
 import '../library/zip_names.dart';
 import '../probe/probe_service.dart';
@@ -84,6 +84,14 @@ class Api {
   /// states it; without it the UI can only show the port.
   final String? readerUrl;
   final DisplayText display;
+
+  /// The library listing and its files, shared with the reader catalog.
+  late final LibraryListing listing = LibraryListing(
+    db,
+    display: display,
+    libraryDir: () => runner.libraryDir,
+    sourceLabel: (source) => sources[source]?.label ?? source,
+  );
 
   /// Fetches covers from the sites.
   final http.Client _http;
@@ -249,7 +257,7 @@ class Api {
     final activeJobs = db
         .select(
           'SELECT COUNT(*) c FROM jobs '
-          "WHERE status IN ('queued','running','paused')",
+          "WHERE status IN ${JobStatus.activeSql}",
         )
         .first['c'];
     final followUpdates = db
@@ -912,6 +920,9 @@ class Api {
     }
     var title = _stringOf(body['bookTitle']);
     if (title == null || title.isEmpty) title = info?.title ?? '書號 $bookId';
+    // Again, with nothing awaited before the row is written: the lookup
+    // above takes up to minutes, and an import may have started since.
+    if (_importRunning() case final refused?) return refused;
     final id = runner.enqueue(
       NewJob(
         source: source,
@@ -929,11 +940,11 @@ class Api {
 
   Future<Response> _listJobs(Request _) async {
     final active = db.select(
-      "SELECT * FROM jobs WHERE status IN ('running','queued','paused') "
+      "SELECT * FROM jobs WHERE status IN ${JobStatus.activeSql} "
       "ORDER BY status = 'running' DESC, queue_pos, id",
     );
     final finished = db.select(
-      "SELECT * FROM jobs WHERE status NOT IN ('running','queued','paused') "
+      "SELECT * FROM jobs WHERE status NOT IN ${JobStatus.activeSql} "
       'ORDER BY id DESC LIMIT 50',
     );
     final rows = [...active, ...finished];
@@ -1052,82 +1063,8 @@ class Api {
   // ---- library ----
 
   Future<Response> _library(Request _) async => _json({
-    'books': [for (final b in await libraryBooks()) b.toJson()],
+    'books': [for (final b in await listing.books()) b.toJson()],
   });
-
-  /// The library as one entry per book folder, newest files first. Names
-  /// read from the sites are shown in Traditional script unless
-  /// [traditional] is false, which keeps them as the sites wrote them
-  /// (Simplified) for the 简体 library.
-  Future<List<LibraryBook>> libraryBooks({bool traditional = true}) async {
-    final rows = db.select(
-      'SELECT MIN(id) id, source, book_id, book_title, file_path, variant, '
-      'merged, file_size, MAX(created_at) created_at, MAX(editions) editions, '
-      'MAX(edition_inferred) edition_inferred, MAX(sources) sources, MAX(images) images, '
-      'MAX(missing_images) missing_images, '
-      "GROUP_CONCAT(volume_name, '\u0001') volumes "
-      'FROM downloads GROUP BY file_path ORDER BY created_at DESC',
-    );
-    // Books removed from the site index have no author; they still list.
-    final authors = {
-      for (final r in db.select(
-        'SELECT source, id, author FROM books WHERE (source, id) IN '
-        '(SELECT DISTINCT source, book_id FROM downloads)',
-      ))
-        '${r['source']}:${r['id']}': r['author'] as String,
-    };
-    final tw = traditional
-        ? await display.lookup([
-            ...authors.values,
-            for (final r in rows) ...[
-              r['book_title'] as String?,
-              ...(r['volumes'] as String).split('\u0001'),
-            ],
-          ])
-        : (String s) => s;
-    // One entry per book folder of a script root: volumes of one work
-    // downloaded from different sources share it.
-    final books = <String, LibraryBook>{};
-    for (final r in rows) {
-      final path = r['file_path'] as String;
-      final source = r['source'] as String;
-      final parts = p.posix.split(path);
-      final key = p.posix.joinAll(parts.take(parts.length - 1));
-      final ref = '$source:${r['book_id']}';
-      final book = books.putIfAbsent(
-        key,
-        () => LibraryBook(
-          key: key,
-          script: r['variant'] as String,
-          source: source,
-          bookId: r['book_id'] as int,
-          bookTitle: bookFolderOf(path),
-          refs: [],
-          author: _tw(tw, authors[ref]),
-          files: [],
-        ),
-      );
-      if (!book.refs.contains(ref)) book.refs.add(ref);
-      book.files.add(
-        LibraryFile(
-          id: r['id'] as int,
-          source: source,
-          sourceLabel: sources[source]?.label ?? source,
-          volumes: [
-            for (final v in (r['volumes'] as String).split('\u0001')) tw(v),
-          ],
-          variant: r['variant'] as String,
-          merged: r['merged'] == 1,
-          size: r['file_size'] as int,
-          createdAt: r['created_at'] as String,
-          quality: _qualityJson(r),
-          name: p.posix.basenameWithoutExtension(path),
-          path: path,
-        ),
-      );
-    }
-    return books.values.toList();
-  }
 
   /// Quality of the newest analysed single-volume file of each volume; a
   /// merged file's numbers cover the whole book, so they are left out.
@@ -1141,40 +1078,12 @@ class Api {
       'ORDER BY created_at DESC, id DESC',
       [source, bookId],
     )) {
-      result.putIfAbsent(r['volume_name'] as String, () => _qualityJson(r)!);
+      result.putIfAbsent(
+        r['volume_name'] as String,
+        () => LibraryListing.downloadQualityJson(r)!,
+      );
     }
     return result;
-  }
-
-  /// Null when the file has not been analysed yet.
-  static Map<String, Object?>? _qualityJson(Row r) {
-    if (r['images'] == null) return null;
-    return {
-      'editions': [
-        for (final e in parseEditions(r['editions'] as String)) e.code,
-      ],
-      // Inferred from a fan translator's credit, not named by the file.
-      'editionInferred': r['edition_inferred'] == 1,
-      'sources': decodeSources(r['sources'] as String?),
-      'images': r['images'],
-      'missingImages': r['missing_images'] ?? 0,
-    };
-  }
-
-  /// The library file at [rel], a stored path, or null when the path leads
-  /// out of the library folder. Imports refuse such rows; this keeps one
-  /// that got into the database another way from reaching other files.
-  File? _libraryFile(String rel) {
-    final root = p.normalize(p.absolute(runner.libraryDir));
-    final path = p.normalize(p.join(root, rel));
-    return p.isWithin(root, path) ? File(path) : null;
-  }
-
-  String? _downloadPath(int id) {
-    final rows = db.select('SELECT file_path FROM downloads WHERE id = ?', [
-      id,
-    ]);
-    return rows.isEmpty ? null : rows.first['file_path'] as String;
   }
 
   /// Deleting or converting while the files move, or while their drive is
@@ -1207,7 +1116,7 @@ class Api {
 
   Response _deleteDownload(Request _, String id) {
     if (_libraryNotReady() case final refused?) return refused;
-    final rel = _downloadPath(int.parse(id));
+    final rel = listing.pathOf(int.parse(id));
     if (rel == null) return _error(404, '找不到這個檔案');
     _removeDownload(rel);
     return _json({'ok': true});
@@ -1219,7 +1128,7 @@ class Api {
     if (ids.isEmpty) return _error(400, '請選擇要刪除的檔案');
     var deleted = 0;
     for (final id in ids) {
-      final rel = _downloadPath(id);
+      final rel = listing.pathOf(id);
       if (rel == null) continue;
       _removeDownload(rel);
       deleted++;
@@ -1234,18 +1143,24 @@ class Api {
     final ids = _ids(body['ids']);
     final script = Script.fromVariant('${body['variant']}');
     if (ids.isEmpty || script == null) return _error(400, '請選擇要轉換的檔案');
+    // Checked after the body was read, with nothing awaited before the
+    // conversion is marked as running.
+    if (_libraryNotReady() case final refused?) return refused;
+    if (transfer.working) return _error(409, '正在匯入資料，請等它完成後再轉換');
     try {
-      final created = await convertLibraryFiles(
-        db,
-        runner.libraryDir,
-        [
-          for (final id in ids)
-            if (_downloadPath(id) case final rel?
-                when _libraryFile(rel) != null)
-              rel,
-        ],
-        script,
-        sourceLabel: (s) => sources[s]?.label ?? s,
+      final created = await runner.library.whileConverting(
+        () => convertLibraryFiles(
+          db,
+          runner.libraryDir,
+          [
+            for (final id in ids)
+              if (listing.pathOf(id) case final rel?
+                  when listing.file(rel) != null)
+                rel,
+          ],
+          script,
+          sourceLabel: (s) => sources[s]?.label ?? s,
+        ),
       );
       return _json({'created': created});
     } catch (e) {
@@ -1254,7 +1169,7 @@ class Api {
   }
 
   void _removeDownload(String rel) {
-    if (_libraryFile(rel) case final file?) {
+    if (listing.file(rel) case final file?) {
       if (file.existsSync()) file.deleteSync();
       final dir = file.parent;
       if (dir.existsSync() && dir.listSync().isEmpty) dir.deleteSync();
@@ -1267,8 +1182,8 @@ class Api {
   Future<Response> _zipDownloads(Request req) async {
     final ids = _ids((req.url.queryParameters['ids'] ?? '').split(','));
     final paths = {
-      for (final id in ids) ?_downloadPath(id),
-    }.where((rel) => _libraryFile(rel)?.existsSync() ?? false).toList();
+      for (final id in ids) ?listing.pathOf(id),
+    }.where((rel) => listing.file(rel)?.existsSync() ?? false).toList();
     if (paths.isEmpty) return _error(404, '找不到選取的檔案');
     final tmpDir = Directory(p.join(dataDir, 'cache', 'zip'))
       ..createSync(recursive: true);
@@ -1286,7 +1201,7 @@ class Api {
     final names = zipEntryNames(paths);
     try {
       for (final rel in paths) {
-        await encoder.addFile(_libraryFile(rel)!, names[rel]);
+        await encoder.addFile(listing.file(rel)!, names[rel]);
       }
     } finally {
       await encoder.close();
@@ -1317,6 +1232,10 @@ class Api {
 
   Future<Response> _export(Request req) async {
     final files = req.url.queryParameters['files'] == '1';
+    // Files that cannot be read now would be left out without a word.
+    if (files) {
+      if (_libraryNotReady() case final refused?) return refused;
+    }
     final zip = await transfer.export(files: files);
     final day = DateTime.now().toIso8601String().substring(0, 10);
     final kind = files ? '書庫' : '資料';
@@ -1357,8 +1276,8 @@ class Api {
   }
 
   Response _file(Request _, String id) {
-    final rel = _downloadPath(int.parse(id));
-    final file = rel == null ? null : _libraryFile(rel);
+    final rel = listing.pathOf(int.parse(id));
+    final file = rel == null ? null : listing.file(rel);
     if (file == null || !file.existsSync()) return _error(404, '找不到這個檔案');
     final name = p.posix.basename(rel!);
     return Response.ok(
@@ -1381,7 +1300,7 @@ class Api {
     );
     if (rows.isEmpty) return _error(404, '找不到這個檔案');
     final row = rows.first;
-    final path = _libraryFile(row['file_path'] as String)?.path;
+    final path = listing.file(row['file_path'] as String)?.path;
     // Reading the archive directory of a large file takes a moment; keep it
     // off the isolate that serves every other request.
     final bytes = path != null && File(path).existsSync()

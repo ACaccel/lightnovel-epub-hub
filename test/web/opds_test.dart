@@ -45,7 +45,7 @@ LibraryBook _book(
   files: files,
 );
 
-/// What `Api.libraryBooks` returns; [traditional] says which names it gives.
+/// What `LibraryListing.books` returns; [traditional] says which names it gives.
 List<LibraryBook> _library({required bool traditional}) => [
   _book(
     '繁體/魔法禁書目錄',

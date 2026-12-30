@@ -26,6 +26,7 @@ import 'package:lightnovel_epub_hub/update/app_update.dart';
 import 'package:lightnovel_epub_hub/update/upstream_check.dart';
 import 'package:lightnovel_epub_hub/web/api.dart';
 import 'package:lightnovel_epub_hub/web/host_check.dart';
+import 'package:lightnovel_epub_hub/web/main_handler.dart';
 import 'package:lightnovel_epub_hub/web/opds.dart';
 import 'package:lightnovel_epub_hub/web/reader_port.dart' as reader_port;
 import 'package:lightnovel_epub_hub/web/static_files.dart';
@@ -241,7 +242,7 @@ Future<void> main(List<String> args) async {
     for (final s in engines.sources)
       if (sources[s] != null) s: sources[s]!.label,
   };
-  final opds = Opds(library: api.libraryBooks, sourceLabels: sourceLabels);
+  final opds = Opds(library: api.listing.books, sourceLabels: sourceLabels);
   // The main port has no login, so in every build it answers only to the
   // names it is meant to be reached by: the loopback ones and those the
   // deployment lists (its tailnet name). A website that rebinds its own name
@@ -250,11 +251,11 @@ Future<void> main(List<String> args) async {
       .addMiddleware(_errorBoundary)
       .addMiddleware(allowedHostsOnly(config.allowedHosts))
       .addHandler(
-        Cascade()
-            .add(api.handler)
-            .add(opds.handler)
-            .add(webUiHandler(config.webDir))
-            .handler,
+        mainHandler(
+          api: api.handler,
+          catalog: opds.handler,
+          webUi: webUiHandler(config.webDir),
+        ),
       );
   final server = await shelf_io.serve(handler, config.host, config.port);
   server.autoCompress = true;
@@ -271,7 +272,7 @@ Future<void> main(List<String> args) async {
           .addHandler(
             reader_port.readerPort(
               catalog: Opds(
-                library: api.libraryBooks,
+                library: api.listing.books,
                 sourceLabels: sourceLabels,
                 siteCovers: false,
               ).handler,

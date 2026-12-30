@@ -1,8 +1,8 @@
 import 'package:sqlite3/sqlite3.dart';
 
+import '../catalog/web_novel.dart';
 import '../engines/protocol.dart';
 import '../epub/quality.dart';
-import '../library/quality_backfill.dart';
 
 /// Below this many characters a sampled text page is flagged as short
 /// (truncated or withdrawn text).

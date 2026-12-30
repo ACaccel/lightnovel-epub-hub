@@ -421,5 +421,43 @@ void main() {
       // Seen from the other side too.
       expect(findMatches(db, 'wenku8', 9)['bilinovel']!.book.id, 1);
     });
+
+    test('a manually linked book takes no automatic match', () {
+      book('bilinovel', 1, '甲', '作者');
+      book('wenku8', 2, '甲', '作者');
+      book('bilinovel', 3, '别名', '别人');
+      setWorkLink(
+        db,
+        (source: 'wenku8', id: 2),
+        (source: 'bilinovel', id: 3),
+        linked: true,
+      );
+      expect(findMatches(db, 'bilinovel', 1), isEmpty);
+      expect(findMatches(db, 'wenku8', 2)['bilinovel']!.book.id, 3);
+      expect(findMatches(db, 'bilinovel', 3)['wenku8']!.book.id, 2);
+    });
+
+    test('an unlink toward a source holds for all of its books', () {
+      book('bilinovel', 1, '甲', '作者');
+      book('bilinovel', 9, '别名', '别人');
+      book('wenku8', 2, '甲', '作者');
+      setWorkLink(
+        db,
+        (source: 'wenku8', id: 2),
+        (source: 'bilinovel', id: 9),
+        linked: false,
+      );
+      expect(findMatches(db, 'bilinovel', 1), isEmpty);
+      expect(findMatches(db, 'wenku8', 2), isEmpty);
+    });
+
+    test('a book paired by work key is not matched by author too', () {
+      book('wenku8', 2, '魔法之夜', '甲');
+      book('bilinovel', 1, '魔法之夜小说', '甲');
+      book('bilinovel', 3, '魔法之夜', '乙');
+      expect(findMatches(db, 'wenku8', 2)['bilinovel']!.book.id, 3);
+      expect(findMatches(db, 'bilinovel', 3)['wenku8']!.book.id, 2);
+      expect(findMatches(db, 'bilinovel', 1), isEmpty);
+    });
   });
 }

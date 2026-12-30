@@ -425,4 +425,31 @@ void main() {
     expect(reg.forSource('s')!.manifest.id, 'a');
     expect(reg.forSource('t')!.manifest.id, 'b');
   });
+
+  test(
+    'onStart is told of the process of every streamed or info call',
+    () async {
+      final d = engineDir('a', manifest('a', ['x']));
+      final started = <Process>[];
+      final client = EngineClient(
+        EngineRegistry.load(dir.path).require('x').manifest,
+        d.path,
+        onStart: started.add,
+      );
+
+      await client.info(1);
+      expect(started, hasLength(1));
+      await client.probe(5, 6).toList();
+      expect(started, hasLength(2));
+      // The stand-in ends inspect with an error; the process started anyway.
+      await expectLater(
+        client.inspect(1, ['第一卷']).toList(),
+        throwsA(isA<EngineException>()),
+      );
+      expect(started, hasLength(3));
+      for (final process in started) {
+        await process.exitCode;
+      }
+    },
+  );
 }

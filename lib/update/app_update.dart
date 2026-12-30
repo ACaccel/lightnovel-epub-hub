@@ -156,6 +156,13 @@ class AppUpdater {
   static const _kvCheckedAt = 'appUpdate.checkedAt';
   static const _kvFrom = 'appUpdate.from';
   static const _kvResume = 'appUpdate.resume';
+
+  /// The `kv` keys that describe this installation's own update, not the
+  /// user's data: an import keeps them as they are here. The release an
+  /// export recorded carries the address and checksum of the zip to
+  /// install, so taking it over would let a crafted export choose what the
+  /// update button downloads and runs.
+  static const installationKeys = [_kvLatest, _kvCheckedAt, _kvFrom, _kvResume];
   static const _timedOut = '下載更新逾時，請稍後再試';
 
   AppUpdater(

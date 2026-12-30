@@ -264,7 +264,6 @@ void main() {
       final db = openAppDatabase(p.join(dir.path, 'app.db'));
       addTearDown(db.close);
       expect(db.select('PRAGMA journal_mode').single.columnAt(0), 'wal');
-      expect(db.select('PRAGMA foreign_keys').single.columnAt(0), 1);
       final tables = {
         for (final r in db.select(
           "SELECT name FROM sqlite_master WHERE type = 'table'",

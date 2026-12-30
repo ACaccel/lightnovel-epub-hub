@@ -1,12 +1,16 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive_io.dart';
 import 'package:lightnovel_epub_hub/db.dart';
 import 'package:lightnovel_epub_hub/transfer/transfer.dart';
+import 'package:lightnovel_epub_hub/update/app_update.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
+
+import '../support/permissions.dart';
 
 /// A data directory with its own database, as one installation has.
 class _Site {
@@ -503,5 +507,132 @@ void main() {
       'count': 1,
       'bytes': 5,
     });
+  });
+
+  group('the update state belongs to the installation', () {
+    const own = ['appUpdate.latest', 'appUpdate.checkedAt'];
+    const absent = ['appUpdate.from', 'appUpdate.resume'];
+
+    setUp(() {
+      expect([...own, ...absent], unorderedEquals(AppUpdater.installationKeys));
+      for (final key in AppUpdater.installationKeys) {
+        kvSet(source.db, key, 'crafted $key');
+      }
+      kvSet(source.db, 'appUpdate.auto', 'false');
+      kvSet(source.db, 'other', 'imported');
+      for (final key in own) {
+        kvSet(target.db, key, 'own $key');
+      }
+      kvSet(target.db, 'appUpdate.auto', 'true');
+    });
+
+    Future<void> importSource() async {
+      await target.transfer.stage(
+        _upload(await source.transfer.export(files: false)),
+      );
+      await target.transfer.apply();
+    }
+
+    test('an import keeps it and takes over everything else', () async {
+      await importSource();
+      for (final key in own) {
+        expect(kvGet(target.db, key), 'own $key');
+      }
+      for (final key in absent) {
+        expect(kvGet(target.db, key), isNull, reason: key);
+      }
+      expect(kvGet(target.db, 'appUpdate.auto'), 'false');
+      expect(kvGet(target.db, 'other'), 'imported');
+    });
+
+    test('undo keeps what it is now, not what was saved', () async {
+      await importSource();
+      // Changed by this installation after the import.
+      kvSet(target.db, 'appUpdate.latest', 'newer');
+      kvDelete(target.db, 'appUpdate.checkedAt');
+      kvSet(target.db, 'appUpdate.from', '0.1.0');
+
+      await target.transfer.undo();
+      expect(kvGet(target.db, 'appUpdate.latest'), 'newer');
+      expect(kvGet(target.db, 'appUpdate.checkedAt'), isNull);
+      expect(kvGet(target.db, 'appUpdate.from'), '0.1.0');
+      expect(kvGet(target.db, 'appUpdate.resume'), isNull);
+      expect(kvGet(target.db, 'appUpdate.auto'), 'true');
+      expect(kvGet(target.db, 'other'), isNull);
+    });
+  });
+
+  group('after a second import', () {
+    const first = '繁體/甲/甲 第1卷.epub';
+    const second = '繁體/乙/乙 第1卷.epub';
+
+    Future<void> import(String rel) async {
+      final from = _Site(p.join(tmp.path, 'from-${p.basename(rel)}'));
+      addTearDown(from.db.close);
+      // Each export also records what the earlier import brought, as a
+      // database that went on from it would.
+      if (rel == second) from.file(first, 'first');
+      from.file(rel, rel);
+      await target.transfer.stage(
+        _upload(await from.transfer.export(files: true)),
+      );
+      await target.transfer.apply();
+    }
+
+    test('undo removes only the files that one added', () async {
+      await import(first);
+      await import(second);
+      final result = await target.transfer.undo();
+      expect(result['filesRemoved'], 1);
+      expect(target.has(first), isTrue);
+      expect(target.has(second), isFalse);
+    });
+
+    test('undo never goes by the list of the first, even if the second could '
+        'not overwrite it', () async {
+      await import(first);
+      // Stands for a failure between saving the backup and writing the
+      // new list: the old list cannot be written over.
+      final list = p.join(target.dir, 'transfer', 'imported-files.json');
+      expect(Process.runSync('chmod', ['444', list]).exitCode, 0);
+      try {
+        await import(second);
+      } on FileSystemException {
+        // Where the import fails on the list, undo must still be safe.
+      }
+      await target.transfer.undo();
+      expect(target.has(first), isTrue);
+    }, skip: Platform.isWindows ? 'uses chmod' : permissionTestSkip);
+  });
+
+  test('a conversion holds apply and undo back until it ends', () async {
+    source.follow(1, '甲');
+    target.follow(3, '丙');
+    await target.transfer.stage(
+      _upload(await source.transfer.export(files: false)),
+    );
+    final refused = throwsA(
+      isA<TransferException>().having((e) => e.conflict, 'conflict', true),
+    );
+
+    Future<void> whileConverting(Future<void> Function() check) async {
+      final done = Completer<void>();
+      final conversion = target.transfer.library.whileConverting(
+        () => done.future,
+      );
+      await check();
+      done.complete();
+      await conversion;
+    }
+
+    await whileConverting(() => expectLater(target.transfer.apply(), refused));
+    expect(target.follows(), ['丙']);
+    await target.transfer.apply();
+    expect(target.follows(), ['甲']);
+
+    await whileConverting(() => expectLater(target.transfer.undo(), refused));
+    expect(target.follows(), ['甲']);
+    await target.transfer.undo();
+    expect(target.follows(), ['丙']);
   });
 }

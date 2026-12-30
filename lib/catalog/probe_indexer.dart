@@ -97,6 +97,11 @@ class ProbeIndexer implements SourceIndexer {
     while (true) {
       final to = id + batchSize - 1;
       final entries = await _retryErrors(await probe(id, to).toList());
+      // An engine that reports no id at all says nothing about where the
+      // catalog ends; going on would walk the ids without end.
+      if (entries.isEmpty) {
+        throw StateError('引擎沒有回報任何書號（$id 到 $to）');
+      }
       final known = _maxId();
       for (final e in entries) {
         if (e.error != null) {

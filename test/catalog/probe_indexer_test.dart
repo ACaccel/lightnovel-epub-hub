@@ -172,4 +172,24 @@ void main() {
     expect(updateRank('2026-11-25'), lessThan(updateRank('2025-01-01')));
     expect(updateRank(''), 100000000);
   });
+
+  test('a probe that reports no id at all ends the walk', () async {
+    final db = openMemoryDatabase();
+    var calls = 0;
+    final ix = ProbeIndexer(
+      db,
+      source: 'wenku8',
+      probe: (a, b) {
+        // Ends a walk that would otherwise never stop.
+        if (++calls > 20) return Stream.error(StateError('kept walking'));
+        return const Stream.empty();
+      },
+      batchSize: 5,
+      missStop: 6,
+    );
+    await ix.ensureFresh();
+    expect(ix.status.state, IndexState.error);
+    expect(ix.status.error, contains('沒有回報任何書號'));
+    expect(calls, 1);
+  });
 }

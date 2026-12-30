@@ -54,85 +54,137 @@ Map<String, WorkMatch> findMatches(Database db, String source, int id) {
     }
   }
   if (self.isEmpty) return result;
-  final key = self.first['work_key'] as String;
-  final title = self.first['title_norm'] as String;
-  final author = self.first['author_norm'] as String;
-
-  void consider(
-    Iterable<Row> rows,
-    MatchKind kind,
-    int? Function(Row candidate) bestBack,
-  ) {
-    for (final r in rows) {
-      final other = r['source'] as String;
-      if (other == source ||
-          result.containsKey(other) ||
-          suppressed.contains(other)) {
-        continue;
-      }
-      if (bestBack(r) != id) continue;
-      result[other] = WorkMatch((source: other, id: r['id'] as int), kind);
+  final book = (
+    source: source,
+    id: id,
+    key: self.first['work_key'] as String,
+    title: self.first['title_norm'] as String,
+    author: self.first['author_norm'] as String,
+  );
+  final others = db.select(
+    'SELECT DISTINCT source FROM books WHERE source != ? ORDER BY source',
+    [source],
+  );
+  for (final r in others) {
+    final other = r['source'] as String;
+    if (result.containsKey(other) || suppressed.contains(other)) continue;
+    if (_keyPartner(db, book, other) case final partner?) {
+      result[other] = WorkMatch((
+        source: other,
+        id: partner.id,
+      ), MatchKind.workKey);
+    } else if (_authorPartner(db, book, other) case final partner?) {
+      result[other] = WorkMatch((
+        source: other,
+        id: partner.id,
+      ), MatchKind.authorTitle);
     }
-  }
-
-  if (key.isNotEmpty) {
-    // A book the source files as a web novel last, then identical title,
-    // then a plain title (nothing beyond the key, so "X(web)" ranks below
-    // "X" of the same source), then same author.
-    const order =
-        'ORDER BY web, (title_norm = ?) DESC, (title_norm = work_key) DESC, '
-        '(author_norm = ?) DESC, update_rank, id';
-    consider(
-      db.select(
-        'SELECT source, id, title_norm, author_norm FROM books '
-        'WHERE work_key = ? AND source != ? $order',
-        [key, source, title, author],
-      ),
-      MatchKind.workKey,
-      (c) => _firstId(
-        db.select(
-          'SELECT id FROM books WHERE work_key = ? AND source = ? '
-          '$order LIMIT 1',
-          [key, source, c['title_norm'], c['author_norm']],
-        ),
-      ),
-    );
-  }
-  if (author.isNotEmpty && title.length >= 2) {
-    const contains = r'''
-      author_norm = ?2 AND length(title_norm) >= 2
-        AND (instr(title_norm, ?3) > 0 OR instr(?3, title_norm) > 0)
-      ORDER BY web, abs(length(title_norm) - length(?3)), update_rank, id
-    ''';
-    consider(
-      db.select(
-        'SELECT source, id, title_norm FROM books '
-        'WHERE source != ?1 AND $contains',
-        [source, author, title],
-      ),
-      MatchKind.authorTitle,
-      (c) => _firstId(
-        db.select(
-          'SELECT id FROM books WHERE source = ?1 AND $contains LIMIT 1',
-          [source, author, c['title_norm']],
-        ),
-      ),
-    );
   }
   return result;
 }
 
-int? _firstId(ResultSet rows) => rows.isEmpty ? null : rows.first['id'] as int;
+// Automatic matching is symmetric by construction: in each of its two
+// steps, two books match only when each is the other's first candidate
+// among the books that step may still pair. A book with a manual link or
+// unlink toward the other source is out of both steps, and a book the work
+// key pairs is out of the author step, for whichever side asks.
+
+typedef _Book = ({
+  String source,
+  int id,
+  String key,
+  String title,
+  String author,
+});
+
+_Book _bookOf(Row r) => (
+  source: r['source'] as String,
+  id: r['id'] as int,
+  key: r['work_key'] as String,
+  title: r['title_norm'] as String,
+  author: r['author_norm'] as String,
+);
+
+const _columns = 'source, id, work_key, title_norm, author_norm';
+
+/// Whether a manual link or unlink ties the book to a book of [other].
+bool _manual(Database db, _Book book, String other) => db.select(
+  'SELECT 1 FROM work_links WHERE '
+  '(source = ?1 AND book_id = ?2 AND other_source = ?3) OR '
+  '(other_source = ?1 AND other_id = ?2 AND source = ?3) LIMIT 1',
+  [book.source, book.id, other],
+).isNotEmpty;
+
+/// The best candidate for [book] among the books of [other] with its work
+/// key: a book the source files as a web novel last, then identical title,
+/// then a plain title (nothing beyond the key, so "X(web)" ranks below "X"
+/// of the same source), then same author.
+_Book? _keyCandidate(Database db, _Book book, String other) {
+  if (book.key.isEmpty) return null;
+  for (final r in db.select(
+    'SELECT $_columns FROM books WHERE work_key = ? AND source = ? '
+    'ORDER BY web, (title_norm = ?) DESC, (title_norm = work_key) DESC, '
+    '(author_norm = ?) DESC, update_rank, id',
+    [book.key, other, book.title, book.author],
+  )) {
+    final candidate = _bookOf(r);
+    if (!_manual(db, candidate, book.source)) return candidate;
+  }
+  return null;
+}
+
+_Book? _keyPartner(Database db, _Book book, String other) {
+  final candidate = _keyCandidate(db, book, other);
+  if (candidate == null) return null;
+  return _keyCandidate(db, candidate, book.source)?.id == book.id
+      ? candidate
+      : null;
+}
+
+/// The best candidate for [book] among the books of [other] by the same
+/// author with one title containing the other, closest in length first.
+_Book? _authorCandidate(Database db, _Book book, String other) {
+  if (book.author.isEmpty || book.title.length < 2) return null;
+  for (final r in db.select(
+    'SELECT $_columns FROM books '
+    'WHERE source = ?1 AND author_norm = ?2 AND length(title_norm) >= 2 '
+    'AND (instr(title_norm, ?3) > 0 OR instr(?3, title_norm) > 0) '
+    'ORDER BY web, abs(length(title_norm) - length(?3)), update_rank, id',
+    [other, book.author, book.title],
+  )) {
+    final candidate = _bookOf(r);
+    if (!_manual(db, candidate, book.source) &&
+        _keyPartner(db, candidate, book.source) == null) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+/// For a [book] that [_keyPartner] does not pair with a book of [other].
+_Book? _authorPartner(Database db, _Book book, String other) {
+  final candidate = _authorCandidate(db, book, other);
+  if (candidate == null) return null;
+  return _authorCandidate(db, candidate, book.source)?.id == book.id
+      ? candidate
+      : null;
+}
 
 /// Records a manual link (or, with [linked] false, a "not the same work").
 void setWorkLink(Database db, BookRef a, BookRef b, {required bool linked}) {
   db.execute('BEGIN');
   try {
-    db.execute(
-      'DELETE FROM work_links WHERE (source = ? AND book_id = ? AND other_source = ?) '
-      'OR (source = ? AND book_id = ? AND other_source = ?)',
-      [a.source, a.id, b.source, b.source, b.id, a.source],
-    );
+    // Every earlier link or unlink of either book toward the other's
+    // source goes, whichever side stored it: a book has one say per source,
+    // so two books never claim the same partner.
+    for (final (book, other) in [(a, b.source), (b, a.source)]) {
+      db.execute(
+        'DELETE FROM work_links WHERE '
+        '(source = ?1 AND book_id = ?2 AND other_source = ?3) OR '
+        '(other_source = ?1 AND other_id = ?2 AND source = ?3)',
+        [book.source, book.id, other],
+      );
+    }
     db.execute(
       'INSERT INTO work_links (source, book_id, other_source, other_id, linked) '
       'VALUES (?, ?, ?, ?, ?)',
