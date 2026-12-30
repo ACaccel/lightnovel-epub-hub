@@ -12,12 +12,16 @@ sys.dont_write_bytecode = True
 
 import hashlib
 import inspect
+import itertools
 import json
 import os
 import re
+import struct
 import tempfile
 import time
 import traceback
+import zipfile
+import zlib
 from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
@@ -78,6 +82,8 @@ CREDIT_LINE = re.compile(r"[转轉][自载載]|[台臺]版|[网網][译譯]|翻[
 CREDIT_SCAN_BLOCKS = 40
 # The image host is not the site; a short gap keeps checks polite.
 IMAGE_CHECK_GAP = 1.0
+# Downloaded illustrations per log line.
+IMAGE_LOG_EVERY = 10
 MISSING_MARKER = "出现错误"
 CHARSET_COOKIE = "jieqiUserCharset=utf-8"
 # Protocol error code (docs/engines.md) for a site that limits the request rate.
@@ -448,6 +454,7 @@ def cmd_download(spec_path: str) -> None:
         state = {"done": 0, "label": None, "missing_images": 0}
         outputs: list[tuple[str, list[str]]] = []
         cover = gen_epub.cover_url(aid)
+        image_count = itertools.count(1)
         orig_parse_toc = gen_epub.parse_toc
         orig_fetch_chapter = gen_epub.fetch_chapter
         orig_fetch_image = gen_epub.fetch_image
@@ -478,6 +485,11 @@ def cmd_download(spec_path: str) -> None:
             # The site cover is only a fallback, not an illustration.
             if data is None and url != cover:
                 state["missing_images"] += 1
+            # build_novel prints nothing while it downloads the images, and
+            # the server ends an engine that stays silent.
+            count = next(image_count)
+            if count % IMAGE_LOG_EVERY == 0:
+                print(f"已處理 {count} 張插圖", flush=True)
             return data
 
         create_signature = inspect.signature(orig_create_epub)
@@ -604,7 +616,7 @@ class FakeImageSession:
 
 def run_command(
     argv: list[str],
-    fetcher: FixtureFetcher,
+    fetcher: FixtureFetcher | Fetcher,
     events: list[dict[str, object]] | None = None,
 ) -> tuple[int, list[dict[str, object]]]:
     """Runs main() with the fetcher swapped in and returns the exit code and
@@ -615,9 +627,10 @@ def run_command(
     globals()["emit_event"] = (events if events is not None else []).append
     globals()["new_fetcher"] = lambda delay=None: fetcher
     try:
-        # main() sends upstream chatter and tracebacks to stderr.
+        # main() sends upstream chatter and tracebacks to stderr; download
+        # leaves it on stdout.
         with open(os.devnull, "w", encoding="utf-8") as sink:
-            sys.stderr = sink
+            sys.stdout = sys.stderr = sink
             code = main(argv)
     finally:
         globals()["print_json"], globals()["emit_event"] = saved[0], saved[1]
@@ -844,10 +857,249 @@ def selftest_commands(toc: Toc, folder: str) -> None:
     expect_error(["selftest", "x"], site, "參數錯誤")
 
 
+def check_signature(
+    name: str,
+    func: Callable[..., object],
+    positional: tuple[str, ...],
+    keywords: tuple[str, ...] = (),
+    wrapped: bool = False,
+) -> None:
+    """Fails unless [func] still takes [positional] first, in that order, and
+    accepts [keywords]. A function the adapter calls may gain optional
+    parameters; one it wraps may not, as upstream could start passing them."""
+    signature = inspect.signature(func)
+    params = list(signature.parameters.values())
+    head = params[: len(positional)]
+    rest = params[len(positional) :]
+    by_position = (
+        inspect.Parameter.POSITIONAL_ONLY,
+        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+    )
+    matches = (
+        [p.name for p in head] == list(positional)
+        and all(p.kind in by_position for p in head)
+        and all(k in signature.parameters for k in keywords)
+    )
+    if wrapped:
+        matches = matches and not rest
+    else:
+        variadic = (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+        matches = matches and all(
+            p.default is not p.empty or p.kind in variadic or p.name in keywords
+            for p in rest
+        )
+    assert matches, f"upstream changed the signature of {name}: {signature}"
+
+
+def selftest_signatures() -> None:
+    """The upstream parameters the adapter depends on."""
+    for name, positional in (
+        ("book_url", ("aid",)),
+        ("toc_url", ("aid",)),
+        ("cover_url", ("aid",)),
+        ("parse_detail", ("html",)),
+        ("parse_chapter", ("content_html",)),
+    ):
+        check_signature(name, getattr(gen_epub, name), positional)
+    for name, positional in (
+        ("parse_toc", ("html", "base")),
+        ("fetch_chapter", ("fetcher", "aid", "url")),
+        ("fetch_image", ("aid", "url")),
+    ):
+        check_signature(name, getattr(gen_epub, name), positional, wrapped=True)
+    check_signature(
+        "build_novel",
+        gen_epub.build_novel,
+        ("fetcher", "aid"),
+        ("split", "compress", "max_side", "with_images", "only_volumes"),
+    )
+    check_signature(
+        "Fetcher", Fetcher.__init__, ("self", "scraper"), ("fallback", "delay")
+    )
+    check_signature(
+        "Fetcher.get", Fetcher.get, ("self", "url", "validate"), ("encoding",)
+    )
+    check_signature("Fetcher.close", Fetcher.close, ("self",))
+    # The adapter passes create_epub's arguments through and reads two by name.
+    params = inspect.signature(gen_epub.create_epub).parameters
+    assert "volumes" in params and "output_path" in params, (
+        "upstream changed the signature of create_epub: "
+        f"{inspect.signature(gen_epub.create_epub)}"
+    )
+
+
+class FixtureSiteSession:
+    """Stands in for the HTTP session inside upstream's Fetcher, so that its
+    request handling and page checks run as they do on the site."""
+
+    def __init__(self, pages: dict[str, str]) -> None:
+        self.pages = pages
+
+    def get(self, url: str, timeout: float, allow_redirects: bool) -> SimpleNamespace:
+        page = self.pages.get(url)
+        return SimpleNamespace(
+            url=url,
+            status_code=404 if page is None else 200,
+            headers={},
+            text=page or "",
+            encoding=None,
+        )
+
+
+class FixtureImageHost:
+    """Stands in for upstream's image session on download: every url serves
+    [data], except those in [dead]."""
+
+    def __init__(self, data: bytes, dead: set[str]) -> None:
+        self.data = data
+        self.dead = dead
+
+    def get(self, url: str, timeout: float) -> SimpleNamespace:
+        if url in self.dead:
+            return SimpleNamespace(status_code=404, content=b"")
+        return SimpleNamespace(status_code=200, content=self.data)
+
+
+def tiny_png() -> bytes:
+    """A 16x16 grey PNG; stored uncompressed, as upstream rejects images of
+    100 bytes or less."""
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        crc = struct.pack(">I", zlib.crc32(kind + body))
+        return struct.pack(">I", len(body)) + kind + body + crc
+
+    rows = b"".join(b"\0" + bytes(range(0, 256, 16)) for _ in range(16))
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", 16, 16, 8, 0, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(rows, 0))
+        + chunk(b"IEND", b"")
+    )
+
+
+def run_download(
+    folder: str,
+    pages: dict[str, str],
+    volumes: list[str],
+    merge: bool = False,
+) -> tuple[int, list[dict[str, object]]]:
+    """Runs `download` with the real upstream Fetcher on [pages] and returns
+    the exit code and the events."""
+    fetcher = new_fetcher((0.0, 0.0))
+    # Without this attribute the fetcher would open a real session.
+    assert hasattr(fetcher, "_cffi"), "upstream Fetcher lost _cffi"
+    fetcher._cffi = FixtureSiteSession(pages)
+    # A fresh folder, so upstream's disk cache cannot answer for the site.
+    out_dir = tempfile.mkdtemp(dir=folder)
+    spec = write_spec(
+        folder,
+        {"bookId": 1, "volumes": volumes, "merge": merge, "outDir": out_dir},
+    )
+    events: list[dict[str, object]] = []
+    code, out = run_command(["download", spec], fetcher, events)
+    errors = [e for e in events if e["type"] == "error"]
+    assert (code == 0) == (not errors) and len(out) == len(errors), (code, out, events)
+    return code, events
+
+
+def check_epub(path: object, volumes: list[str], images: int, png: bytes) -> None:
+    """The EPUB holds the volumes, the chapter text and [images] illustrations."""
+    assert isinstance(path, str) and os.path.isabs(path) and os.path.isfile(path), path
+    with zipfile.ZipFile(path) as epub:
+        assert epub.testzip() is None, path
+        assert epub.read("mimetype") == b"application/epub+zip", path
+        names = epub.namelist()
+        pictures = [n for n in names if re.search(r"Images/(\w+_)?img\d+\.png$", n)]
+        assert len(pictures) == images, (path, names)
+        assert all(epub.read(n) == png for n in pictures), path
+        text = "".join(
+            epub.read(n).decode("utf-8") for n in names if n.endswith(".xhtml")
+        )
+    assert "台版 转自 天使动漫论坛" in text, path
+    assert all(volume in text for volume in volumes), (path, volumes)
+    assert all(os.path.basename(n) in text for n in pictures), path
+
+
+def selftest_download(toc: Toc, folder: str) -> None:
+    """The download path on fixtures: upstream fetches, parses and builds the
+    EPUB, and the adapter reports events through its wrappers."""
+    first, second = toc[0][0], toc[1][0]
+    pages = {
+        gen_epub.book_url(1): read_fixture("book_1.html"),
+        gen_epub.toc_url(1): read_fixture("toc_1.html"),
+    }
+    for _, chapters in toc[:2]:
+        for title, url in chapters:
+            pages[url] = read_fixture(
+                "chapter_illustrations.html"
+                if title == ILLUSTRATION_CHAPTER
+                else "chapter_text.html"
+            )
+    pictures = [
+        v
+        for kind, v in gen_epub.parse_chapter(
+            read_fixture("chapter_illustrations.html")
+        )
+        if kind == "img"
+    ]
+    png = tiny_png()
+    count = len(toc[0][1])
+
+    saved = (gen_epub._img_session, gen_epub.time)
+    wrapped = ("parse_toc", "fetch_chapter", "fetch_image", "create_epub")
+    originals = [getattr(gen_epub, name) for name in wrapped]
+    try:
+        # Upstream waits between image retries.
+        gen_epub.time = SimpleNamespace(sleep=lambda seconds: None)
+        gen_epub._img_session = FixtureImageHost(png, set())
+        code, events = run_download(folder, pages, [first])
+        assert code == 0, events
+        assert events[:-1] == [
+            {"type": "total", "chapters": count},
+            {"type": "label", "label": first},
+            *({"type": "progress", "done": n} for n in range(1, count + 1)),
+        ], events
+        output = events[-1]
+        assert output["type"] == "output" and output["volumes"] == [first], output
+        check_epub(output["path"], [first], len(pictures), png)
+        assert [getattr(gen_epub, name) for name in wrapped] == originals
+
+        code, events = run_download(folder, pages, [second, first], merge=True)
+        outputs = [e for e in events if e["type"] == "output"]
+        assert code == 0 and [e["volumes"] for e in outputs] == [[first, second]], events
+        assert [e["label"] for e in events if e["type"] == "label"] == [first, second]
+        check_epub(outputs[0]["path"], [first, second], len(pictures), png)
+
+        # Missing illustrations are counted and reported; the site cover, which
+        # upstream then falls back to, is not one of them.
+        for dead in (pictures[:1], pictures):
+            gen_epub._img_session = FixtureImageHost(
+                png, {*dead, gen_epub.cover_url(1)}
+            )
+            code, events = run_download(folder, pages, [first])
+            warnings = [e for e in events if e["type"] == "warning"]
+            assert code == 0 and [w["missingImages"] for w in warnings] == [
+                len(dead)
+            ], events
+            check_epub(events[-1]["path"], [first], len(pictures) - len(dead), png)
+
+        # A volume with nothing in it fails the job, after the others.
+        gen_epub._img_session = FixtureImageHost(png, set())
+        empty = dict(pages)
+        empty.update({url: '<div id="content"></div>' for _, url in toc[1][1]})
+        code, events = run_download(folder, empty, [first, second])
+        assert code == 1 and [e["volumes"] for e in events if e["type"] == "output"] == [
+            [first]
+        ], events
+        assert events[-1] == {
+            "type": "error",
+            "message": f"這些卷沒有可用的內容：{second}",
+        }, events
+    finally:
+        gen_epub._img_session, gen_epub.time = saved
+
+
 def cmd_selftest() -> None:
-    params = inspect.signature(gen_epub.build_novel).parameters
-    for name in ("split", "compress", "max_side", "with_images", "only_volumes"):
-        assert name in params, f"build_novel lost parameter {name}"
     for name in (
         "parse_toc",
         "fetch_chapter",
@@ -860,11 +1112,8 @@ def cmd_selftest() -> None:
     assert isinstance(getattr(gen_epub, "_img_session", None), requests.Session), (
         "gen_epub lost _img_session"
     )
+    selftest_signatures()
     selftest_image_check()
-    create_params = inspect.signature(gen_epub.create_epub).parameters
-    assert "volumes" in create_params and "output_path" in create_params, (
-        "create_epub changed"
-    )
 
     book = read_fixture("book_1.html")
     assert not is_missing(book)
@@ -912,6 +1161,7 @@ def cmd_selftest() -> None:
         pass
     with tempfile.TemporaryDirectory() as folder:
         selftest_commands(toc, folder)
+        selftest_download(toc, folder)
     print("selftest ok")
 
 
