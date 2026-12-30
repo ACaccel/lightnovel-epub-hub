@@ -1,7 +1,8 @@
 # Tests the app window's updater (packaging/windows/app/Updater.cs) on
-# fabricated program folders: a swap the new version confirms, and a rollback
-# when the new version exits without confirming. The built exe runs as the
-# updater with the argument layout every release must keep; a small stub
+# fabricated program folders: a swap the new version confirms, and the
+# rollbacks: the new version exits without confirming, never confirms, has no
+# database backup to return to, or cannot be read at all. The built exe runs as
+# the updater with the argument layout every release must keep; a small stub
 # stands in for the old and the new program. Run on Windows from the
 # repository root after scripts\build-windows.ps1 (the CI windows job does):
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-windows-update.ps1
@@ -15,7 +16,8 @@ $App = (Resolve-Path $App).Path
 # Started by the updater as the old or the new program. It records its
 # version and arguments in data\stub.log, then does what stub-mode.txt beside
 # it says: 'signal' sets the event a new version sets once its server is
-# ready; 'exit' quits without it, like a version that fails to start.
+# ready; 'exit' quits without it, like a version that fails to start; 'hang'
+# stays without it, like a version whose server never answers.
 # C# 5: Add-Type compiles with the .NET Framework's own compiler.
 $StubSource = @'
 using System;
@@ -38,6 +40,7 @@ public static class Stub
                 updated.Set();
             }
         }
+        if (args.Length == 0 && mode == "hang") Thread.Sleep(TimeSpan.FromMinutes(10));
         return mode == "exit" ? 3 : 0;
     }
 }
@@ -95,6 +98,7 @@ function New-Case([string]$Name, [string]$Mode) {
   $data = Join-Path $root 'data'
   Write-Text (Join-Path $data 'app.db') 'database after the update'
   Write-Text (Join-Path $data 'app.db-wal') 'journal of the new version'
+  Write-Text (Join-Path $data 'app.db-shm') 'journal index of the new version'
   Write-Text (Join-Path $data 'update\app.db.bak') 'database before the update'
   Write-Text (Join-Path $data 'library\book.epub') 'book'
   $staged = Join-Path $data 'update\staged\lightnovel-epub-hub'
@@ -167,9 +171,51 @@ Test-That (-not (Test-Path (Join-Path $c.Root 'new-only.txt'))) 'rollback: the n
 Test-That ((Read-Text (Join-Path $c.Staged 'VERSION')) -eq '0.2.0') 'rollback: the new files are back in staged\'
 Test-That ((Read-Text (Join-Path $c.Data 'app.db')) -eq 'database before the update') 'rollback: the database backup is restored'
 Test-That (-not (Test-Path (Join-Path $c.Data 'app.db-wal'))) "rollback: the new version's -wal is removed"
+Test-That (-not (Test-Path (Join-Path $c.Data 'app.db-shm'))) "rollback: the new version's -shm is removed"
 Test-That (Test-Path (Join-Path $c.Data 'library\book.epub')) 'rollback: the library is kept'
 Test-That (($started -join '|') -eq '0.2.0|0.1.0 --update-failed 0.2.0') "rollback: the old version starts with --update-failed (got '$($started -join '|')')"
 Test-Log $log @('v0.2.0 exited with code 3', 'restoring v0.1.0', 'previous files restored', 'database restored') 'rollback'
+
+# Without the backup the database stays as the new version left it, journal
+# included: only the program files go back.
+$c = New-Case 'no backup' 'exit'
+Remove-Item -LiteralPath (Join-Path $c.Data 'update\app.db.bak')
+$code = Invoke-Updater $c
+$started = Wait-Lines (Join-Path $c.Data 'stub.log') 2
+$log = [string](Read-Text (Join-Path $c.Data 'logs\update.log'))
+Test-That ($code -eq 1) "no backup: updater exits with 1 (got $code)"
+Test-That ((Read-Text (Join-Path $c.Root 'VERSION')) -eq '0.1.0') 'no backup: VERSION is the old one'
+Test-That ((Read-Text (Join-Path $c.Data 'app.db')) -eq 'database after the update') 'no backup: the database is left as it is'
+Test-That (Test-Path (Join-Path $c.Data 'app.db-wal')) 'no backup: the -wal of that database stays'
+Test-That (($started -join '|') -eq '0.2.0|0.1.0 --update-failed 0.2.0') "no backup: the old version starts with --update-failed (got '$($started -join '|')')"
+Test-Log $log @('previous files restored', 'no database backup') 'no backup'
+
+# Nothing has moved when the staged version cannot be listed.
+$c = New-Case 'unreadable' 'signal'
+Remove-Item -LiteralPath $c.Staged -Recurse -Force
+$code = Invoke-Updater $c
+$started = Wait-Lines (Join-Path $c.Data 'stub.log') 1
+$log = [string](Read-Text (Join-Path $c.Data 'logs\update.log'))
+Test-That ($code -eq 1) "unreadable: updater exits with 1 (got $code)"
+Test-That ((Read-Text (Join-Path $c.Root 'VERSION')) -eq '0.1.0') 'unreadable: VERSION is the old one'
+Test-That (Test-Path (Join-Path $c.Root 'old-only.txt')) 'unreadable: the old files stay'
+Test-That (-not (Test-Path (Join-Path $c.Data 'update\previous'))) 'unreadable: nothing was moved aside'
+Test-That ((Read-Text (Join-Path $c.Data 'app.db')) -eq 'database after the update') 'unreadable: the database is left as it is'
+Test-That (($started -join '|') -eq '0.1.0 --update-failed 0.2.0') "unreadable: only the old version starts, with --update-failed (got '$($started -join '|')')"
+Test-Log $log @('cannot read ') 'unreadable'
+
+# Last, since it takes the updater's whole two-minute wait: a new version
+# that keeps running without confirming is stopped before the files go back.
+$c = New-Case 'timeout' 'hang'
+$code = Invoke-Updater $c
+$started = Wait-Lines (Join-Path $c.Data 'stub.log') 2
+$log = [string](Read-Text (Join-Path $c.Data 'logs\update.log'))
+Test-That ($code -eq 1) "timeout: updater exits with 1 (got $code)"
+Test-That ((Read-Text (Join-Path $c.Root 'VERSION')) -eq '0.1.0') 'timeout: VERSION is the old one'
+Test-That (-not (Test-Path (Join-Path $c.Root 'new-only.txt'))) 'timeout: the new entry is gone'
+Test-That ((Read-Text (Join-Path $c.Data 'app.db')) -eq 'database before the update') 'timeout: the database backup is restored'
+Test-That (($started -join '|') -eq '0.2.0|0.1.0 --update-failed 0.2.0') "timeout: the old version starts with --update-failed (got '$($started -join '|')')"
+Test-Log $log @('v0.2.0 did not start within 120 s', 'v0.2.0 was stopped', 'previous files restored', 'database restored') 'timeout'
 
 if ($Failures.Count -gt 0) {
   Write-Host "update.log of the last case:`n$log"
