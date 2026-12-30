@@ -232,7 +232,12 @@ function parseHash() {
   if (parts[0] === 'book' && parts[1]) {
     // Links from before multiple sources were bilinovel ids only.
     const [source, id] = parts[2] ? [parts[1], parts[2]] : ['bilinovel', parts[1]];
-    return { book: `${decodeURIComponent(source)}/${decodeURIComponent(id)}` };
+    try {
+      return { book: `${decodeURIComponent(source)}/${decodeURIComponent(id)}` };
+    } catch {
+      // A truncated or hand-edited link must not stop the page from starting.
+      return { tab: 'search', q: '' };
+    }
   }
   return { tab: TABS.includes(parts[0]) ? parts[0] : 'search', q: params.get('q') || '' };
 }
@@ -764,7 +769,7 @@ function renderPanel() {
     const dl = c.downloaded || {};
     return [
       probeChips(p, c),
-      dl[v] ? h('span', { class: 'chip ok' }, '已下載') : (dl.tw || dl.original) ? h('span', { class: 'chip ok' }, dl.tw ? '已下載繁體' : '已下載簡體') : null,
+      dl[v] ? h('span', { class: 'chip ok' }, '已下載') : (dl.tw || dl.original) ? h('span', { class: 'chip ok' }, dl.tw ? '已下載繁體' : '已下載简体') : null,
       c.updated ? h('span', { class: 'chip warn' }, '有更新') : null,
       c.blocked ? h('span', { class: 'chip danger' }, '已下架') : null,
       rec ? h('button', { type: 'button', class: 'chip star', title: row.recommended.reason || '', onclick: (e) => {
@@ -898,19 +903,24 @@ function renderPanel() {
       if (!bySource.has(src)) bySource.set(src, []);
       bySource.get(src).push(cell.name);
     }
+    // Closing the panel during a request drops `bk`, so take what every
+    // source's job needs before the first one.
+    const session = bk;
+    const { merge, traditional } = session.opts;
     dlBtn.disabled = true;
     try {
       for (const [src, volumes] of bySource) {
         await api('/api/jobs', { method: 'POST', body: {
           source: src, bookId: sourceInfo[src].id, bookTitle: d.rawTitle, volumes,
-          merge: bk.opts.merge && volumes.length > 1, traditional: bk.opts.traditional,
+          merge: merge && volumes.length > 1, traditional,
         } });
       }
-      const note = bySource.size > 1 && bk.opts.merge ? '（不同來源的卷會各自合併）' : '';
+      const note = bySource.size > 1 && merge ? '（不同來源的卷會各自合併）' : '';
       toast(`已加入下載佇列${note}`, 'ok', { href: '#/jobs', text: '查看' });
-      loadJobs();
     } catch { /* toast already shown */ }
-    refresh();
+    // Also after a failure: the sources before it are queued.
+    pollSoon();
+    if (bk === session) refresh();
   });
 
   // Every source of the work, with manual corrections of the match.
@@ -950,14 +960,16 @@ function renderPanel() {
   const followCb = h('input', { type: 'checkbox', checked: followed });
   const autoCb = h('input', { type: 'checkbox', checked: Object.values(follows).some((f) => f.autoDownload) });
   const saveFollow = async () => {
+    // As for downloads: the panel may close before every source is saved.
+    const follow = followCb.checked;
+    const options = { autoDownload: autoCb.checked, traditional: bk.opts.traditional, bookTitle: d.rawTitle };
     try {
       const next = {};
       for (const x of d.sources) {
         if (!x.id) continue;
         const url = `/api/follows/${encodeURIComponent(x.source)}/${encodeURIComponent(x.id)}`;
-        if (followCb.checked) {
-          next[x.source] = await api(url, { method: 'PUT',
-            body: { autoDownload: autoCb.checked, traditional: bk.opts.traditional, bookTitle: d.rawTitle } });
+        if (follow) {
+          next[x.source] = await api(url, { method: 'PUT', body: options });
         } else if (follows[x.source]) {
           await api(url, { method: 'DELETE' });
         }
@@ -1118,6 +1130,13 @@ function schedulePoll() {
   }, fast ? 1500 : 10000);
 }
 
+// After a change to the queue: the timer pending from an idle queue is slow,
+// so read the list now and schedule again from what it holds.
+async function pollSoon() {
+  await loadJobs();
+  schedulePoll();
+}
+
 // A library entry is one folder per work and may mix sources, so match by file id.
 function jobFiles(job) {
   if (!state.library || !job.downloadIds?.length) return [];
@@ -1234,7 +1253,7 @@ async function jobPost(url, body, okText) {
   try {
     const res = await api(url, { method: 'POST', body });
     if (okText) toast(okText(res), 'ok');
-    loadJobs(); loadStatus();
+    pollSoon(); loadStatus();
   } catch { /* toasted */ }
 }
 
@@ -1293,7 +1312,7 @@ function volumeMeta(j) {
 function jobTags(j) {
   return [
     sourceChip(j.source, j.sourceLabel),
-    j.traditional ? null : h('span', { class: 'chip' }, '簡'),
+    j.traditional ? null : h('span', { class: 'chip' }, '简'),
     j.merge ? h('span', { class: 'chip' }, '合併') : null,
     j.origin === 'follow' ? h('span', { class: 'chip' }, '自動') : null,
   ];
@@ -1619,7 +1638,7 @@ function renderLibrary() {
 }
 
 const LIB_SCRIPTS = [['tw', '繁體書庫'], ['original', '简体书库']];
-const scriptName = (v) => (v === 'tw' ? '繁體' : '簡體');
+const scriptName = (v) => (v === 'tw' ? '繁體' : '简体');
 const otherScript = (v) => (v === 'tw' ? 'original' : 'tw');
 
 async function convertBook(b, script, btn) {
@@ -1710,7 +1729,7 @@ function libFileRow(f, { pick = null, scriptChip = false } = {}) {
       h('button', { type: 'button', class: 'btn small primary f-dl', onclick: () => shellFile('open', f) }, '開啟'),
       h('button', { type: 'button', class: 'btn small', title: '在檔案總管中顯示', onclick: () => shellFile('reveal', f) }, '資料夾'),
     ] : h('a', { class: 'btn small primary f-dl', href: safeHttpUrl(f.url), download: '' }, '下載'),
-    h('button', { type: 'button', class: 'btn small danger', onclick: () => deleteFiles([f.id], `刪除「${f.volumes.join('、')}」的${f.variant === 'tw' ? '' : '簡體'}檔案？`) }, '刪除'));
+    h('button', { type: 'button', class: 'btn small danger', onclick: () => deleteFiles([f.id], `刪除「${f.volumes.join('、')}」的${f.variant === 'tw' ? '' : '简体'}檔案？`) }, '刪除'));
 }
 
 function libBook(b, autoOpen, rerender, tile = false) {
@@ -2343,6 +2362,8 @@ const LANG_ATTRS = ['title', 'placeholder', 'aria-label'];
 // for a default value or a user interface.
 const UI_TERMS = [['預設', '默认'], ['介面', '界面']];
 const SKIP_TEXT = new Set(['SCRIPT', 'STYLE', 'TEXTAREA']);
+// The script's own name stays in its own script, as 简体 does in the 繁體 UI.
+const KEPT_LABEL = '繁體';
 
 async function applyLang() {
   document.documentElement.lang = state.lang === 'cn' ? 'zh-Hans-CN' : 'zh-Hant-TW';
@@ -2350,7 +2371,8 @@ async function applyLang() {
   let convert;
   try {
     const { ConverterFactory, Locale } = await import('./vendor/opencc-t2cn.js');
-    convert = ConverterFactory([UI_TERMS], Locale.from.twp, Locale.to.cn);
+    const toCn = ConverterFactory([UI_TERMS], Locale.from.twp, Locale.to.cn);
+    convert = (s) => s.split(KEPT_LABEL).map((part) => toCn(part)).join(KEPT_LABEL);
   } catch { return; }
   const text = (node) => {
     if (SKIP_TEXT.has(node.parentNode?.nodeName)) return;

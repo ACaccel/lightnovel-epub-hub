@@ -91,6 +91,9 @@ class Ui:
                 f"try {{ localStorage.setItem('libView', '{view}') }} catch (e) {{}}"
             )
         self.page.goto(f"{BASE}/index.html?mock{query}#/{route}")
+        # The mock loads after the page: a request a test makes before that
+        # would reach the static file server.
+        self.page.wait_for_selector("html[data-mock]", state="attached")
         if route == "library":
             self.page.wait_for_selector(".lib", state="attached")
 

@@ -368,11 +368,6 @@
       for (let i = files.length - 1; i >= 0; i--) if (body.ids.includes(files[i].id)) files.splice(i, 1);
       return json({ deleted: before - files.length });
     }
-    if ((m = p.match(/^\/api\/library\/(\d+)$/)) && method === 'DELETE') {
-      const i = files.findIndex((x) => x.id === Number(m[1]));
-      if (i >= 0) files.splice(i, 1);
-      return json({});
-    }
     if (p === '/api/follows/check' && method === 'POST') { followCheckAt = Date.now(); return json({}); }
     if (p === '/api/follows') {
       // One book a second, so the progress line can be seen.
@@ -444,6 +439,8 @@
     }
   };
 
+  // Tells the browser tests that requests are answered here from now on.
+  document.documentElement.dataset.mock = '1';
   window.fetch = (input, init = {}) => {
     const url = typeof input === 'string' ? input : input.url;
     if (!/^\/api\//.test(new URL(url, location.href).pathname)) return realFetch(input, init);

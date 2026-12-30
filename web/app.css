@@ -300,13 +300,6 @@ a.ext:hover { text-decoration: underline; }
 .state-tag.ongoing { background: var(--accent); }
 .state-tag.extra { color: var(--warn); border-color: var(--warn); }
 
-/* follows: actions share the title row */
-.follow-row { display: flex; gap: 12px; align-items: center; }
-.follow-main { flex: 1; min-width: 0; }
-.follow-main .title { font-weight: 600; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.follow-actions { display: flex; gap: 6px; flex: none; }
-@media (max-width: 599px) { .follow-row { flex-wrap: wrap; } .follow-main { flex-basis: 100%; } .follow-actions { margin-left: auto; } }
-
 /* queue reordering */
 .drag-handle {
   flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: -3px 0 0 -6px;
@@ -354,17 +347,15 @@ body:has(.queue li.dragging) { user-select: none; -webkit-user-select: none; }
 /* sources */
 .chip.src { background: transparent; color: var(--muted); }
 .chip.src.blocked { text-decoration: line-through; }
-.seg.src-pick button { padding: 2px 8px; font-size: 12px; }
 .sources-box { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 10px; font-size: 13px; }
 .sources-box .src-item { display: inline-flex; align-items: center; gap: 4px; }
 .sources-box .src-item a.ext { margin-left: 0; }
 .link-form { display: flex; gap: 6px; flex-basis: 100%; }
-.link-form input, .field select {
+.link-form input {
   min-width: 0; height: 34px; padding: 0 10px; font: inherit; color: var(--text); background: var(--surface);
   border: 1px solid var(--line); border-radius: 8px;
 }
 .link-form input { flex: 1; }
-.field { display: grid; gap: 6px; margin-top: 12px; font-size: 14px; }
 
 /* Each source keeps one colour wherever it is named. */
 [data-src="bilinovel"] { --src: var(--src-bilinovel); }
