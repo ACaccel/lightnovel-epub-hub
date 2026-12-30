@@ -75,17 +75,34 @@ fi
 # The build and the smoke test take minutes; a download may have started.
 (( force )) || check_idle || exit 1
 echo "==> switching service"
-# :previous must stay an image that answered. The running image is kept
-# unless it is the candidate itself (nothing changed) or the image a failed
-# switch left behind (tagged :failed below).
+# :previous must stay an image that answered. :failed marks one that has not:
+# it goes on the candidate before the switch and comes off once the service
+# answers, so an interrupted wait (Ctrl-C, lost SSH session, reboot) leaves it
+# in place. The running image is kept unless it carries the mark or is the
+# candidate itself (nothing changed, so nothing to mark either).
 candidate="$(image_id candidate)"
 current="$(image_id current)"
-if [[ -n "$current" && "$current" != "$candidate" && "$current" != "$(image_id failed)" ]]; then
-  docker tag "$image:current" "$image:previous"
+if [[ -n "$current" && "$current" != "$candidate" ]]; then
+  if [[ "$current" != "$(image_id failed)" ]]; then
+    docker tag "$image:current" "$image:previous"
+  else
+    # The mark is about to move. Untagging first means no interruption can
+    # leave the unanswered image as :current without it. One between this
+    # and the tagging below leaves no :current; the container keeps running,
+    # and running this script again tags it as on a first deployment.
+    docker image rm "$image:current" >/dev/null
+  fi
+fi
+if [[ "$current" != "$candidate" ]]; then
+  docker tag "$image:candidate" "$image:failed"
 fi
 docker tag "$image:candidate" "$image:current"
 echo "==> waiting for the service"
 if docker compose up -d --no-build && wait_for_service; then
+  if [[ "$(image_id failed)" == "$candidate" ]]; then
+    docker image rm "$image:failed" >/dev/null \
+      || echo "warning: could not remove $image:failed; the next deployment will not keep this image as :previous" >&2
+  fi
   echo "==> done: $service_url (rollback: scripts/rollback.sh)"
   exit 0
 fi

@@ -43,6 +43,10 @@ fi
 echo "==> switching back to $image:previous"
 if ! start_previous; then
   echo "error: $image:previous does not answer at $service_url; see: docker compose logs" >&2
+  # Running this script again would refuse: :current is :previous by now.
+  if [[ -n "$current" ]]; then
+    echo "to return to the replaced image: docker tag $image:rolled-back $image:current && docker compose up -d --no-build" >&2
+  fi
   exit 1
 fi
 echo "==> rolled back; the replaced image is tagged $image:rolled-back"

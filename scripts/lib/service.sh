@@ -33,16 +33,14 @@ check_idle() {
   fi
 }
 
-# Waits up to a minute for /api/status to answer.
+# Waits up to a minute for /api/status to answer, asking at least once.
+# SERVICE_WAIT_SECONDS shortens the wait for test/scripts/.
 wait_for_service() {
-  local deadline=$((SECONDS + 60))
-  while (( SECONDS < deadline )); do
-    if curl -fsS --max-time 2 -o /dev/null "$service_url/api/status" 2>/dev/null; then
-      return 0
-    fi
+  local deadline=$((SECONDS + ${SERVICE_WAIT_SECONDS:-60}))
+  until curl -fsS --max-time 2 -o /dev/null "$service_url/api/status" 2>/dev/null; do
+    (( SECONDS < deadline )) || return 1
     sleep 1
   done
-  return 1
 }
 
 # Points :current back at :previous, restarts the service on it and waits for

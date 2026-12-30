@@ -82,7 +82,10 @@ docker run --rm -v "$PWD":/io:ro -w /io \
 step "Shell scripts: lint"
 docker run --rm -v "$PWD":/mnt:ro -w /mnt \
   koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d \
-  -x scripts/*.sh scripts/lib/*.sh engines/bilinovel/engine .githooks/pre-commit
+  -x scripts/*.sh scripts/lib/*.sh test/scripts/*.sh engines/bilinovel/engine .githooks/pre-commit
+
+step "Scripts: deploy, rollback and update tests"
+test/scripts/deploy_test.sh
 
 step "Workflows: lint"
 docker run --rm -v "$PWD":/repo:ro -w /repo \

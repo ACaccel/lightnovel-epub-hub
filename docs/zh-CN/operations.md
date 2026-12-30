@@ -81,9 +81,9 @@ scripts/deploy.sh
 
 1. 构建候选镜像 `lightnovel-epub-hub:candidate`，运行中的服务不受影响。
 2. 对候选镜像跑 smoke test（每个引擎的离线 selftest、每个来源实际查一本书、OpenCC、SQLite、书目快照）。失败就停在这里。
-3. 把运行中的镜像保留为 `:previous`，供[回滚](#回滚)使用；运行中的就是候选镜像本身，或是上次切换失败留下的 `:failed` 时不保留，所以 `:previous` 一定是响应过的镜像。
+3. 把运行中的镜像保留为 `:previous`，供[回滚](#回滚)使用；运行中的就是候选镜像本身，或仍标为 `:failed`（上次切换失败或中断）时不保留，所以 `:previous` 一定是响应过的镜像。
 4. 把候选镜像升为 `:current`，并以它重启服务。
-5. 等服务响应 `/api/status`。一分钟内没有响应时，新镜像标为 `:failed`，脚本自己换回 `:previous` 并再等一次。
+5. 等服务响应 `/api/status`。新镜像在切换前先标为 `:failed`，服务响应后才移除标记，所以等待中途被中断也不会让没响应过的镜像成为 `:previous`。一分钟内没有响应时，脚本自己换回 `:previous` 并再等一次。
 
 | 退出码 | 状态 |
 |---|---|
@@ -236,7 +236,7 @@ zip 保留为 artifact 14 天；推送版本 tag 时还会把它发布成 releas
 | `data\logs\server.log` | 窗口写入的服务器输出 |
 | `data\window.json` | 窗口偏好设置 |
 | `data\webview\` | WebView2 的配置文件 |
-| `data\library.json` | 在设置里选的书库文件夹（`{"dir": "D:\\輕小說"}`，搬移期间另有 `"moving"`）；没有这个文件时，书库在 `data\library\` |
+| `data\library.json` | 在设置里选的书库文件夹（`{"dir": "D:\\輕小說"}`，搬移期间另有 `"moving"`，搬到另一个磁盘后删除旧文件期间另有 `"leaving"`）；没有这个文件时，书库在 `data\library\` |
 
 - **设置的默认值**：在文件夹内，[设置](#设置)表中的默认值改用文件夹自己的 `data\`、`web\`、`engines\`、`seed\`、`bin\job.exe` 和 `opencc\`。`HOST` 固定为 `127.0.0.1`，上游版本检查关闭；有设置 `HOST`、`OPDS_PORT`、`OPDS_PASSWORD`、`OPDS_URL` 或 `UPSTREAM_CHECK` 时，服务器忽略它们并在 stderr 警告。缺少 `VERSION` 文件时以 0.0.0 运行。环境变量仍可覆写路径。
 - **登录时自动启动**：用户级的 Run 项 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\lightnovel-epub-hub`，以 `--background` 启动程序（只有通知区域图标，第一次打开窗口时才加载网页）。

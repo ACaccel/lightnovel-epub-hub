@@ -118,5 +118,6 @@ if ! scripts/gitleaks.sh --staged; then
   echo "error: the secret scan rejected the staged pins; the service runs $engine $ref, but nothing is committed" >&2
   exit 1
 fi
-git commit -q -m "chore(deps): bump $engine engine to ${ref:0:12}"
+# Only the pins: whatever else was staged stays staged.
+git commit -q -m "chore(deps): bump $engine engine to ${ref:0:12}" -- "${pinned[@]}"
 echo "==> done: $engine on $ref (rollback: scripts/rollback.sh). Push with: git push"

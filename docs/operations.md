@@ -81,9 +81,9 @@ scripts/deploy.sh
 
 1. 建置候選映像檔 `lightnovel-epub-hub:candidate`，執行中的服務不受影響。
 2. 對候選映像檔跑 smoke test（每個引擎的離線 selftest、每個來源實際查一本書、OpenCC、SQLite、書目快照）。失敗就停在這裡。
-3. 把執行中的映像檔保留為 `:previous`，供[復原](#復原)使用；執行中的就是候選映像檔本身，或是上次切換失敗留下的 `:failed` 時不保留，所以 `:previous` 一定是回應過的映像檔。
+3. 把執行中的映像檔保留為 `:previous`，供[復原](#復原)使用；執行中的就是候選映像檔本身，或仍標為 `:failed`（上次切換失敗或中斷）時不保留，所以 `:previous` 一定是回應過的映像檔。
 4. 把候選映像檔升為 `:current`，並以它重啟服務。
-5. 等服務回應 `/api/status`。一分鐘內沒有回應時，新映像檔標為 `:failed`，腳本自己換回 `:previous` 並再等一次。
+5. 等服務回應 `/api/status`。新映像檔在切換前先標為 `:failed`，服務回應後才移除標記，所以等待中途被中斷也不會讓沒回應過的映像檔成為 `:previous`。一分鐘內沒有回應時，腳本自己換回 `:previous` 並再等一次。
 
 | 結束碼 | 狀態 |
 |---|---|
@@ -236,7 +236,7 @@ zip 保留為 artifact 14 天；推送版本 tag 時還會把它發布成 releas
 | `data\logs\server.log` | 視窗寫入的伺服器輸出 |
 | `data\window.json` | 視窗偏好 |
 | `data\webview\` | WebView2 的設定檔 |
-| `data\library.json` | 在設定裡選的書庫資料夾（`{"dir": "D:\\輕小說"}`，搬移期間另有 `"moving"`）；沒有這個檔案時，書庫在 `data\library\` |
+| `data\library.json` | 在設定裡選的書庫資料夾（`{"dir": "D:\\輕小說"}`，搬移期間另有 `"moving"`，搬到另一個磁碟後刪除舊檔期間另有 `"leaving"`）；沒有這個檔案時，書庫在 `data\library\` |
 
 - **設定的預設值**：在資料夾內，[設定](#設定)表中的預設值改用資料夾自己的 `data\`、`web\`、`engines\`、`seed\`、`bin\job.exe` 和 `opencc\`。`HOST` 固定為 `127.0.0.1`，上游版本檢查關閉；有設定 `HOST`、`OPDS_PORT`、`OPDS_PASSWORD`、`OPDS_URL` 或 `UPSTREAM_CHECK` 時，伺服器忽略它們並在 stderr 警告。缺少 `VERSION` 檔時以 0.0.0 執行。環境變數仍可覆寫路徑。
 - **登入時自動啟動**：使用者層級的 Run 項目 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\lightnovel-epub-hub`，以 `--background` 啟動程式（只有通知區域圖示，第一次開啟視窗時才載入網頁）。
