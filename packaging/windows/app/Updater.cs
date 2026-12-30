@@ -304,8 +304,26 @@ internal static class Updater
         private readonly string staged;
         private readonly string previous;
         private readonly UpdateLog log;
-        private readonly List<string> movedAside = new();
-        private readonly List<string> installed = new();
+        private readonly List<Entry> movedAside = new();
+        private readonly List<Entry> installed = new();
+
+        /// <summary>
+        /// One entry being moved. <see cref="Arrived"/> turns true once the
+        /// destination holds all of it: after a rename, or after the copy of
+        /// a move to another drive (DATA_DIR elsewhere), whose source is
+        /// deleted only then. Until that, the source is still whole and the
+        /// destination may be partial.
+        /// </summary>
+        private sealed class Entry
+        {
+            public readonly string Name;
+            public bool Arrived;
+
+            public Entry(string name)
+            {
+                Name = name;
+            }
+        }
 
         public Swap(string root, string staged, string previous, UpdateLog log)
         {
@@ -324,28 +342,33 @@ internal static class Updater
             {
                 var current = Path.Combine(root, name);
                 if (!File.Exists(current) && !Directory.Exists(current)) continue;
-                Move(current, Path.Combine(previous, name));
-                movedAside.Add(name);
+                // Recorded before the move: one to another drive that fails
+                // halfway has already written to the destination, or deleted
+                // part of the source, and Undo must deal with it.
+                var entry = new Entry(name);
+                movedAside.Add(entry);
+                Move(current, Path.Combine(previous, name), () => entry.Arrived = true);
             }
             foreach (var name in list)
             {
-                Move(Path.Combine(staged, name), Path.Combine(root, name));
-                installed.Add(name);
+                var entry = new Entry(name);
+                installed.Add(entry);
+                Move(Path.Combine(staged, name), Path.Combine(root, name), () => entry.Arrived = true);
             }
-            log.Write($"installed {string.Join(", ", installed)}");
+            log.Write($"installed {string.Join(", ", installed.Select(e => e.Name))}");
         }
 
         /// <summary>Best effort: every step is tried, failures are logged.</summary>
         public void Undo()
         {
             var failed = 0;
-            foreach (var name in Enumerable.Reverse(installed))
+            foreach (var entry in Enumerable.Reverse(installed))
             {
-                if (!Try(() => Move(Path.Combine(root, name), Path.Combine(staged, name)))) failed++;
+                if (!Try(() => Revert(entry, Path.Combine(staged, entry.Name), Path.Combine(root, entry.Name)))) failed++;
             }
-            foreach (var name in Enumerable.Reverse(movedAside))
+            foreach (var entry in Enumerable.Reverse(movedAside))
             {
-                if (!Try(() => Move(Path.Combine(previous, name), Path.Combine(root, name)))) failed++;
+                if (!Try(() => Revert(entry, Path.Combine(root, entry.Name), Path.Combine(previous, entry.Name)))) failed++;
             }
             installed.Clear();
             movedAside.Clear();
@@ -354,6 +377,30 @@ internal static class Updater
             log.Write(failed == 0
                 ? "previous files restored"
                 : $"previous files NOT fully restored: {failed} step(s) failed; the old files are in {previous}");
+        }
+
+        /// <summary>
+        /// Reverts the move of <paramref name="entry"/> from
+        /// <paramref name="source"/> to <paramref name="destination"/>. One
+        /// that arrived is moved back, over whatever is left at the source.
+        /// One that did not arrive left its source whole, so only what was
+        /// written to the destination goes: moving that back would replace
+        /// good files with partial ones.
+        /// </summary>
+        private static void Revert(Entry entry, string source, string destination)
+        {
+            if (entry.Arrived)
+            {
+                Move(destination, source, null);
+            }
+            else if (Directory.Exists(destination))
+            {
+                Directory.Delete(destination, true);
+            }
+            else if (File.Exists(destination))
+            {
+                File.Delete(destination);
+            }
         }
 
         private bool Try(Action step)
@@ -375,7 +422,7 @@ internal static class Updater
         /// scanner still hold a file; copies when the data folder is on
         /// another drive (DATA_DIR).
         /// </summary>
-        private static void Move(string from, string to)
+        private static void Move(string from, string to, Action? arrived)
         {
             var isDir = Directory.Exists(from);
             var sameDrive = string.Equals(Path.GetPathRoot(Path.GetFullPath(from)), Path.GetPathRoot(Path.GetFullPath(to)), StringComparison.OrdinalIgnoreCase);
@@ -385,15 +432,17 @@ internal static class Updater
                 {
                     if (!sameDrive)
                     {
-                        CopyThenDelete(from, to, isDir);
+                        CopyThenDelete(from, to, isDir, arrived);
                     }
                     else if (isDir)
                     {
                         Directory.Move(from, to);
+                        arrived?.Invoke();
                     }
                     else
                     {
                         File.Move(from, to);
+                        arrived?.Invoke();
                     }
                     return;
                 }
@@ -404,11 +453,12 @@ internal static class Updater
             }
         }
 
-        private static void CopyThenDelete(string from, string to, bool isDir)
+        private static void CopyThenDelete(string from, string to, bool isDir, Action? arrived)
         {
             if (!isDir)
             {
                 File.Copy(from, to, true);
+                arrived?.Invoke();
                 File.Delete(from);
                 return;
             }
@@ -421,6 +471,7 @@ internal static class Updater
             {
                 File.Copy(file, Path.Combine(to, file.Substring(from.Length + 1)), true);
             }
+            arrived?.Invoke();
             Directory.Delete(from, true);
         }
     }
