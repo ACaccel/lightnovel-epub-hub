@@ -6,6 +6,12 @@
 
 ## 未发布
 
+## v0.4.1
+
+2026-12-31
+
+修正版：下载、导入、书库转换与搬移、部署和 Windows 更新在少见情况下的错误。
+
 - Docker 版：主端口只接受发往 `127.0.0.1`、`localhost`、`[::1]` 和新设置 `ALLOWED_HOSTS` 列出的名称的请求，其他返回 403，用来挡 DNS rebinding。经 Tailscale 使用的部署，更新前要在 `.env` 加上 `ALLOWED_HOSTS=<host>.<tailnet>.ts.net`（[从其他设备使用](operations.md#从其他设备使用)）。
 - 设置在启动时一次检查完，所有错误一起列出；空值视同未设置。`UPSTREAM_CHECK` 只接受 `0` 或 `1`，`OPENCC_BIN` 必须是命令名称或绝对路径。
 - 新设置 `IMPORT_MAX_BYTES` 可限制导入文件的大小（默认不限制）；JSON 请求的上限是 1 MiB。
